@@ -110,6 +110,16 @@ full = [
     # download anyway, so it is an explicit opt-in: pip install
     # "xpst[browser]".
     "xpst[mcp,dashboard,windows,knowledge]",
+    # `lxml` reaches the engine only as a transitive of twikit, which declares
+    # it unbounded. CI installs with pip (never uv), so it resolves fresh and
+    # ignores uv.lock: when a new lxml release publishes its sdist before its
+    # manylinux wheels, pip picks the sdist and the build dies with "make sure
+    # the libxml2 and libxslt development packages are installed" (measured
+    # 2026-11-27 on ubuntu-latest / Python 3.13, lxml 6.2.0). Bound it here so
+    # the resolver can only pick a release whose wheels are already up, and
+    # keep the bound in step with uv.lock. Do not "fix" this by installing
+    # libxml2-dev in CI — that hides the next race instead of removing it.
+    "lxml>=6.0,<6.2",
 ]
 dev = [
     "pytest>=7.0.0",
