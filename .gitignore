@@ -75,6 +75,11 @@ state.json
 state_*.json
 quotas.json
 *.state
+# ...except the analytics route-parity fixture: `expected/state.json` is the
+# captured `/state` body the Rust router must reproduce byte for byte, and
+# `crates/xpst-api/tests/analytics_parity.rs` reads it from the tree. Without
+# this negation CI has no fixture and the test fails with ENOENT.
+!crates/xpst-api/tests/fixtures/analytics/expected/state.json
 
 # Session files
 sessions/
