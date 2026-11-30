@@ -393,10 +393,11 @@ a bug that gets more expensive the longer it sits.
 
 ### 5.1 The composition root (a structural decision this design makes)
 
-`xpst-cli` depends on `xpst-mcp` (`crates/xpst-cli/Cargo.toml`), so anything both
-surfaces need must live **below** `xpst-mcp`. Neither depends on `xpst-pipeline`
-today; only `xpst-api` does (`crates/xpst-api/Cargo.toml:21`). And no crate
-depends on any provider crate at all — the four provider crates are islands.
+`xpst-cli` depends on `xpst-mcp` (`crates/xpst-cli/Cargo.toml:41`), so anything
+both surfaces need must live **below** `xpst-mcp`. Neither depends on
+`xpst-pipeline` today; only `xpst-api` does (`crates/xpst-api/Cargo.toml:21`).
+And no crate depends on any provider crate at all — the four provider crates are
+islands.
 
 So the publish composition cannot live in `xpst-cli` or `xpst-mcp`. Two options:
 
