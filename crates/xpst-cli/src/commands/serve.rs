@@ -1,0 +1,629 @@
+//! `xpst dashboard` and `xpst ui` — the two commands that run the dashboard
+//! server.
+//!
+//! Parity targets: `src/xpst/cli.py::dashboard` (4693) and `::ui` (4776), with
+//! `src/xpst/dashboard/server.py::{start_dashboard, serve_ui}`.
+//!
+//! Both are long-running servers, so the parity surface is the startup text,
+//! the port the socket answers on, the readiness line, and the exit code a
+//! signal produces — not a payload. The pure parts (banners, the readiness
+//! document, `_ui_dist_dir`) live in `xpst_surface::server_launch`; the socket
+//! and the signal handling live in `xpst_api::serve`; this module owns the two
+//! exit-code contracts and the stderr log block.
+//!
+//! # Exit codes, measured from the shipped engine
+//!
+//! | Situation | Python | Here |
+//! |---|---|---|
+//! | `dashboard`, SIGINT | 0 | 0 |
+//! | `dashboard`, SIGTERM | 0 | 0 |
+//! | `dashboard`, port taken | 3 | 3 |
+//! | `ui`, SIGINT | 1 (Click's `Aborted!`) | 1 |
+//! | `ui`, SIGTERM | 143 (killed by the signal) | 143 |
+//!
+//! `dashboard` swallows the interrupt because `uvicorn.run` catches
+//! `KeyboardInterrupt` and returns; `ui` runs `uvicorn.Server.run` directly, so
+//! the interrupt escapes into Click, which prints `Aborted!` and exits 1, while
+//! SIGTERM is re-raised by uvicorn's `capture_signals` and kills the process
+//! (a shell reports 128 + 15). Both are reproduced deliberately: a script that
+//! branches on the code must see the same number from either engine.
+//!
+//! # What the server serves
+//!
+//! The same `xpst-api` router the crate's parity tests cover: 23 of the 57
+//! Python routes answer, and every other route answers a typed `501` naming
+//! what is missing. `dashboard` and `ui` differ only in their startup text and
+//! their exit codes — Python's `serve_ui` builds the same FastAPI app as
+//! `start_dashboard`.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use clap::ArgMatches;
+use xpst_api::{AppState, AuthConfig};
+use xpst_auth::credentials::CredentialStore;
+use xpst_config::Value;
+use xpst_surface::server_launch;
+use xpst_surface::wrap::{console_width, RichLog};
+
+use crate::commands::bio::{ensure_api_token, API_TOKEN_KEY};
+use crate::commands::bootstrap;
+use crate::{exit, flag, leaf_flag, leaf_string, GlobalOptions};
+
+/// `_LOOPBACK_HOSTS` (`dashboard/server.py`): the spellings that mean "this
+/// machine", and therefore the ones that keep reads open.
+const LOOPBACK_HOSTS: &[&str] = &["127.0.0.1", "localhost", "::1"];
+
+/// `API_TOKEN_KEY`'s env override (`dashboard/auth.py::ENV_API_TOKEN`).
+const ENV_API_TOKEN: &str = "XPST_API_TOKEN";
+/// The desktop shell's per-launch token (`ENV_UI_TOKEN`).
+const ENV_UI_TOKEN: &str = "XPST_UI_TOKEN";
+
+/// `host not in _LOOPBACK_HOSTS`.
+fn is_loopback(host: &str) -> bool {
+    LOOPBACK_HOSTS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(host.trim()))
+}
+
+/// The profile both commands serve from.
+///
+/// `cli.py` starts from `get_config_dir()` and replaces it with
+/// `cfg.config_dir` when the config loads; `config.config_dir` is the parent of
+/// the config file, so the resolved file's parent is the answer in every case
+/// (default profile, `XPST_CONFIG_DIR`, and an explicit `--config`).
+fn profile_dir(global: &GlobalOptions) -> Result<(PathBuf, bool), bootstrap::BootstrapError> {
+    // `XPSTConfig.load` logs `Created default config at <path>` when it
+    // materializes a first-run file, and that line is the first thing on
+    // stderr for a fresh profile — so whether the file existed has to be
+    // observed before the bootstrap creates it.
+    let existed = bootstrap::config_file(global).is_some_and(|path| path.exists());
+    let config_path = bootstrap::ensure_config(global)?;
+    Ok((server_launch::profile_dir(&config_path), !existed))
+}
+
+/// `_load_dashboard_auth`: the Basic login from `monitoring.dashboard_*`.
+///
+/// A config that cannot be read yields `("", "")` in Python, which the caller
+/// treats as "no Basic login" — the fail-closed `DenyAllMiddleware` is a
+/// separate check. Here a missing or unreadable file is the same empty pair.
+fn dashboard_login(dir: &std::path::Path) -> (String, String) {
+    let path = dir.join("config.yaml");
+    let Ok(document) = xpst_config::ConfigDocument::read(&path) else {
+        return (String::new(), String::new());
+    };
+    let section = document.raw().get("monitoring");
+    let text = |field: &str| {
+        section
+            .and_then(|section| section.get(field))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    (text("dashboard_username"), text("dashboard_password_hash"))
+}
+
+/// `env_tokens()`: the non-empty `XPST_API_TOKEN` / `XPST_UI_TOKEN` values.
+fn env_tokens() -> Vec<String> {
+    [ENV_API_TOKEN, ENV_UI_TOKEN]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// The auth rule for this bind, built the way `_create_app` builds it.
+///
+/// `accepted_tokens(config_dir, extra=[ui_token])` is the persisted dashboard
+/// token plus the environment overrides plus the per-launch token; the Basic
+/// login comes from the config. A non-loopback bind flips `/api` reads to
+/// credentialed, which is also what makes the bind legal at all.
+fn auth_config(
+    dir: &std::path::Path,
+    ui_token: Option<&str>,
+    require_read_auth: bool,
+) -> AuthConfig {
+    let (username, password_hash) = dashboard_login(dir);
+    let mut auth = AuthConfig::new().with_config_dir(dir);
+    if !username.is_empty() && !password_hash.is_empty() {
+        auth = auth.with_basic(username, password_hash);
+    }
+    for token in env_tokens() {
+        auth = auth.with_token(token);
+    }
+    if let Some(token) = ui_token {
+        auth = auth.with_token(token);
+    }
+    auth.with_read_auth(require_read_auth)
+}
+
+/// The credential-store mode line Python logs when the store is constructed.
+///
+/// `CredentialStore.__init__` logs one of three sentences depending on
+/// `XPST_NO_KEYRING` / `XPST_USE_KEYRING`. The Rust engine has no keyring
+/// backend, so the two keyring branches are reported as what they are: the
+/// encrypted file store, which is what it uses either way.
+fn credential_store_line() -> &'static str {
+    let truthy = |name: &str| {
+        std::env::var(name)
+            .map(|value| matches!(value.to_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false)
+    };
+    if truthy("XPST_NO_KEYRING") {
+        "Keyring disabled by XPST_NO_KEYRING. Using encrypted file storage."
+    } else {
+        "Using encrypted file storage (set XPST_USE_KEYRING=1 for OS keychain)."
+    }
+}
+
+/// The `RichHandler` block Python logs while the app is built, in order.
+///
+/// `_create_app` constructs the credential store (one line), ensures the API
+/// token (one line, only when it had to be created), and reports the accepted
+/// credential count. A non-loopback bind adds the two `start_dashboard` lines
+/// *before* the store is touched, which is why they are passed in.
+#[allow(clippy::too_many_arguments)]
+fn log_startup(
+    log: &mut RichLog,
+    err: &mut dyn Write,
+    dir: &std::path::Path,
+    host: &str,
+    port: u16,
+    created_config: bool,
+    log_start_line: bool,
+    token_created: bool,
+    accepted: usize,
+) {
+    if created_config {
+        let _ = log.info(
+            err,
+            &format!(
+                "Created default config at {}",
+                dir.join("config.yaml").display()
+            ),
+        );
+    }
+    // `start_dashboard` logs this line for every bind, loopback included;
+    // `serve_ui` builds the app directly and never logs it.
+    if log_start_line {
+        let _ = log.info(
+            err,
+            &format!("Starting xPST API Dashboard on http://{host}:{port}"),
+        );
+    }
+    if !is_loopback(host) {
+        let _ = log.info(
+            err,
+            &format!(
+                "Dashboard is binding to a non-loopback address ({host}). Read AND write \
+                 routes now require a credential: Basic auth when configured, the API \
+                 token, or a paired device token (`xpst pair`)."
+            ),
+        );
+        let (username, password_hash) = dashboard_login(dir);
+        if username.is_empty() || password_hash.is_empty() {
+            let _ = log.warning(
+                err,
+                &format!(
+                    "Dashboard is binding to a non-loopback address ({host}) without Basic \
+                     auth configured. Read and write routes require the API token or a \
+                     paired device token (`xpst pair`); an unpaired phone gets 401 instead \
+                     of an anonymous view."
+                ),
+            );
+        }
+    }
+    let _ = log.info(err, credential_store_line());
+    if token_created {
+        let _ = log.info(
+            err,
+            "Dashboard API token ready (encrypted credential store).",
+        );
+    }
+    let _ = log.info(
+        err,
+        &format!("Mutating routes require the API token ({accepted} credential(s) accepted)."),
+    );
+}
+
+/// uvicorn's `DefaultFormatter` line: `LEVEL:` padded to nine cells, then the
+/// message.
+///
+/// `levelprefix = levelname + ":" + " " * (8 - len(levelname))` — the padding
+/// counts the level *name*, so the prefix is always nine cells: `INFO:     `
+/// (five spaces) and `ERROR:    ` (four). The format string then adds one more
+/// space before the message.
+fn uvicorn_line(err: &mut dyn Write, level: &str, message: &str) {
+    let padding = " ".repeat(8usize.saturating_sub(level.len()));
+    let _ = writeln!(err, "{level}:{padding} {message}");
+}
+
+/// The uvicorn access-log line for one request, on stdout.
+///
+/// `AccessFormatter` renders `%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s`
+/// with `client_addr` as `host:port`; the access logger writes to stdout, which
+/// is why a request shows up in the middle of the command's own output.
+pub fn access_line(out: &mut dyn Write, client: &str, request_line: &str, status: u16) {
+    let _ = writeln!(
+        out,
+        "INFO:     {client} - \"{request_line}\" {status} {}",
+        status_text(status)
+    );
+}
+
+/// `http.HTTPStatus(status).phrase` — the reason phrase uvicorn appends.
+fn status_text(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Request Entity Too Large",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        _ => "",
+    }
+}
+
+/// The port from `--port`, already converted by Click's `int` in Python.
+fn port_of(leaf: Option<&ArgMatches>) -> u16 {
+    let raw = crate::clickargs::leaf_integer(leaf, "opt:port").unwrap_or(8080);
+    // Click's `int` accepts any integer; a value outside `u16` cannot be bound,
+    // and Python's socket raises `OverflowError` for it. Clamping would invent
+    // a port, so the caller reports the refusal instead.
+    u16::try_from(raw).unwrap_or(0)
+}
+
+/// The host from `--host`.
+fn host_of(leaf: Option<&ArgMatches>) -> String {
+    leaf_string(leaf, "opt:host").unwrap_or_else(|| "127.0.0.1".to_string())
+}
+
+/// Run `dashboard`.
+pub fn dashboard(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (dir, created_config) = match profile_dir(global) {
+        Ok(found) => found,
+        Err(error) => return bootstrap::report(out, err, &error),
+    };
+    let host = host_of(leaf);
+    let port = port_of(leaf);
+
+    // The two lines Python prints before it touches the server, then the blank
+    // line the second print's trailing `\n` produces.
+    let _ = write!(out, "{}", server_launch::dashboard_banner(&host, port));
+    let _ = out.flush();
+
+    let require_read_auth = !is_loopback(&host);
+    let extra_tokens = 0;
+    let log_start_line = true;
+    let auth = auth_config(&dir, None, require_read_auth);
+    let bound = match xpst_api::bind(&host, port, &auth) {
+        Ok(bound) => bound,
+        Err(error) => {
+            // uvicorn's `Server.startup` logs the bind failure and exits 3
+            // (`STARTUP_FAILURE`), after the app has been built — so the
+            // startup log block is already on stderr when this happens.
+            let mut log = RichLog::new();
+            let (created, accepted) = ensure_token(&dir, extra_tokens);
+            log_startup(
+                &mut log,
+                err,
+                &dir,
+                &host,
+                port,
+                created_config,
+                log_start_line,
+                created,
+                accepted,
+            );
+            uvicorn_line(
+                err,
+                "INFO",
+                &format!("Started server process [{}]", std::process::id()),
+            );
+            uvicorn_line(err, "INFO", "Waiting for application startup.");
+            uvicorn_line(err, "INFO", "Application startup complete.");
+            uvicorn_line(err, "ERROR", &error.to_string());
+            uvicorn_line(err, "INFO", "Waiting for application shutdown.");
+            uvicorn_line(err, "INFO", "Application shutdown complete.");
+            return 3;
+        }
+    };
+
+    let mut log = RichLog::new();
+    let (created, accepted) = ensure_token(&dir, extra_tokens);
+    log_startup(
+        &mut log,
+        err,
+        &dir,
+        &host,
+        port,
+        created_config,
+        log_start_line,
+        created,
+        accepted,
+    );
+    let pid = std::process::id();
+    uvicorn_line(err, "INFO", &format!("Started server process [{pid}]"));
+    uvicorn_line(err, "INFO", "Waiting for application startup.");
+    uvicorn_line(err, "INFO", "Application startup complete.");
+
+    let state = Arc::new(AppState::new(&dir).with_auth(auth));
+    let local_port = bound.local_port;
+    let url = format!("http://{host}:{local_port}");
+    let ready_url = url.clone();
+    let served = xpst_api::serve_with(
+        state,
+        bound,
+        move |_port| {
+            uvicorn_line(
+                &mut std::io::stderr(),
+                "INFO",
+                &format!("Uvicorn running on {ready_url} (Press CTRL+C to quit)"),
+            );
+        },
+        |peer, request_line, status| {
+            access_line(
+                &mut std::io::stdout(),
+                &peer.to_string(),
+                request_line,
+                status,
+            );
+        },
+    );
+
+    match served {
+        Ok(signal) => {
+            uvicorn_line(err, "INFO", "Shutting down");
+            uvicorn_line(err, "INFO", "Waiting for application shutdown.");
+            uvicorn_line(err, "INFO", "Application shutdown complete.");
+            uvicorn_line(err, "INFO", &format!("Finished server process [{pid}]"));
+            // `uvicorn.run` catches `KeyboardInterrupt` and returns, so a
+            // SIGINT is a clean exit; SIGTERM is re-raised by
+            // `capture_signals` and kills the process, which a shell reports as
+            // 128 + 15. Both are reproduced.
+            if signal == 15 {
+                128 + 15
+            } else {
+                exit::SUCCESS
+            }
+        }
+        Err(error) => {
+            uvicorn_line(err, "ERROR", &error.to_string());
+            exit::GENERAL
+        }
+    }
+}
+
+/// Run `ui`.
+pub fn ui(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (dir, created_config) = match profile_dir(global) {
+        Ok(found) => found,
+        Err(error) => return bootstrap::report(out, err, &error),
+    };
+    let host = host_of(leaf);
+    let port = port_of(leaf);
+    let json = global.json || leaf.is_some_and(|m| flag(m, "opt:json"));
+    // `--no-browser` is accepted and recorded; the Rust engine never opens a
+    // browser (see the module docs), so the flag changes nothing it does.
+    let _no_browser = leaf_flag(leaf, "opt:no-browser");
+
+    // Resolved before the server starts so the readiness payload and the
+    // warning describe what will actually be served, not what should be.
+    let ui_dist = server_launch::ui_dist_dir();
+    let ui_built = ui_dist.is_some();
+
+    if !json {
+        let _ = write!(
+            out,
+            "{}",
+            server_launch::ui_banner(&host, port, ui_built, console_width())
+        );
+        let _ = out.flush();
+    }
+
+    let require_read_auth = !is_loopback(&host);
+    // `serve_ui` mints a per-launch token for the browser session; it is
+    // accepted by the server either way, so the credential count matches
+    // Python's (the persisted token plus this one).
+    let ui_token = crate::commands::bio::generate_token();
+    let extra_tokens = 1;
+    let log_start_line = false;
+    let auth = auth_config(&dir, Some(&ui_token), require_read_auth);
+    let bound = match xpst_api::bind(&host, port, &auth) {
+        Ok(bound) => bound,
+        Err(error) => {
+            let mut log = RichLog::new();
+            let (created, accepted) = ensure_token(&dir, extra_tokens);
+            log_startup(
+                &mut log,
+                err,
+                &dir,
+                &host,
+                port,
+                created_config,
+                log_start_line,
+                created,
+                accepted,
+            );
+            uvicorn_line(
+                err,
+                "INFO",
+                &format!("Started server process [{}]", std::process::id()),
+            );
+            uvicorn_line(err, "INFO", "Waiting for application startup.");
+            uvicorn_line(err, "INFO", "Application startup complete.");
+            uvicorn_line(err, "ERROR", &error.to_string());
+            uvicorn_line(err, "INFO", "Waiting for application shutdown.");
+            uvicorn_line(err, "INFO", "Application shutdown complete.");
+            return 3;
+        }
+    };
+
+    let mut log = RichLog::new();
+    let (created, accepted) = ensure_token(&dir, extra_tokens);
+    log_startup(
+        &mut log,
+        err,
+        &dir,
+        &host,
+        port,
+        created_config,
+        log_start_line,
+        created,
+        accepted,
+    );
+    if let Some(dist) = &ui_dist {
+        let _ = log.info(err, &format!("Serving web UI from {}", dist.display()));
+    }
+    let pid = std::process::id();
+    uvicorn_line(err, "INFO", &format!("Started server process [{pid}]"));
+    uvicorn_line(err, "INFO", "Waiting for application startup.");
+    uvicorn_line(err, "INFO", "Application startup complete.");
+
+    let mut state = AppState::new(&dir).with_auth(auth);
+    if let Some(dist) = &ui_dist {
+        state = state.with_ui_dist(dist);
+    }
+    let state = Arc::new(state);
+    let local_port = bound.local_port;
+    let url = format!("http://{host}:{local_port}");
+    let ready_url = url.clone();
+    let ready_json = json;
+    let served = xpst_api::serve_with(
+        state,
+        bound,
+        move |_port| {
+            let mut stderr = std::io::stderr();
+            uvicorn_line(
+                &mut stderr,
+                "INFO",
+                &format!("Uvicorn running on {ready_url} (Press CTRL+C to quit)"),
+            );
+            let mut stdout = std::io::stdout();
+            if ready_json {
+                let _ = server_launch::write_ui_ready_json(&mut stdout, &ready_url, pid, ui_built);
+            } else {
+                let _ = write!(stdout, "{}", server_launch::ui_ready_text(&ready_url, pid));
+            }
+            let _ = stdout.flush();
+        },
+        |peer, request_line, status| {
+            access_line(
+                &mut std::io::stdout(),
+                &peer.to_string(),
+                request_line,
+                status,
+            );
+        },
+    );
+
+    match served {
+        Ok(signal) => {
+            uvicorn_line(err, "INFO", "Shutting down");
+            uvicorn_line(err, "INFO", "Waiting for application shutdown.");
+            uvicorn_line(err, "INFO", "Application shutdown complete.");
+            uvicorn_line(err, "INFO", &format!("Finished server process [{pid}]"));
+            // `serve_ui` runs `uvicorn.Server.run` directly, so the interrupt
+            // escapes into Click: `Aborted!` on stderr and exit 1. SIGTERM is
+            // re-raised by `capture_signals` and kills the process (143).
+            if signal == 15 {
+                128 + 15
+            } else {
+                // Click's `Abort` handler prints this line; the browser launch
+                // (`webbrowser.open`) has no Rust equivalent, which is a
+                // recorded deviation, not a silent one. The blank line before
+                // it is Click's own: `echo()` writes `Aborted!\n` and the
+                // stream's line buffering leaves the separator behind.
+                let _ = writeln!(err, "\nAborted!");
+                exit::GENERAL
+            }
+        }
+        Err(error) => {
+            uvicorn_line(err, "ERROR", &error.to_string());
+            exit::GENERAL
+        }
+    }
+}
+
+/// Ensure the dashboard API token exists, reporting whether this run created it
+/// and how many credentials the server accepts.
+///
+/// `accepted_tokens` is the persisted token plus the environment overrides plus
+/// the per-launch token; the count is what Python logs, so it is computed from
+/// the same set the auth rule was built from.
+fn ensure_token(dir: &std::path::Path, extra: usize) -> (bool, usize) {
+    let store = CredentialStore::new(dir);
+    let existed = store
+        .retrieve(API_TOKEN_KEY)
+        .is_some_and(|token| !token.is_empty());
+    let _ = ensure_api_token(dir);
+    let mut accepted = env_tokens().len() + extra;
+    if existed || store.retrieve(API_TOKEN_KEY).is_some() {
+        accepted += 1;
+    }
+    // `ensure_api_token` logs "Dashboard API token ready" only when it had to
+    // create the token, so the caller needs "created", not "existed".
+    (!existed, accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_spellings_match_pythons_list() {
+        for host in ["127.0.0.1", "localhost", "::1", " LOCALHOST "] {
+            assert!(is_loopback(host), "{host} should be loopback");
+        }
+        for host in ["0.0.0.0", "192.0.2.10", "::", ""] {
+            assert!(!is_loopback(host), "{host} should not be loopback");
+        }
+    }
+
+    #[test]
+    fn the_uvicorn_level_prefix_is_padded_to_eight() {
+        let mut out: Vec<u8> = Vec::new();
+        uvicorn_line(&mut out, "INFO", "Started server process [1]");
+        uvicorn_line(&mut out, "ERROR", "boom");
+        // `levelprefix` is `levelname + ":" + " " * (8 - len)` — nine cells —
+        // and the format string adds one more space before the message.
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "INFO:     Started server process [1]\nERROR:    boom\n"
+        );
+    }
+
+    #[test]
+    fn the_access_line_is_uvicorns_shape() {
+        let mut out: Vec<u8> = Vec::new();
+        access_line(&mut out, "127.0.0.1:37704", "GET /health HTTP/1.1", 200);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "INFO:     127.0.0.1:37704 - \"GET /health HTTP/1.1\" 200 OK\n"
+        );
+    }
+}

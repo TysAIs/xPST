@@ -75,8 +75,10 @@ pub mod devices;
 pub mod handlers;
 pub mod parity;
 pub mod registry;
+pub mod serve;
 
-pub use app::{build_router, dispatch, AppState, PublisherRegistry};
+pub use app::{build_router, build_router_with, dispatch, AppState, PublisherRegistry};
 pub use auth::{AuthConfig, BasicLogin, Credential, PublicReason, PUBLIC_BY_DESIGN};
-pub use bind::{is_loopback, BindError, BindPlan, LOOPBACK_HOSTS};
+pub use bind::{is_loopback, plan_bind_with, BindError, BindPlan, LOOPBACK_HOSTS};
 pub use registry::{lookup, Access, Handler, Method, RouteSpec, RouteStatus, ROUTES};
+pub use serve::{bind, serve, serve_with, Bound, ServeError};

@@ -23,14 +23,14 @@ LEDGER = REPO_ROOT / "docs" / "technical" / "rust-parity-ledger.md"
 GATES = REPO_ROOT / "docs" / "technical" / "cli-parity-gates.md"
 CRATES_README = REPO_ROOT / "crates" / "README.md"
 
-# The ledger's own headline: "**67 of 88 leaf commands are implemented.**"
+# The ledger's own headline: "**69 of 88 leaf commands are implemented.**"
 _LEDGER_HEADLINE_RE = re.compile(r"\*\*(\d+) of (\d+) leaf commands are implemented\.\*\*")
 
-# "<N> of <M>" — an implemented-count claim, e.g. "the ledger now reads **67 of 88**".
+# "<N> of <M>" — an implemented-count claim, e.g. "the ledger now reads **69 of 88**".
 # The lookarounds keep it off "88 − 61" and off a version-like "1.2 of 3".
 _IMPLEMENTED_CLAIM_RE = re.compile(r"(?<![\w.])(\d+) of (\d+)(?![\w])")
 
-# "<N> of the <M>" — a stub-count claim, e.g. "21 of the 88 leaf commands".
+# "<N> of the <M>" — a stub-count claim, e.g. "19 of the 88 leaf commands".
 _STUB_CLAIM_RE = re.compile(r"(?<![\w.])(\d+) of the (\d+)(?![\w])")
 
 

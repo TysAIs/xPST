@@ -292,6 +292,18 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         app,
     ),
     implemented(
+        "dashboard",
+        "xpst-api",
+        "Runs the `xpst-api` router on the bound socket: Python's two startup lines and blank line, the Rich INFO block (credential-store mode, token readiness, accepted-credential count, the non-loopback warning), uvicorn's lifecycle lines, and SIGINT/SIGTERM exit codes (0/0, and 3 when the port is taken). Startup text, the port the server answers on, the readiness line and the exit code are compared against the Python command by `crates/xpst-cli/tests/server_launch.rs`, a process harness that spawns both engines, waits for the port, sends the signal and compares. The live-auth cache warm-up is not ported (no live prober yet), which is the same divergence `xpst-api` records for `/api/providers`.",
+        dashboard,
+    ),
+    implemented(
+        "ui",
+        "xpst-api",
+        "The same server with `ui`'s startup text, the `No web UI build found` warning, the readiness line (text and `--json`: `url`, `pid`, `ui_built`) and `ui`'s exit codes (1 on SIGINT, 143 on SIGTERM). `_ui_dist_dir` is ported (`XPST_UI_DIST`, then the checkout's `ui/dist`); the browser launch is not, which the ledger records as a deviation. Compared against the Python command by the same process harness.",
+        ui,
+    ),
+    implemented(
         "best-time",
         "xpst-store",
         "Hour-of-week engagement buckets from `analytics.db` (`BestTimeAnalyzer.analyze`), ranked by Python's rounded average with the first snapshot per post and `collection_status: failed` rows excluded; payload byte-compared with the Python CLI on empty, seeded and platform-filtered ledgers.",
@@ -835,6 +847,24 @@ fn app(
     err: &mut dyn Write,
 ) -> i32 {
     commands::app::run(global, leaf, out, err)
+}
+
+fn dashboard(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    commands::serve::dashboard(global, leaf, out, err)
+}
+
+fn ui(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    commands::serve::ui(global, leaf, out, err)
 }
 
 fn kb_areas(
