@@ -22,6 +22,7 @@ this file's own text carries no contiguous address for the tree scanner to find.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,15 +48,29 @@ RESERVED_EMAIL = "someone" + "@" + "example" + "." + "test"
 
 
 def _git_env(home: Path) -> dict[str, str]:
-    return {
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-        "HOME": str(home),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "Tester",
-        "GIT_COMMITTER_NAME": "Tester",
-        "GIT_AUTHOR_EMAIL": NOREPLY_EMAIL,
-        "GIT_COMMITTER_EMAIL": NOREPLY_EMAIL,
-    }
+    """The real environment with the git identity pinned.
+
+    Inherit rather than replace: a stripped environment breaks on Windows,
+    where the interpreter needs ``SYSTEMROOT`` (and friends) to start at all --
+    a child ``python`` then dies with "Fatal Python error:
+    _Py_HashRandomization_Init: failed to get random numbers to initialize
+    Python" before it can run a single line of the guard. ``HOME`` is pinned so
+    git cannot read the developer's own config, and ``GIT_CONFIG_NOSYSTEM``
+    keeps a system-wide config out of the fixture.
+    """
+    env = dict(os.environ)
+    env.update(
+        {
+            "HOME": str(home),
+            "USERPROFILE": str(home),  # Windows' HOME
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "Tester",
+            "GIT_COMMITTER_NAME": "Tester",
+            "GIT_AUTHOR_EMAIL": NOREPLY_EMAIL,
+            "GIT_COMMITTER_EMAIL": NOREPLY_EMAIL,
+        }
+    )
+    return env
 
 
 def _run(repo: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
