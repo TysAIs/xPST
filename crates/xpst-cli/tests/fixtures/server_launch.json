@@ -1,0 +1,319 @@
+{
+  "schema_version": 1,
+  "captured_from": "src/xpst/cli.py::dashboard / ::ui",
+  "note": "Produced by xtask/scripts/capture_server_launch.py: each scenario spawns the real Python command, waits for the port, probes the routes, sends the signal and records the exit code, stdout and stderr. Machine-specific values are masked (see the script's docstring).",
+  "environment": {
+    "TZ": "UTC",
+    "LC_ALL": "C",
+    "LANG": "C",
+    "PYTHONHASHSEED": "0",
+    "PYTHONUNBUFFERED": "1",
+    "NO_COLOR": "1",
+    "TERM": "dumb",
+    "COLUMNS": "80",
+    "XPST_DISABLE_AUTH_WARM": "1"
+  },
+  "scenario_count": 10,
+  "scenarios": [
+    {
+      "name": "dashboard_sigint",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 0,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_sigterm",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": "SIGTERM",
+      "hold_port": false,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 143,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_existing_profile",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {},
+      "seed": {
+        "config.yaml": "version: 3\n"
+      },
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 0,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_port_taken",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": null,
+      "hold_port": true,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [],
+      "connect_host": "127.0.0.1",
+      "listening": false,
+      "exit_code": 3,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nERROR:    [Errno 98] error while attempting to bind on address ('127.0.0.1', PORT): [errno 98] address already in use\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\n",
+      "bodies": [],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_non_loopback_host",
+      "argv": [
+        "dashboard",
+        "--host",
+        "127.0.0.2"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {
+        "XPST_API_TOKEN": "capture-token"
+      },
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.2",
+      "listening": true,
+      "exit_code": 0,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.2:PORT\nPress Ctrl+C to stop\n\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.2:PORT                             \n[STAMP] INFO     Dashboard is binding to a non-loopback address     \n                             (127.0.0.2). Read AND write routes now require a   \n                             credential: Basic auth when configured, the API    \n                             token, or a paired device token (`xpst pair`).     \n[STAMP] WARNING  Dashboard is binding to a non-loopback address     \n                             (127.0.0.2) without Basic auth configured. Read and\n                             write routes require the API token or a paired     \n                             device token (`xpst pair`); an unpaired phone gets \n                             401 instead of an anonymous view.                  \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.2:PORT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "ui_sigint",
+      "argv": [
+        "ui",
+        "--no-browser"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 1,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": false}\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n\nAborted!\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "ui_json_sigint",
+      "argv": [
+        "ui",
+        "--no-browser",
+        "--json"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 1,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": false}\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n\nAborted!\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "ui_sigterm",
+      "argv": [
+        "ui",
+        "--no-browser"
+      ],
+      "signal": "SIGTERM",
+      "hold_port": false,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 143,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": false}\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "ui_with_build",
+      "argv": [
+        "ui",
+        "--no-browser",
+        "--json"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {
+        "XPST_UI_DIST": "<PROFILE>/ui-dist"
+      },
+      "seed": {
+        "ui-dist/index.html": "<!doctype html><title>captured build</title>"
+      },
+      "seed_dirs": [],
+      "probes": [
+        "/",
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 1,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": true}\nINFO:     127.0.0.1:CLIENT - \"GET / HTTP/1.1\" 200 OK\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \n[STAMP] INFO     Serving web UI from <PROFILE>/ui-dist           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n\nAborted!\n",
+      "bodies": [
+        {
+          "path": "/",
+          "status": 200,
+          "sha256": "b82526dd948b96bf120d2dfaa106e198a7310917f9071c120563fa11cf8e544f",
+          "body": "<!doctype html><title>captured build</title>"
+        },
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    },
+    {
+      "name": "ui_dist_override_empty",
+      "argv": [
+        "ui",
+        "--no-browser",
+        "--json"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "env": {
+        "XPST_UI_DIST": "<PROFILE>/empty-dist"
+      },
+      "seed": {},
+      "seed_dirs": [
+        "empty-dist"
+      ],
+      "probes": [
+        "/health"
+      ],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 1,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": false}\nINFO:     127.0.0.1:CLIENT - \"GET /health HTTP/1.1\" 200 OK\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n\nAborted!\n",
+      "bodies": [
+        {
+          "path": "/health",
+          "status": 200,
+          "sha256": "a1098034225a528ea0f9089424bdaa72dda90b20c81bdb1b3810518b7b2a017a",
+          "body": "{\"status\":\"healthy\",\"platforms\":{},\"total_processed\":0}"
+        }
+      ],
+      "compare": "full"
+    }
+  ]
+}

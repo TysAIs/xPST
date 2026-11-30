@@ -40,6 +40,7 @@ pub mod quota;
 pub mod readiness;
 pub mod schedule;
 pub mod security;
+pub mod serve;
 pub mod setup;
 pub mod setup_transaction;
 pub mod state;

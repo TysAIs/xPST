@@ -59,6 +59,19 @@ pub fn ensure_config(global: &GlobalOptions) -> Result<PathBuf, BootstrapError> 
     load_document(global).map(|(path, _)| path)
 }
 
+/// The config file this invocation would use, without creating anything.
+///
+/// `--config` names the file; otherwise it is `$XPST_CONFIG_DIR/config.yaml`
+/// (or `$HOME/.xpst/config.yaml`). Normalised the way `Path(...)` normalises
+/// it, so the answer matches what [`load_document`] will read.
+#[must_use]
+pub fn config_file(global: &GlobalOptions) -> Option<PathBuf> {
+    match global.config_path.as_deref() {
+        Some(raw) => Some(xpst_config::python_path(Path::new(raw))),
+        None => default_config_file().ok(),
+    }
+}
+
 /// The default config file, normalised the way `Path(...)` normalises it.
 ///
 /// `XPST_CONFIG_DIR=./cfg` is a legal override, and Python's

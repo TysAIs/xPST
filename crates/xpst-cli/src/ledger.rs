@@ -533,4 +533,38 @@ pub const DEVIATIONS: &[&str] = &[
      plus a line naming `python -m xpst setup`. The exit code is the one real difference between \
      the two commands — `setup` answers `EXIT_CONFIG_ERROR` (2) where the `wizard` alias answers \
      `EXIT_AUTH_FAILURE` (3) — and both are pinned by their own fixture rows.",
+    "`dashboard` and `ui` serve the `xpst-api` router, so 23 of the 57 Python routes answer and \
+     every other route answers a typed `501` naming what is missing (the same surface \
+     `crates/xpst-api/tests/route_parity.rs` pins). The startup text, the Rich INFO block, \
+     uvicorn's lifecycle and access lines, the readiness line and the exit codes are \
+     byte-compared by `crates/xpst-cli/tests/server_launch.rs`; the routes themselves are the \
+     route-parity slice's contract, not this one's.",
+    "`dashboard` and `ui` do not warm the live-auth cache. `_create_app` starts \
+     `warm_auth_status_cache` in a background thread, which probes every configured platform \
+     (`dashboard/api.py:193` → `:117` `collect_live_auth_status`); the Rust engine has no live \
+     prober yet, so it starts without one — the same divergence `xpst-api` records for \
+     `/api/providers`. The harness pins `XPST_DISABLE_AUTH_WARM=1` so the rest of the startup \
+     block is compared instead of racing a background thread.",
+    "`ui` does not open a browser. Python calls `webbrowser.open` on a daemon thread once the \
+     server is listening; a compiled engine has no default browser to open and a wrong one is \
+     worse than none, so `--no-browser` is the parity surface and the flag changes nothing here. \
+     The readiness line, the URL and the exit codes are identical either way.",
+    "`ui`'s `_ui_dist_dir` cannot find a wheel-packaged bundle: Python looks in \
+     `xpst/dashboard/webui` (embedded by `packaging/hatch_ui.py`), which is a directory inside \
+     the *Python* package. The Rust engine honours `XPST_UI_DIST` first (a set-but-empty \
+     directory is a miss, not a fall-through, exactly as Python does) and then the checkout's \
+     `ui/dist`, resolved from the binary's own location; a packaged Rust build points \
+     `XPST_UI_DIST` at the bundle it ships. `ui_built` and the warning line are compared for \
+     both branches.",
+    "`dashboard` and `ui` reproduce uvicorn's access log on stdout (`INFO:     <peer> - \"<request \
+     line>\" <status> <phrase>`) and its lifecycle lines on stderr, because a script that greps \
+     the readiness line out of stdout sees the same stream either way. The peer port is the \
+     client's ephemeral port, so the harness masks it; the request line, the status and the \
+     reason phrase are compared.",
+    "`dashboard` and `ui` exit with the code a shell reports, which is what the harness compares: \
+     `dashboard` returns 0 on SIGINT (uvicorn's `run` catches `KeyboardInterrupt`) and 143 on \
+     SIGTERM (uvicorn re-raises the captured signal, so the process dies of it); `ui` returns 1 \
+     on SIGINT (the interrupt escapes into Click, which prints `Aborted!`) and 143 on SIGTERM. \
+     A taken port is exit 3 in both engines, with uvicorn's `[Errno 98] error while attempting \
+     to bind on address ('<host>', <port>): [errno 98] address already in use` line.",
 ];

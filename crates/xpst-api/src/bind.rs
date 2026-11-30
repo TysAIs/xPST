@@ -79,7 +79,23 @@ pub struct BindPlan {
 
 /// Decide whether this bind may happen, and what it implies.
 pub fn plan_bind(host: &str, port: u16, auth: &AuthConfig) -> Result<BindPlan, BindError> {
-    if port == 0 {
+    plan_bind_with(host, port, auth, false)
+}
+
+/// [`plan_bind`] with the port-0 rule made explicit.
+///
+/// `allow_ephemeral` is for the two commands that *run* the server
+/// (`xpst dashboard`, `xpst ui`): `--port 0` there means "any free port", which
+/// is what Python's uvicorn does and what the desktop shell's port picker and
+/// the parity harness rely on. Every other caller keeps the refusal, because a
+/// configured port of 0 is a configuration mistake rather than a request.
+pub fn plan_bind_with(
+    host: &str,
+    port: u16,
+    auth: &AuthConfig,
+    allow_ephemeral: bool,
+) -> Result<BindPlan, BindError> {
+    if port == 0 && !allow_ephemeral {
         return Err(BindError::InvalidPort { port });
     }
     let loopback = is_loopback(host);

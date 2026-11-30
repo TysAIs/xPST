@@ -107,6 +107,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `xpst schedule run` refuses with `paused: true` instead of reporting
   "nothing due". Resuming re-enables publishing, so the MCP tool is
   consent-gated; pausing deliberately is not.
+- **`xpst dashboard` and `xpst ui` run on the Rust engine.** The two commands
+  that start the dashboard server were the last local, network-free CLI stubs;
+  they now bind the `xpst-api` router (23 of the 57 Python routes answer, the
+  rest answer a typed `501` naming what is missing), print Python's startup
+  text and Rich INFO block, reproduce uvicorn's lifecycle and access lines, and
+  exit with the same code a shell sees — `dashboard` 0 on SIGINT and 143 on
+  SIGTERM, `ui` 1 on SIGINT (Click's `Aborted!`) and 143 on SIGTERM, and 3 when
+  the port is taken. `ui`'s readiness line (`url`, `pid`, `ui_built`) and
+  `_ui_dist_dir` (`XPST_UI_DIST`, then the checkout's `ui/dist`) are ported.
+  Proven by a process harness (`crates/xpst-cli/tests/server_launch.rs` over
+  `xtask/scripts/capture_server_launch.py`): ten scenarios spawn both engines,
+  wait for the port, probe the routes, send the signal and compare stdout,
+  stderr and the exit code. The live-auth cache warm-up and the browser launch
+  are the two named deviations. The CLI parity ledger moves to **69 of 88**.
 
 ### Fixed
 - **The CLI and the dashboard start when the distribution is not installed.**

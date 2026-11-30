@@ -2,14 +2,17 @@
 
 Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11-25`, PR #46).
 
-> **Status after tranche 11.** The six local halves recommended at the bottom of this
+> **Status after tranche 12.** The six local halves recommended at the bottom of this
 > document are ported (`feat/rust-cli-tranche-11-2026-11-25`): `setup`, `connect`,
 > `update --components`, `followers` and `media fetch` moved their ledger rows, and
 > `auth api-token` is ported as a branch while the `auth` row stays a stub — its default
-> invocation is the network probe. The ledger now reads **67 of 88**, and the three
-> `Python network` corrections this document argued for (`setup`, `followers`,
-> `media fetch` → `possible`) are applied. The map below is left as the snapshot it is;
-> the generated ledger is the current count.
+> invocation is the network probe. Tranche 12 then took the last two local commands,
+> `dashboard` and `ui` (gate B below), with a process harness
+> (`crates/xpst-cli/tests/server_launch.rs`) that spawns both engines, waits for the port,
+> sends the signal and compares the startup text, the readiness line and the exit code.
+> The ledger now reads **69 of 88**, and the three `Python network` corrections this
+> document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
+> map below is left as the snapshot it is; the generated ledger is the current count.
 >
 > **Count corrected 2026-11-26.** This note said 66 and the re-derivation below said 61;
 > both were stale. `docs/technical/rust-parity-ledger.md` is the source of truth for the
@@ -153,12 +156,21 @@ What each command actually reaches:
 - **`watch`** — `Scheduler` (`cli.py:830`) → `engine.check_and_post` (`scheduler.py:202`), in a
   loop with no local mode.
 
-## Gate B — the FastAPI dashboard port (2 commands)
+## Gate B — the FastAPI dashboard port (2 commands) — **closed by tranche 12**
 
 `dashboard` (`cli.py:4711` → `dashboard/server.py:933`) and `ui` (`cli.py:4831` →
 `dashboard/server.py:999`) both start the same application. That is the `xpst-api` project, not a
 tranche item, and `ui --json`'s readiness line (`url`, `pid`, `ui_built`, `cli.py:4814`) is
 only meaningful once the server exists.
+
+Both are now ported. The server half was already there (`crates/xpst-api` serves 23 of the 57
+routes and answers a typed `501` for the rest); tranche 12 added the command that binds it,
+prints Python's exact lines and shuts down cleanly, and proved it with a **process harness**
+(`crates/xpst-cli/tests/server_launch.rs` over `xtask/scripts/capture_server_launch.py`): ten
+scenarios spawn both engines, wait for the port, probe the routes, send SIGINT or SIGTERM and
+compare the startup text, the Rich INFO block, uvicorn's lifecycle and access lines, the
+readiness line and the exit code. The live-auth warm-up and the browser launch are the two
+named deviations (see the ledger's deviations section).
 
 Route count, measured rather than quoted: `_create_app` mounts a 47-route `APIRouter`
 (`dashboard/api.py:312`) plus 10 routes declared in `dashboard/server.py` — **57 application

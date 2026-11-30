@@ -327,6 +327,55 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// [`build_router`] plus a per-request observer, for the commands that serve it.
+///
+/// `xpst dashboard` and `xpst ui` reproduce uvicorn's access log, which is one
+/// line per request on stdout. The observer runs after the response is built
+/// and receives the peer address, the request line and the status — the three
+/// fields `AccessFormatter` renders. Tests keep using [`build_router`], so the
+/// router's own behaviour is unchanged.
+pub fn build_router_with<F>(state: Arc<AppState>, observer: F) -> Router
+where
+    F: Fn(std::net::SocketAddr, &str, u16) + Clone + Send + Sync + 'static,
+{
+    let shared = observer;
+    Router::<Arc<AppState>>::new()
+        .fallback(handle_request)
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let observer = shared.clone();
+                async move {
+                    let peer = request
+                        .extensions()
+                        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                        .map(|info| info.0);
+                    let method = request.method().clone();
+                    let target = request
+                        .uri()
+                        .path_and_query()
+                        .map_or_else(|| "/".to_string(), |path| path.as_str().to_string());
+                    let version = request.version();
+                    let response = next.run(request).await;
+                    if let Some(peer) = peer {
+                        let request_line = format!(
+                            "{} {} {}",
+                            method,
+                            target,
+                            match version {
+                                axum::http::Version::HTTP_10 => "HTTP/1.0",
+                                axum::http::Version::HTTP_2 => "HTTP/2.0",
+                                _ => "HTTP/1.1",
+                            }
+                        );
+                        observer(peer, &request_line, response.status().as_u16());
+                    }
+                    response
+                }
+            },
+        ))
+        .with_state(state)
+}
+
 /// The one request entry point.
 pub async fn handle_request(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,

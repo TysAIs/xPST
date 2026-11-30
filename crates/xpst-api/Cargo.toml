@@ -10,7 +10,10 @@ publish = false
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-tokio = { version = "1", features = ["rt", "net", "time", "macros"] }
+# `rt-multi-thread` + `signal` are for `serve`: the two commands that run this
+# crate (`xpst dashboard`, `xpst ui`) need a runtime and a SIGINT/SIGTERM
+# handler. `net` is the listener; `time` is the graceful-shutdown drain.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "signal"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
