@@ -137,7 +137,14 @@ def mask_address(address: str) -> str:
 
 
 def _tld(domain: str) -> str:
-    return domain.rsplit(".", 1)[-1] if "." in domain else ""
+    """Return the last label, so a bare ``test`` is its own TLD.
+
+    A dotless domain is not a valid public host, but ``test``/``invalid``/
+    ``localhost`` are single-label reserved names (RFC 6761) and ``x@test`` is a
+    legitimate placeholder. Returning ``""`` for a dotless domain would reject
+    it, so the last label is the right answer either way.
+    """
+    return domain.rsplit(".", 1)[-1]
 
 
 def is_allowed(address: str, allowlist: Iterable[str] = ()) -> bool:

@@ -198,6 +198,76 @@ def test_accepted_identities_pass(tmp_path, address):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+# --- Classification edge cases -------------------------------------------
+# The lookalikes matter more than the happy paths: a guard that accepts
+# ``x@users.noreply.github.com.attacker.com`` because it "ends with" the
+# noreply domain is a guard that never fires on the thing it exists to catch.
+# ``_tld`` returning "" for a dotless domain was a real bug found by probing
+# (``x@test`` was rejected although ``test`` is a reserved single-label name).
+
+
+def _load_guard():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("check_commit_identities", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["check_commit_identities"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("address", "allowed"),
+    [
+        # accepted
+        (NOREPLY_EMAIL, True),
+        ("Tys" + "AIs" + "@" + "users.noreply.github.com", True),
+        (GITHUB_MERGE_EMAIL, True),
+        (AGENT_EMAIL, True),
+        ("bot" + "@" + "xpst" + "." + "local", True),
+        (RESERVED_EMAIL, True),
+        ("someone" + "@" + "example" + "." + "com", True),
+        ("x" + "@" + "test", True),  # bare reserved single-label name
+        ("x" + "@" + "local", True),  # bare mDNS name
+        ("X" + "@" + "USERS.NOREPLY.GITHUB.COM", True),  # case-insensitive
+        # rejected -- lookalikes first
+        ("x" + "@" + "users.noreply.github.com" + "." + "attacker.com", False),
+        ("x" + "@" + "users.noreply.github.com" + "." + "evil", False),
+        ("x" + "@" + "evil" + "." + "local" + "." + "attacker.com", False),
+        ("x" + "@" + "example" + "." + "com" + "." + "evil", False),
+        ("x" + "@" + "github" + "." + "com", False),
+        ("x" + "@" + "noreply" + "." + "github" + "." + "com", False),
+        ("x" + "@" + "notlocal", False),
+        ("x" + "@" + "mytest", False),
+        # rejected -- the real shapes
+        (PERSONAL_EMAIL, False),
+        ("x" + "@" + "proton" + "." + "me", False),
+        ("X" + "@" + "GMAIL" + "." + "COM", False),
+        # rejected -- fail closed on junk
+        ("", False),
+        ("   ", False),
+        ("no-at-sign", False),
+    ],
+)
+def test_address_classification(address, allowed):
+    guard = _load_guard()
+
+    assert guard.is_allowed(address) is allowed, f"{address!r} should be allowed={allowed}"
+
+
+def test_dotless_placeholder_needs_the_allowlist(tmp_path):
+    """``p@l`` is not auto-accepted: a dotless domain is not a reserved name.
+
+    It is in the checked-in allow list with a reason, which is the mechanism
+    for an identity that is genuinely not personal but is not a known shape.
+    """
+    guard = _load_guard()
+
+    assert guard.is_allowed("p" + "@" + "l") is False
+    assert guard.is_allowed("p" + "@" + "l", ["p" + "@" + "l"]) is True
+
+
 def test_allowlisted_address_with_a_reason_passes(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     _commit(repo, "placeholder", author=PERSONAL_EMAIL)
