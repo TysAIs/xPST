@@ -119,9 +119,11 @@ Registry source: `crates/xpst-mcp/src/registry.rs:137` (`ENTRIES`), counted by
 set with a named gap. 17 of 25 (68 %) are absent.**
 
 The 8 partials are not evenly distributed: `post` alone accounts for 2 of them
-(CLI + MCP) and is the prerequisite for 6 of the 17 absent surfaces
-(`run`, `watch`, `backfill`, `schedule run`, `failures retry`, `xpst_run`,
-`xpst_backfill`, `xpst_failures_retry` — 8, counting both surfaces).
+(CLI + MCP) and is the prerequisite for **8 of the 17 absent surfaces** — the CLI
+`run`, `watch`, `backfill`, `schedule run` and `failures retry`, and the MCP
+`xpst_run`, `xpst_backfill` and `xpst_failures_retry`. That is why `post` is
+tranches 4 and 6 rather than tranche 1: it is the highest-leverage single
+component in the plan, and it is also the one that spends money.
 
 ### 1.5 What is genuinely strong already
 
