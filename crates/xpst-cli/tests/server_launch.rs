@@ -538,6 +538,22 @@ fn wait_with_timeout(mut child: std::process::Child, timeout: Duration) -> (i32,
     }
 }
 
+/// The fixture is a Linux capture, and two of its properties are Linux-only:
+///
+/// * a process killed by a signal reports `128 + signum` to a shell, which is
+///   what `dashboard_sigterm`/`ui_sigterm` record. Windows has no SIGTERM —
+///   `TerminateProcess` reports 1 — so the same scenario answers differently
+///   there for a reason that is the OS's, not the engine's.
+/// * `dashboard_non_loopback_host` binds `127.0.0.2`, which Linux routes to
+///   loopback by default and macOS does not.
+///
+/// The Rust CI job runs on `ubuntu-latest`, so Linux is the gate. A developer
+/// on another OS gets the coverage test (which is portable) and an explicit
+/// skip rather than a red suite that says nothing about the engine.
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "the fixture records POSIX signal exit codes and binds 127.0.0.2; both are Linux-only"
+)]
 #[test]
 fn every_scenario_matches_the_python_engine() {
     let document = document();
