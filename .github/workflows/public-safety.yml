@@ -15,9 +15,17 @@ name: Public Safety
 #  * history-scan (manual, report only) walks every commit and blob reachable
 #    from any ref and reports the categories with their commit SHAs. It never
 #    rewrites history; a full-history rewrite is a human decision.
+#  * commit-identities (every push + PR) fails the build when a commit in the
+#    event's own range carries a personal author or committer email. The file
+#    scanners above read content, not commit metadata, which is how a commit
+#    authored with a personal mailbox reached public main on 2026-11-23 and
+#    stayed there. The range is the event's, never the whole history: that
+#    commit is permanent, so a full-history gate would block every PR forever.
+#    See scripts/check_commit_identities.py.
 #
 # Findings never carry the matched value: reports contain only paths, categories
-# and offsets. See scripts/scan_public_safety.py.
+# and offsets, and the identity guard prints a masked address. See
+# scripts/scan_public_safety.py and scripts/check_commit_identities.py.
 
 on:
   push:
@@ -90,6 +98,75 @@ jobs:
           name: public-safety-reports
           path: public-safety-*.json
           if-no-files-found: ignore
+
+  commit-identities:
+    name: Commit identity scan (new commits only)
+    runs-on: ubuntu-latest
+    steps:
+      # fetch-depth: 0 is load-bearing: the range below names a base commit that
+      # a shallow clone does not have, and `git rev-list <base>..<head>` then
+      # fails with "unknown revision" instead of scanning anything.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      # The range is the EVENT's, never the whole history.
+      #
+      # A push scans `before..sha`; a pull request scans `base..head`, which is
+      # the PR's own commits and not the base branch's history. Scanning all of
+      # history would fail on the 2026-11-23 commit (bd101a5, authored with a
+      # personal mailbox) forever and block every PR -- removing that commit is
+      # a human history-rewrite decision, not something this gate can do.
+      #
+      # Two shapes need care:
+      #   * a brand-new branch push has `before` = 40 zeros, which is not a
+      #     commit; fall back to the merge base with the default branch.
+      #   * a force-push can leave `before` unreachable; the same fallback
+      #     applies, so the gate still covers the commits that arrived.
+      - name: Scan the event's commit range for personal identities
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -uo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE"
+            HEAD="$PR_HEAD"
+          else
+            BASE="$PUSH_BEFORE"
+            HEAD="$PUSH_AFTER"
+          fi
+
+          if [ -z "$BASE" ] || [ "$BASE" = "$ZERO_SHA" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            echo "Base ${BASE:-<unset>} is not a reachable commit (new branch or force-push);"
+            echo "falling back to the merge base with origin/${DEFAULT_BRANCH}."
+            BASE="$(git merge-base "origin/${DEFAULT_BRANCH}" "$HEAD")"
+          fi
+
+          RANGE="${BASE}..${HEAD}"
+          echo "Commit identity scan range: ${RANGE}"
+          echo "  base: ${BASE}"
+          echo "  head: ${HEAD}"
+          {
+            echo "### Commit identity scan"
+            echo
+            echo "- range: \`${RANGE}\`"
+            echo "- base: \`${BASE}\`"
+            echo "- head: \`${HEAD}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          python scripts/check_commit_identities.py --range "$RANGE"
 
   history-scan:
     name: Full git history scan (manual, report only)

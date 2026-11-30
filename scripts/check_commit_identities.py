@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Fail when a commit in a range carries a personal author or committer email.
+
+Why this exists
+---------------
+``scripts/scan_public_safety.py`` scans *file content*. Nothing in CI looked at
+commit metadata, so a commit whose author and committer were a personal mailbox
+shipped to the public ``main`` branch and stayed there: ``git log`` hands the
+address to anyone who clones, and it is harvestable forever. This guard closes
+that hole for every *new* commit.
+
+Scope is deliberately a range, never the whole history
+-----------------------------------------------------
+The leak that motivated this guard is already in ``main``'s history. A guard
+that walked all of history would fail on it forever and block every pull
+request, so the caller names the range under test (``base..head`` for a pull
+request, ``before..sha`` for a push). The existing commit is a human decision
+(a history rewrite), not something a CI gate can fix.
+
+What counts as personal
+-----------------------
+An address is accepted when it is one of:
+
+* ``*@users.noreply.github.com`` -- GitHub's per-account noreply form, which is
+  what every contributor should be using;
+* ``noreply@github.com`` -- the identity GitHub itself commits merges with;
+* ``*@*.local`` -- the agent-local identities this project's automation uses
+  (``swe@xpst.local``, ``bot@xpst.local``); a ``.local`` name is not routable;
+* a reserved documentation name (RFC 2606 / RFC 6761: ``.test``, ``.invalid``,
+  ``.example``, ``.localhost``, ``example.com``/``.org``/``.net``), where no
+  mailbox can exist, so an address there cannot identify a person;
+* an address listed in ``.commit-identity-allowlist`` **with a reason**.
+
+Everything else fails the run.
+
+Privacy of the output
+---------------------
+Findings never echo the address. A finding carries the commit sha, which side
+of the commit it was (author or committer) and a masked form such as
+``t***@g***.com`` -- enough for the author to find and fix the commit, useless
+to a scraper reading a public CI log.
+
+Exit codes
+----------
+``0`` clean, ``1`` at least one personal identity, ``2`` the range could not be
+resolved or the allow list is malformed (a usage error, not a finding).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - typing only (runtime uses postponed evaluation)
+    from collections.abc import Iterable, Sequence
+
+ROOT = Path(__file__).resolve().parents[1]
+ALLOW_FILE_NAME = ".commit-identity-allowlist"
+
+# GitHub's per-account noreply addresses. The numeric prefix form
+# (``137817957+TysAIs@users.noreply.github.com``) and the plain form
+# (``TysAIs@users.noreply.github.com``) both end in this domain.
+NOREPLY_DOMAIN_SUFFIXES: tuple[str, ...] = ("users.noreply.github.com",)
+# The identity GitHub's own web-flow commits merges with.
+NOREPLY_EXACT: frozenset[str] = frozenset({"noreply@github.com"})
+# Agent-local identities: a ``.local`` name is not routable on the public
+# internet, so it cannot be somebody's mailbox.
+LOCAL_DOMAIN_SUFFIX = ".local"
+# RFC 2606 / RFC 6761 reserved names. No mailbox can exist there. Same set
+# ``scripts/scan_public_safety.py`` already trusts for its ``personal_email``
+# category, so the two gates agree about what a placeholder is.
+RESERVED_TLDS: frozenset[str] = frozenset({"test", "invalid", "example", "localhost"})
+RESERVED_DOMAINS: frozenset[str] = frozenset({"example.com", "example.org", "example.net"})
+
+# Field and record separators for ``git log``: neither can occur in an email
+# address, and a subject line cannot contain them either.
+_FIELD_SEP = "\x1f"
+_RECORD_SEP = "\x1e"
+
+
+class RangeError(RuntimeError):
+    """The requested commit range could not be resolved."""
+
+
+@dataclass(frozen=True)
+class CommitIdentity:
+    """One commit's identity fields, as git reports them."""
+
+    sha: str
+    author_email: str
+    committer_email: str
+    subject: str
+
+
+@dataclass(frozen=True)
+class Finding:
+    """A personal identity on one side of one commit. Never carries the address."""
+
+    sha: str
+    role: str  # "author" or "committer"
+    masked: str
+    subject: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"sha": self.sha, "role": self.role, "masked": self.masked, "subject": self.subject}
+
+
+# --- Address classification ------------------------------------------------
+
+
+def _split(address: str) -> tuple[str, str]:
+    """Return ``(local_part, domain)``; the domain is empty for a malformed value."""
+    local, sep, domain = address.rpartition("@")
+    return (local, domain) if sep else (address, "")
+
+
+def mask_address(address: str) -> str:
+    """Mask an address so a public log cannot be scraped for it.
+
+    Keeps the first character of the local part and of the domain's first label
+    plus the trailing labels, so ``someone@gmail.com`` becomes ``s***@g***.com``.
+    The full address and the bare domain never survive.
+    """
+    local, domain = _split(address)
+    if not domain:
+        return "***"
+    labels = domain.split(".")
+    head = f"{labels[0][:1]}***" if labels[0] else "***"
+    tail = ".".join(labels[1:])
+    masked_domain = f"{head}.{tail}" if tail else head
+    return f"{local[:1]}***@{masked_domain}"
+
+
+def _tld(domain: str) -> str:
+    return domain.rsplit(".", 1)[-1] if "." in domain else ""
+
+
+def is_allowed(address: str, allowlist: Iterable[str] = ()) -> bool:
+    """True when the address is a noreply, agent-local, reserved or allow-listed one."""
+    normalised = address.strip().lower()
+    if not normalised:
+        return False
+    if normalised in {entry.lower() for entry in allowlist}:
+        return True
+    if normalised in NOREPLY_EXACT:
+        return True
+    _local, domain = _split(normalised)
+    if not domain:
+        return False
+    if any(domain == suffix or domain.endswith("." + suffix) for suffix in NOREPLY_DOMAIN_SUFFIXES):
+        return True
+    if domain == LOCAL_DOMAIN_SUFFIX.lstrip(".") or domain.endswith(LOCAL_DOMAIN_SUFFIX):
+        return True
+    return domain in RESERVED_DOMAINS or _tld(domain) in RESERVED_TLDS
+
+
+# --- Allow list ------------------------------------------------------------
+
+
+def load_allowlist(path: Path) -> tuple[dict[str, str], list[str]]:
+    """Parse the allow file into ``{address: reason}`` plus a list of problems.
+
+    Format: one ``address  reason`` per line, whitespace separated, ``#`` starts
+    a whole-line comment. An entry without a reason is a problem, not an entry:
+    an unexplained exemption is how an allow list rots into a blanket bypass.
+    """
+    entries: dict[str, str] = {}
+    problems: list[str] = []
+    if not path.exists():
+        return entries, problems
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        address = parts[0].lower()
+        reason = parts[1].strip() if len(parts) > 1 else ""
+        if not reason:
+            problems.append(
+                f"{path.name}:{lineno}: allow entry {mask_address(address)} has no reason "
+                "(write `<address>  <why this address is not personal>`)"
+            )
+            continue
+        entries[address] = reason
+    return entries, problems
+
+
+# --- Git -------------------------------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RangeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def resolve_range(repo: Path, rev_range: str) -> str:
+    """Return the range as given once git confirms it resolves to commits."""
+    _git(repo, "rev-list", "--max-count=1", rev_range)
+    return rev_range
+
+
+def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
+    """Read every commit in ``rev_range``, oldest first."""
+    fmt = _FIELD_SEP.join(["%H", "%ae", "%ce", "%s"]) + _RECORD_SEP
+    raw = _git(repo, "log", "--reverse", f"--format={fmt}", rev_range)
+    commits: list[CommitIdentity] = []
+    for record in raw.split(_RECORD_SEP):
+        record = record.strip("\n")
+        if not record:
+            continue
+        fields = record.split(_FIELD_SEP)
+        if len(fields) < 4:
+            continue
+        sha, author_email, committer_email, subject = fields[0], fields[1], fields[2], _FIELD_SEP.join(fields[3:])
+        commits.append(
+            CommitIdentity(
+                sha=sha.strip(),
+                author_email=author_email.strip(),
+                committer_email=committer_email.strip(),
+                subject=subject.strip(),
+            )
+        )
+    return commits
+
+
+def find_personal_identities(
+    commits: Sequence[CommitIdentity],
+    allowlist: Iterable[str] = (),
+) -> list[Finding]:
+    """Return one finding per personal author/committer address."""
+    allowed = list(allowlist)
+    findings: list[Finding] = []
+    for commit in commits:
+        for role, address in (("author", commit.author_email), ("committer", commit.committer_email)):
+            if is_allowed(address, allowed):
+                continue
+            findings.append(
+                Finding(
+                    sha=commit.sha,
+                    role=role,
+                    masked=mask_address(address),
+                    subject=commit.subject,
+                )
+            )
+    return findings
+
+
+# --- CLI -------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Fail when a commit in a range carries a personal author or committer email",
+    )
+    parser.add_argument(
+        "--range",
+        dest="rev_range",
+        help="git revision range to scan, e.g. origin/main..HEAD or <before>..<sha>",
+    )
+    parser.add_argument("--base", help="base revision (alternative to --range)")
+    parser.add_argument("--head", help="head revision (alternative to --range)")
+    parser.add_argument("--repo", type=Path, default=ROOT, help="repository to read (default: this checkout)")
+    parser.add_argument(
+        "--allow-file",
+        type=Path,
+        help=f"allow list with reasons (default: <repo>/{ALLOW_FILE_NAME})",
+    )
+    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+    parser.add_argument("--no-fail", action="store_true", help="Always exit 0 (report only)")
+    return parser
+
+
+def _resolve_requested_range(args: argparse.Namespace) -> str:
+    if args.rev_range and (args.base or args.head):
+        raise RangeError("pass either --range or --base/--head, not both")
+    if args.rev_range:
+        return args.rev_range
+    if args.base and args.head:
+        return f"{args.base}..{args.head}"
+    raise RangeError("no range given: pass --range <base>..<head> or --base/--head")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    repo = args.repo.resolve()
+    allow_file = args.allow_file or (repo / ALLOW_FILE_NAME)
+
+    allowlist, problems = load_allowlist(allow_file)
+    if problems:
+        for problem in problems:
+            print(f"::error::{problem}" if args.json is False else problem, file=sys.stderr)
+        return 2
+
+    try:
+        rev_range = _resolve_requested_range(args)
+        resolve_range(repo, rev_range)
+        commits = read_commits(repo, rev_range)
+    except RangeError as exc:
+        print(f"::error::{exc}" if not args.json else str(exc), file=sys.stderr)
+        return 2
+
+    findings = find_personal_identities(commits, allowlist)
+    payload = {
+        "ok": not findings,
+        "range": rev_range,
+        "commits_scanned": len(commits),
+        "allowlist_entries": len(allowlist),
+        "findings": [finding.to_dict() for finding in findings],
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"Commit identity scan: range {rev_range} ({len(commits)} commit(s))")
+        for finding in findings:
+            print(f"  FAIL {finding.sha[:12]} {finding.role} {finding.masked}  {finding.subject}")
+        if findings:
+            offenders = len({finding.sha for finding in findings})
+            print(
+                f"{len(findings)} personal identity finding(s) across {offenders} commit(s). "
+                "Set `git config user.email` to your GitHub noreply address and amend."
+            )
+        else:
+            print(f"OK: {len(commits)} commit(s), no personal author/committer email.")
+
+    if args.no_fail:
+        return 0
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

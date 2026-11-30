@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A CI guard against personal author/committer emails on new commits.**
+  `scripts/check_commit_identities.py` reads a commit range and fails on any
+  author or committer address that is not a GitHub noreply address
+  (`*@users.noreply.github.com`, `noreply@github.com`), an agent-local `*.local`
+  identity, a reserved documentation name (RFC 2606/6761), or an entry in
+  `.commit-identity-allowlist` with a reason. Findings print the commit sha and a
+  **masked** address (`t***@g***.com`), never the literal, because the output
+  lands in a public CI log. The `Commit identity scan` job in
+  `public-safety.yml` runs it on the event's own range — `before..sha` on a push,
+  `base..head` on a pull request, with a merge-base fallback for a new branch or
+  a force-push — and echoes the range it scanned into the log and the job
+  summary. It is deliberately **not** a whole-history gate: the 2026-11-23 commit
+  `bd101a5` already carries a personal mailbox on public `main`, so a full-history
+  walk would fail forever and block every PR. Removing that commit is a human
+  history-rewrite decision. `CONTRIBUTING.md` and `AGENTS.md` now state the rule.
 - **TikTok publishing through a rented aggregator (Zernio), as a route on `tiktok`.**
   TikTok's Content Posting API forces unaudited clients to private posts and
   TikTok's audit rules reject a tool that uploads to accounts its operator

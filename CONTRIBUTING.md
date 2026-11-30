@@ -67,6 +67,28 @@ issues.
    release steps change.
 6. Run the relevant checks before opening the PR.
 
+### Commit identity (required)
+
+Commit metadata is published: `git log` hands your author and committer address
+to anyone who clones, and it is harvestable forever. Before your first commit,
+point git at your GitHub noreply address — the one in **Settings → Emails →
+Keep my email addresses private**, of the form
+`<id>+<username>@users.noreply.github.com`:
+
+```bash
+git config user.email "<id>+<username>@users.noreply.github.com"
+git config user.name  "<username>"
+```
+
+CI enforces this. The `Commit identity scan` job runs
+`scripts/check_commit_identities.py` over your PR's own commits and fails on any
+author or committer address that is not a GitHub noreply address, an
+agent-local `*.local` identity, or a reserved documentation name. A personal
+mailbox in a commit is a privacy leak that cannot be fixed by a later commit, so
+fix it with `git commit --amend --reset-author` (or an interactive rebase) before
+you push. If an address is genuinely not personal, add it to
+`.commit-identity-allowlist` with a reason.
+
 Recommended local checks:
 
 ```bash
