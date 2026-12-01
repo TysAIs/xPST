@@ -522,6 +522,15 @@ def test_ci_job_is_gating_and_prints_the_range_it_scanned():
 # for a new branch used to fail OPEN (an empty BASE produced `..<head>`, the
 # guard scanned 0 commits and exited 0) and no YAML assertion could see it,
 # because the YAML was correct about *which* range it meant to scan.
+#
+# POSIX only: the job is `runs-on: ubuntu-latest`, so the step body is only ever
+# executed by bash on Linux. On a Windows runner `bash` resolves to
+# `C:\Windows\System32\bash.exe`, the WSL launcher, which exits with "Windows
+# Subsystem for Linux has no installed distributions" -- a failure that says
+# nothing about the guard.
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="the CI job runs the step body under bash on ubuntu-latest"
+)
 
 
 def _step_body() -> str:
@@ -593,6 +602,7 @@ def _fixture_remote(tmp_path: Path) -> tuple[Path, Path]:
     return remote, clone
 
 
+@posix_only
 def test_step_body_fails_closed_on_an_orphan_branch(tmp_path):
     """A new branch with no common ancestor must not scan zero commits and pass.
 
@@ -622,6 +632,7 @@ def test_step_body_fails_closed_on_an_orphan_branch(tmp_path):
     assert PERSONAL_DOMAIN not in combined
 
 
+@posix_only
 def test_step_body_scans_the_new_branch_range_against_the_base_tip(tmp_path):
     """A new branch that DOES share history is scanned from the base tip.
 
@@ -646,6 +657,7 @@ def test_step_body_scans_the_new_branch_range_against_the_base_tip(tmp_path):
     assert "Commit identity scan range:" in combined
 
 
+@posix_only
 def test_step_body_fails_on_a_personal_commit_in_the_push_range(tmp_path):
     """The ordinary push path: ``before..after`` with a personal author."""
     _remote, clone = _fixture_remote(tmp_path)
@@ -666,6 +678,7 @@ def test_step_body_fails_on_a_personal_commit_in_the_push_range(tmp_path):
     assert PERSONAL_DOMAIN not in combined
 
 
+@posix_only
 def test_step_body_passes_when_the_range_has_no_new_commits(tmp_path):
     """A branch deletion has nothing to scan; that is a pass, said out loud."""
     _remote, clone = _fixture_remote(tmp_path)
@@ -686,6 +699,7 @@ def test_step_body_passes_when_the_range_has_no_new_commits(tmp_path):
     assert "OK: 0 commit(s)" not in combined
 
 
+@posix_only
 def test_step_body_fails_closed_when_the_base_branch_cannot_be_resolved(tmp_path):
     """No ``origin/main`` at all: refuse to scan rather than scan nothing."""
     _remote, clone = _fixture_remote(tmp_path)
@@ -708,6 +722,7 @@ def test_step_body_fails_closed_when_the_base_branch_cannot_be_resolved(tmp_path
     assert "OK: 0 commit(s)" not in combined
 
 
+@posix_only
 def test_step_body_rejects_an_unreachable_head(tmp_path):
     """A head that is not a commit cannot scope a scan, so it must not pass."""
     _remote, clone = _fixture_remote(tmp_path)
