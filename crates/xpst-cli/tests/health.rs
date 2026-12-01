@@ -25,6 +25,15 @@ const BASE_CONFIG: &str = "version: 4\naccounts:\n  youtube:\n    token_file: <P
 /// A scratch profile with the given `config.yaml` and seeded files.
 struct Profile {
     dir: PathBuf,
+    /// The `yt-dlp` stub this profile pins, when it seeded one.
+    ///
+    /// `resolve_ytdlp_path()` reads `XPST_YTDLP_PATH` from the PROCESS
+    /// environment, and the workspace forbids `unsafe`, so `set_var` is not
+    /// available. The stub is therefore passed to the builder explicitly —
+    /// which is also the honest shape: the resolver's own env handling is
+    /// pinned by `xpst-surface`'s unit tests, and these tests are about the
+    /// report.
+    ytdlp: Option<String>,
 }
 
 impl Profile {
@@ -51,7 +60,21 @@ impl Profile {
             }
             std::fs::write(&path, body.replace("<PROFILE>", &dir.display().to_string())).unwrap();
         }
-        Self { dir }
+        Self { dir, ytdlp: None }
+    }
+
+    /// Seed an executable `yt-dlp` stub and pin it for this profile.
+    fn with_ytdlp(mut self) -> Self {
+        let path = self.dir.join("bin/yt-dlp");
+        std::fs::create_dir_all(path.parent().expect("bin")).unwrap();
+        std::fs::write(&path, "#!/bin/sh\necho 2026.01.01\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        self.ytdlp = Some(path.display().to_string());
+        self
     }
 
     fn view(&self) -> ConfigView {
@@ -65,7 +88,12 @@ impl Profile {
     }
 
     fn build(&self) -> Value {
-        xpst_surface::health::build(&self.view(), &self.dir, 1_800_000_000.0)
+        xpst_surface::health::build_with_ytdlp(
+            &self.view(),
+            &self.dir,
+            1_800_000_000.0,
+            self.ytdlp.clone(),
+        )
     }
 }
 
@@ -319,7 +347,8 @@ fn a_persisted_fetch_failure_degrades_the_source() {
             "state.json",
             "{\"version\": 2, \"posted_videos\": {}, \"health\": {\"total_processed\": 0, \"platforms\": {}, \"sources\": {\"tiktok\": {\"last_error\": \"yt-dlp exited 1\", \"last_error_at\": \"2026-01-01T00:00:00+00:00\", \"consecutive_failures\": 3}}}}",
         )],
-    );
+    )
+    .with_ytdlp();
     let payload = profile.build();
     let tiktok = &payload["sources"]["tiktok"];
     assert_eq!(tiktok["status"], Value::from("degraded"), "{tiktok}");

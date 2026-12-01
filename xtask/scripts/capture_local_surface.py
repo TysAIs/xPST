@@ -1512,8 +1512,18 @@ SCENARIOS = [
         # before a socket opens, so the payload is the fresh-install document.
         "name": "health_no_credentials",
         "argv": ["health", "--json"],
-        "seed": {"config.yaml": "version: 4\n"},
-        "env": {"HOME": "PROFILE"},
+        # `yt-dlp` is resolved from `XPST_YTDLP_PATH`, then `PATH`, then the
+        # installer locations — all machine-dependent. A stub pins the source
+        # row's `yt_dlp_path`/`yt_dlp_version` to the fixture.
+        "seed": {
+            "config.yaml": "version: 4\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
         "network_probe": True,
         "mask": [
             "checked_at",
@@ -1547,8 +1557,13 @@ SCENARIOS = [
                 "    enabled: false\n"
             ),
             "credentials/x_cookies.json": '{"auth_token": "parity"}',
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
         },
-        "env": {"HOME": "PROFILE"},
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
         "network_probe": True,
         "mask": [
             "checked_at",
@@ -1600,8 +1615,13 @@ SCENARIOS = [
                 '{"token": "parity", "refresh_token": "r", '
                 '"expiry": "2027-01-01T00:00:00Z"}'
             ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
         },
-        "env": {"HOME": "PROFILE"},
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
         "network_probe": True,
         "mask": [
             "checked_at",

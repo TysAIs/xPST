@@ -86,13 +86,30 @@ const ALL_MEDIA_EXTENSIONS: [&str; 15] = [
 /// the state document, the quota ledger, the cooldown file and one TCP probe.
 #[must_use]
 pub fn build(view: &ConfigView, dir: &Path, now: f64) -> Value {
+    build_with_ytdlp(view, dir, now, resolve_ytdlp_path())
+}
+
+/// [`build`] with the `yt-dlp` binary supplied by the caller.
+///
+/// `resolve_ytdlp_path()` reads `XPST_YTDLP_PATH` from the process environment,
+/// and the workspace forbids `unsafe`, so a test cannot set it. Injecting the
+/// resolved path keeps the source rows a property of the fixture rather than of
+/// the host's `PATH` — the same reason `doctor`'s probe takes its path as a
+/// field.
+#[must_use]
+pub fn build_with_ytdlp(
+    view: &ConfigView,
+    dir: &Path,
+    now: f64,
+    ytdlp_path: Option<String>,
+) -> Value {
     let mut payload = Map::new();
 
     // 1. Sources. `engine.check_health(include_platforms=False)` still asks each
     //    source for its own verdict, and merges the persisted fetch-failure
     //    record so a source whose probe passes but whose pipeline is dead does
     //    not read green (issue #296).
-    payload.insert("sources".to_string(), sources(view, dir));
+    payload.insert("sources".to_string(), sources(view, dir, ytdlp_path));
 
     // 2. Platforms: the canonical collector, projected onto the health fields.
     payload.insert("platforms".to_string(), platforms(view, dir, now));
@@ -150,8 +167,8 @@ pub fn build(view: &ConfigView, dir: &Path, now: f64) -> Value {
 }
 
 /// The `sources` block: one row per source the engine would build.
-fn sources(view: &ConfigView, dir: &Path) -> Value {
-    let ytdlp = resolve_ytdlp_path().unwrap_or_else(|| "yt-dlp".to_string());
+fn sources(view: &ConfigView, dir: &Path, ytdlp_path: Option<String>) -> Value {
+    let ytdlp = ytdlp_path.unwrap_or_else(|| "yt-dlp".to_string());
     let mut rows: Vec<(String, Value)> = Vec::new();
 
     // `SourceService._init_sources`: TikTok is always attempted; the other three
