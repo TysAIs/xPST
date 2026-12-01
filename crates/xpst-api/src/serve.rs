@@ -10,10 +10,11 @@
 //!
 //! Four properties are deliberate:
 //!
-//! * **The bind happens before the runtime starts.** A port that is already in
-//!   use is reported as a bind error the caller can print, not as a panic
-//!   inside a worker thread — Python's uvicorn exits 3 in that case, and the
-//!   CLI reproduces the code.
+//! * **The bind is a real socket the caller can report on.** A port that is
+//!   already in use is a bind error the caller prints, not a panic inside a
+//!   worker thread — Python's uvicorn exits 3 in that case, and the CLI
+//!   reproduces the code. The socket is opened inside the runtime (the signal
+//!   streams need a reactor to register with) but before anything serves it.
 //! * **The signal handlers are installed before the socket can accept.** A
 //!   `tokio::signal::unix::signal` stream registers its handler when it is
 //!   *created*, not when it is first polled, so the streams are built here and
