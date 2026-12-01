@@ -76,7 +76,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       # `genuine` mode fails a real assertion on the 3.13 leg, so the run has a
-      # genuine macOS failure -- the direction the retry must refuse.
+      # genuine macOS failure -- the direction the retry must refuse. The other
+      # leg must stay green, or the probe would be red for the wrong reason.
       - name: Real assertion
         run: |
           python - <<'PY'
@@ -84,10 +85,9 @@ jobs:
           import sys
 
           mode = pathlib.Path(".github/probe-mode").read_text(encoding="utf-8").strip()
-          expected = "3.13"
           actual = f"{sys.version_info.major}.{sys.version_info.minor}"
           print(f"python {actual} mode={mode}")
-          if mode == "genuine" and actual == expected:
+          assert actual in {"3.10", "3.13"}, f"unexpected interpreter {actual}"
+          if mode == "genuine" and actual == "3.13":
               raise SystemExit(f"probe: deliberate assertion failure on {actual}")
-          assert actual == expected, f"expected {expected}, got {actual}"
           PY
