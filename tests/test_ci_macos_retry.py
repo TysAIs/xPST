@@ -316,14 +316,18 @@ def test_workflow_runs_the_classifier_against_main() -> None:
     steps = _workflow()["jobs"]["retry"]["steps"]
     run_text = "\n".join(str(step.get("run", "")) for step in steps)
     assert "scripts/ci_macos_retry.py" in run_text
-    assert "--workflow ci.yml" in run_text
-    # The branch is an input defaulting to main, so a dispatch can point the
-    # same classifier at a branch under test without editing the workflow.
+    # The branch and workflow file are inputs defaulting to main/ci.yml, so a
+    # dispatch can point the same classifier at a branch under test without
+    # editing the workflow.
     triggers = _workflow()[True]
-    assert triggers["workflow_dispatch"]["inputs"]["branch"]["default"] == "main"
+    inputs = triggers["workflow_dispatch"]["inputs"]
+    assert inputs["branch"]["default"] == "main"
+    assert inputs["workflow"]["default"] == "ci.yml"
     env = next(step for step in steps if "ci_macos_retry.py" in str(step.get("run", "")))["env"]
     assert env["BRANCH"] == "${{ inputs.branch || 'main' }}"
+    assert env["WORKFLOW_FILE"] == "${{ inputs.workflow || 'ci.yml' }}"
     assert '--branch "$BRANCH"' in run_text
+    assert '--workflow "$WORKFLOW_FILE"' in run_text
 
 
 def test_workflow_self_checks_every_captured_fixture() -> None:
