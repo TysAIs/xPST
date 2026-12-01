@@ -9,9 +9,9 @@
 //!
 //! This lives in `xpst-core` rather than in `xpst-config` (where the
 //! Python-compatible *renderer* lives) because the writers that need it are
-//! spread across the workspace: `xpst-config` dev-depends on `xpst-authflow`
-//! for its credential-store test, so putting the helper in `xpst-config` and
-//! depending on it from `xpst-authflow` would make the two crates mutually
+//! spread across the workspace: `xpst-config` dev-depends on `xpst-auth` for
+//! its credential-store test, so putting the helper in `xpst-config` and
+//! depending on it from `xpst-auth` would make the two crates mutually
 //! dependent. `xpst-core` is the base crate both can depend on.
 
 use serde_json::Value;

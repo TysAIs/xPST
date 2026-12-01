@@ -3965,7 +3965,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
- "xpst-authflow",
+ "xpst-auth",
 ]
 
 [[package]]
@@ -4150,7 +4150,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "xpst-authflow",
+ "xpst-auth",
  "xpst-config",
 ]
 

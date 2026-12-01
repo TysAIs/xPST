@@ -20,13 +20,13 @@ clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 xpst-config = { path = "../xpst-config" }
-# The credential store, used for ONE operation: `get`. The account sections
-# carry a reference (`bluesky_app_password`, `mastodon_access_token`) and the
-# secret lives behind this crate's keychain-first / encrypted-file policy. The
-# store is opened with `EncryptedFileOnly` and only when the entry and its key
-# material already exist, so this dependency adds a decrypt path and no write
-# path: nothing under `~/.xpst` is created or rewritten by the smoke.
-xpst-authflow = { path = "../xpst-authflow" }
+# The profile-path credential store, used for ONE operation: `retrieve_checked`.
+# It is the only Rust store whose Fernet format the shipped Python engine writes
+# and reads back, so it is the one a real profile can be read through. The store
+# is only opened when its key material already exists, so this dependency adds a
+# decrypt path and no write path: nothing under `~/.xpst` is created or rewritten
+# by the smoke.
+xpst-auth = { version = "1.3.0", path = "../xpst-auth" }
 # Same HTTP stack the Bluesky provider already ships (MIT OR Apache-2.0), so the
 # smoke adds no new supply chain. `blocking` keeps the tool a plain synchronous
 # binary: no runtime to leak, no background tasks.

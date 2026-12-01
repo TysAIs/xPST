@@ -71,8 +71,8 @@ Neither section has a field that can hold a secret, and
 adding one fails a test. What the config carries is the *name* of the
 credential-store entry.
 
-Storage belongs to [`xpst-authflow`](../xpst-authflow): OS keychain first,
-Argon2id + XChaCha20-Poly1305 encrypted file as the explicit fallback. The
+Storage belongs to [`xpst-auth`](../xpst-auth): the profile-path credential
+store, whose Fernet format the shipped Python engine writes and reads back. The
 default keys are Python's own store keys:
 
 | Platform | Key | Python constant |
@@ -81,11 +81,12 @@ default keys are Python's own store keys:
 | Bluesky cached session | `bluesky_session` | `CRED_SESSION` |
 | Mastodon access token | `mastodon_access_token` | — (Rust only) |
 
-The entry *format* inside those files is not yet interchangeable between the
-engines (Python uses Fernet + scrypt, this workspace uses Argon2id +
-XChaCha20-Poly1305). The smoke reports a Python-written entry as unreadable by
-this build rather than guessing, which is the honest outcome until the two
-stores are unified.
+The entry format is interchangeable between the engines: a credential written by
+either one is readable by the other, and `crates/xpst-auth/tests/round_trip.rs`
+pins both directions against a fixture captured from the real Python store.
+(`xpst-authflow`'s Argon2id file store writes the same directory in a different
+envelope; it is not on the profile path — see
+`docs/technical/rust-provider-integration-design.md` §2.1.)
 
 ## Validation
 

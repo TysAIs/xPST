@@ -26,6 +26,15 @@
 //! [`storage::StoragePolicy::KeychainOnly`] refuses outright instead. No runtime
 //! path unwraps.
 //!
+//! **This store is not the profile-path store.** It writes
+//! `<config dir>/credentials/<key>.enc` in a JSON envelope the shipped Python
+//! engine cannot read, and it cannot read the Fernet entries Python writes. The
+//! profile path belongs to [`xpst_auth::credentials::CredentialStore`], which
+//! round-trips with Python in both directions
+//! (`docs/technical/rust-provider-integration-design.md` §2.1). This store is
+//! kept for the flow crate's own use and its tests; nothing in the CLI, MCP or
+//! verify dependency graph opens it against a real profile.
+//!
 //! ## What is real and what is scaffolded
 //!
 //! Real: PKCE S256 (checked against RFC 7636 Appendix B), CSRF state
