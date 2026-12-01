@@ -53,11 +53,13 @@ jobs:
   macos:
     name: macos-latest / Python ${{ matrix.python-version }}
     runs-on: macos-latest
-    # Job-level concurrency: a second push cancels THIS job in the earlier run
-    # and leaves the rest of that run alone. That is how a queued macOS leg is
-    # cancelled without cancelling the run.
+    # Job-level concurrency, keyed per matrix leg: a second push cancels BOTH
+    # macOS legs of the earlier run and leaves the rest of that run alone. That
+    # is how queued macOS legs are cancelled without cancelling the run. The
+    # matrix value must be in the group, or the legs cancel each other inside a
+    # single run (measured: a shared group made 3.13 cancel 3.10 immediately).
     concurrency:
-      group: ci-macos-probe-macos
+      group: ci-macos-probe-macos-${{ matrix.python-version }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
