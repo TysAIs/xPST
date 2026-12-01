@@ -13,7 +13,7 @@
     "COLUMNS": "80",
     "XPST_DISABLE_AUTH_WARM": "1"
   },
-  "scenario_count": 18,
+  "scenario_count": 21,
   "scenarios": [
     {
       "name": "dashboard_sigint",
@@ -27,6 +27,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -60,6 +61,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -93,6 +95,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {
         "config.yaml": "version: 3\n"
@@ -128,6 +131,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -154,6 +158,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_API_TOKEN": "capture-token"
       },
@@ -190,6 +195,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -225,6 +231,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -259,6 +266,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -294,6 +302,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_UI_DIST": "<PROFILE>/ui-dist"
       },
@@ -340,6 +349,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_UI_DIST": "<PROFILE>/empty-dist"
       },
@@ -377,6 +387,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -402,6 +413,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -428,6 +440,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "ready",
+      "settle_ms": 300,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -452,6 +465,7 @@
       "connect_port": 18099,
       "require_free_port": 18099,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_DASHBOARD_PORT": "18099"
       },
@@ -487,6 +501,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
+      "settle_ms": 300,
       "env": {
         "XPST_DASHBOARD_PORT": "abc"
       },
@@ -513,6 +528,7 @@
       "connect_port": 8080,
       "require_free_port": 8080,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_DASHBOARD_PORT": ""
       },
@@ -548,6 +564,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
+      "settle_ms": 300,
       "env": {
         "XPST_DASHBOARD_PORT": "70000"
       },
@@ -583,6 +600,7 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
+      "settle_ms": 300,
       "env": {
         "XPST_DASHBOARD_PORT": "70000"
       },
@@ -594,6 +612,82 @@
       "exit_code": 1,
       "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\n",
       "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nOverflowError: bind(): port must be 0-65535.\n",
+      "bodies": [],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_sigint_on_accept",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "port_arg": null,
+      "omit_port": false,
+      "connect_port": null,
+      "require_free_port": null,
+      "wait_mode": "port",
+      "settle_ms": 0,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 0,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
+      "bodies": [],
+      "compare": "full"
+    },
+    {
+      "name": "ui_sigint_on_accept",
+      "argv": [
+        "ui",
+        "--no-browser"
+      ],
+      "signal": "SIGINT",
+      "hold_port": false,
+      "port_arg": null,
+      "omit_port": false,
+      "connect_port": null,
+      "require_free_port": null,
+      "wait_mode": "port",
+      "settle_ms": 0,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 1,
+      "stdout": "{\"url\": \"http://127.0.0.1:CLIENT\", \"pid\": PID, \"ui_built\": false}\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (2           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n\nAborted!\n",
+      "bodies": [],
+      "compare": "full"
+    },
+    {
+      "name": "dashboard_sigterm_on_accept",
+      "argv": [
+        "dashboard"
+      ],
+      "signal": "SIGTERM",
+      "hold_port": false,
+      "port_arg": null,
+      "omit_port": false,
+      "connect_port": null,
+      "require_free_port": null,
+      "wait_mode": "port",
+      "settle_ms": 0,
+      "env": {},
+      "seed": {},
+      "seed_dirs": [],
+      "probes": [],
+      "connect_host": "127.0.0.1",
+      "listening": true,
+      "exit_code": 143,
+      "stdout": "Starting xPST Dashboard on http://127.0.0.1:CLIENT\nPress Ctrl+C to stop\n\n",
+      "stderr": "[STAMP] INFO     Created default config at <PROFILE>/config.yaml \n[STAMP] INFO     Starting xPST API Dashboard on                     \n                             http://127.0.0.1:CLIENT                             \n[STAMP] INFO     Using encrypted file storage (set                  \n                             XPST_USE_KEYRING=1 for OS keychain).               \n[STAMP] INFO     Dashboard API token ready (encrypted credential    \n                             store).                                            \n[STAMP] INFO     Mutating routes require the API token (1           \n                             credential(s) accepted).                           \nINFO:     Started server process [PID]\nINFO:     Waiting for application startup.\nINFO:     Application startup complete.\nINFO:     Uvicorn running on http://127.0.0.1:CLIENT (Press CTRL+C to quit)\nINFO:     Shutting down\nINFO:     Waiting for application shutdown.\nINFO:     Application shutdown complete.\nINFO:     Finished server process [PID]\n",
       "bodies": [],
       "compare": "full"
     }

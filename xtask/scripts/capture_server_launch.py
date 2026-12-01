@@ -330,8 +330,13 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         else:
             ready_line = wait_for_ready_line(proc, deadline)
     bodies = [probe(host, connect_port, path) for path in scenario.get("probes", [])]
-    # Give the access log a moment to flush before the signal.
-    time.sleep(0.3)
+    # Give the access log a moment to flush before the signal. A scenario that
+    # signals *on accept* skips it: the point of `settle_ms: 0` is to send the
+    # signal in the same instant the socket starts accepting, which is the
+    # window a handler installed after the bind would miss.
+    settle = scenario.get("settle_ms", 300) / 1000.0
+    if settle:
+        time.sleep(settle)
 
     signalled = None
     if proc.poll() is None:
@@ -358,6 +363,7 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         "connect_port": scenario.get("connect_port"),
         "require_free_port": scenario.get("require_free_port"),
         "wait_mode": scenario.get("wait_mode", "port"),
+        "settle_ms": scenario.get("settle_ms", 300),
         "env": scenario.get("env", {}),
         "seed": scenario.get("seed", {}),
         "seed_dirs": scenario.get("seed_dirs", []),
@@ -521,9 +527,9 @@ SCENARIOS: list[dict] = [
         "env": {"XPST_DASHBOARD_PORT": "abc"},
     },
     {
-        # An empty variable is unset: the declared default (8080) applies. The
-        # harness's own free port is passed as the flag, so the run is
-        # isolated; the banner must still say 8080, not the flag.
+        # An empty variable is unset: the declared default (8080) applies. No
+        # flag is passed (`omit_port`), so the banner must say 8080 — the
+        # declared default, not the harness's free port.
         "name": "dashboard_env_port_empty",
         "argv": ["dashboard"],
         "omit_port": True,
@@ -551,6 +557,38 @@ SCENARIOS: list[dict] = [
         "traceback": True,
         "probes": [],
         "env": {"XPST_DASHBOARD_PORT": "70000"},
+    },
+    {
+        # SIGINT in the same instant the socket starts accepting, with no probe
+        # in between. Python installs uvicorn's handlers before it binds, so
+        # "the port accepts" is a hard readiness signal there; an engine that
+        # installs its handlers after the bind is already accepting dies of the
+        # default disposition (exit 130, no shutdown block) instead of draining.
+        # `settle_ms: 0` and `probes: []` are what make this the window.
+        "name": "dashboard_sigint_on_accept",
+        "argv": ["dashboard"],
+        "signal": "SIGINT",
+        "settle_ms": 0,
+        "probes": [],
+    },
+    {
+        # The same for `ui`: Python exits 1 with Click's `Aborted!` and the full
+        # shutdown block, so a signal on accept must not be a bare 130.
+        "name": "ui_sigint_on_accept",
+        "argv": ["ui", "--no-browser"],
+        "signal": "SIGINT",
+        "settle_ms": 0,
+        "probes": [],
+    },
+    {
+        # And SIGTERM on accept: Python re-raises it after the shutdown block,
+        # so the shell sees 143 *and* the block; a default-disposition death
+        # writes nothing.
+        "name": "dashboard_sigterm_on_accept",
+        "argv": ["dashboard"],
+        "signal": "SIGTERM",
+        "settle_ms": 0,
+        "probes": [],
     },
 ]
 

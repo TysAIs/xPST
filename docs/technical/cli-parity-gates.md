@@ -169,14 +169,16 @@ Both are now ported. The server half was already there (`crates/xpst-api` serves
 routes and answers a typed `501` for the rest); tranche 12 added the command that binds it,
 prints Python's exact lines and shuts down cleanly, and proved it with a **process harness**
 (`crates/xpst-cli/tests/server_launch.rs` over `xtask/scripts/capture_server_launch.py`):
-eighteen scenarios spawn both engines, wait for the port, probe the routes, send SIGINT or
+twenty-one scenarios spawn both engines, wait for the port, probe the routes, send SIGINT or
 SIGTERM and compare the startup text, the Rich INFO block, uvicorn's lifecycle and access
 lines, the readiness line and the exit code. They cover both signals, a taken port, a port
 outside 0-65535 (`OverflowError`, exit 1), `--port 0` (an ephemeral bind), the declared
 `XPST_DASHBOARD_PORT` variable (supplied, invalid, empty, overridden by the flag, and
-out-of-range), the non-loopback branch and both `_ui_dist_dir` branches. The live-auth
-warm-up, the browser launch and the traceback frames are the named deviations (see the
-ledger's deviations section).
+out-of-range), the non-loopback branch, both `_ui_dist_dir` branches, and — with no probe and
+no settle — a signal sent in the same instant the socket starts accepting, which is the window
+in which an engine that installs its handlers after the bind dies of the default disposition
+instead of draining. The live-auth warm-up, the browser launch and the traceback frames are the
+named deviations (see the ledger's deviations section).
 
 Route count, measured rather than quoted: `_create_app` mounts a 47-route `APIRouter`
 (`dashboard/api.py:312`) plus 10 routes declared in `dashboard/server.py` — **57 application
