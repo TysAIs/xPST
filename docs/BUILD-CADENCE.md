@@ -46,6 +46,38 @@ Slice definition rules:
 8. **Full suite.** After a merge batch, the whole suite runs on merged main.
    Red main is the highest priority in the fleet: fix before new work.
 
+## Red main: capacity cancellations are not defects
+
+GitHub's `macos-latest` pool is arm64 and capacity-constrained. A queued job
+that never acquires a runner is cancelled by GitHub itself, and the run then
+concludes `failure` with every job that actually ran green. Measured on `main`
+2026-12-01: run `46655599369` was 15/17 green with `macos-latest / Python 3.10`
+and `3.12` cancelled at `runner_name: ""` / `steps: []`; run `46609214408` had
+the same shape on one leg; run `46649134064` was 17/17 green.
+
+`.github/workflows/ci-macos-retry.yml` handles that unattended, every 30
+minutes: `scripts/ci_macos_retry.py` re-runs a concluded-`failure` run **only**
+when every non-success job is a `cancelled` macOS leg that never started. A
+genuine failure anywhere — a failed macOS leg, a windows leg, `Licence policy`,
+the Rust engine — is skipped and named in the log, so a real defect is never
+re-run. The bound is GitHub's own `run_attempt` counter (attempt 1 original,
+attempt 2 the single re-run, attempt 3+ refused), not a marker file.
+
+Two consequences for the loop above:
+
+- **Do not reach for `continue-on-error` on the macOS legs.** That hides a real
+  macOS test failure, which is the opposite of what the lane is for. The retry
+  exists precisely so the matrix does not need to swallow failures.
+- **A red main whose only red jobs are cancelled macOS legs is not a code
+  defect.** Check the job list before bisecting: `runner_name: ""` plus
+  `steps: []` on a `cancelled` macOS leg is a capacity event, and the retry
+  lane will clear it. Anything else is real.
+
+The decision table is pinned by `tests/test_ci_macos_retry.py` against payloads
+captured from those real runs (`tests/fixtures/ci_macos_retry/`), including the
+mixed shape (a capacity cancellation alongside a genuine failure), which must
+lose.
+
 ## Evidence rules
 
 - "Tests pass" requires the command and its output in this session.
