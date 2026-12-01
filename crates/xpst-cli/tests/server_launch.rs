@@ -40,7 +40,7 @@ const FIXTURE: &str = include_str!("fixtures/server_launch.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 18;
+const EXPECTED_SCENARIOS: usize = 21;
 
 /// How long to wait for the socket to accept before giving up.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -523,8 +523,17 @@ fn run_scenario(scenario: &Value) -> Outcome {
                 .collect()
         })
         .unwrap_or_default();
-    // Give the access log a moment to flush before the signal.
-    std::thread::sleep(Duration::from_millis(300));
+    // Give the access log a moment to flush before the signal. A scenario that
+    // signals *on accept* skips it: the point of `settle_ms: 0` is to send the
+    // signal in the same instant the socket starts accepting, which is the
+    // window a handler installed after the bind would miss.
+    let settle = scenario
+        .get("settle_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(300);
+    if settle > 0 {
+        std::thread::sleep(Duration::from_millis(settle));
+    }
 
     let signalled = if child.try_wait().expect("poll the child").is_none() {
         let name = scenario

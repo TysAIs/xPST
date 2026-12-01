@@ -142,6 +142,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ledger moves to **69 of 88**.
 
 ### Fixed
+- **`dashboard` and `ui` catch SIGINT/SIGTERM from the instant the port accepts.**
+  `xpst-api`'s `bind` opened the socket and only then let `serve_with` await
+  `axum::serve(...).with_graceful_shutdown(shutdown_signal())`, and
+  `tokio::signal::unix::signal()` installs its handler when the stream is
+  *created*, not when it is first polled — so between "the port accepts" and
+  "the handler exists" the process still had the default disposition. A SIGINT
+  in that window killed it outright (exit 130, no shutdown block) where Python
+  exits 0 (`dashboard`) or 1 (`ui`) with the full block; measured on the release
+  build at 0/50/100 ms after accept, and the window was 1.5–2.0 s wide in a
+  debug build. `bind` now builds the runtime, installs the SIGINT/SIGTERM
+  streams and *then* listens, and `serve_with` waits on the streams that already
+  exist — the same order as uvicorn's `capture_signals` before `Server.startup`.
+  The process harness grew three probe-less `*_on_accept` scenarios
+  (`settle_ms: 0`, no probe between accept and signal) so the window cannot
+  return unnoticed: 18 → 21 scenarios.
 - **The Rust credential store on the profile path is the one the Python engine
   can read.** Two Rust stores wrote `<config>/credentials/<key>.enc` in
   incompatible formats: `xpst-auth` (Fernet + scrypt, which the shipped Python

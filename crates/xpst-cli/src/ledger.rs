@@ -565,6 +565,11 @@ pub const DEVIATIONS: &[&str] = &[
      `dashboard` returns 0 on SIGINT (uvicorn's `run` catches `KeyboardInterrupt`) and 143 on \
      SIGTERM (uvicorn re-raises the captured signal, so the process dies of it); `ui` returns 1 \
      on SIGINT (the interrupt escapes into Click, which prints `Aborted!`) and 143 on SIGTERM. \
+     The codes hold from the instant the port accepts, not only once the server is serving: \
+     uvicorn installs its handlers (`capture_signals`) before `Server.startup` binds, and the \
+     Rust engine installs its SIGINT/SIGTERM streams before the socket starts listening, so a \
+     signal sent the moment a client can connect drains the server and writes the shutdown \
+     block. The harness proves it with probe-less `*_on_accept` scenarios (`settle_ms: 0`). \
      A taken port is exit 3 in both engines, with uvicorn's `[Errno 98] error while attempting \
      to bind on address ('<host>', <port>): [errno 98] address already in use` line. A port \
      outside 0-65535 is exit 1 in both engines, after the banner printed the requested value: \
