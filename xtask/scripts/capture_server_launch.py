@@ -122,6 +122,21 @@ def wait_for_port(
     return False
 
 
+def wait_for_ready_line(proc: subprocess.Popen, deadline: float) -> str:
+    """Read stdout until the readiness line arrives; return it.
+
+    The line is consumed from the pipe, so the caller prepends it to the rest of
+    stdout. A process that exits first returns whatever it wrote.
+    """
+    while time.monotonic() < deadline:
+        line = proc.stdout.readline()
+        if not line:
+            return ""
+        if line.lstrip().startswith("{"):
+            return line
+    return ""
+
+
 def probe(host: str, port: int, path: str) -> dict:
     """One GET, recorded as status + body digest + body text."""
     url = f"http://{host}:{port}{path}"
@@ -296,9 +311,14 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
     connect_port = scenario.get("connect_port", port)
     # How to decide the command has reached the state the scenario is about:
     # `port` waits for the socket, `exit` waits for the process to fail on its
-    # own (a bind refusal), `settle` waits a fixed time (an ephemeral bind whose
-    # port is only known from the readiness line).
+    # own (a bind refusal), `ready` waits for the readiness line on stdout (an
+    # ephemeral bind, whose port is only known from that line).
+    #
+    # `ready` reads the pipe rather than sleeping: a fixed sleep is a race on a
+    # slow runner, and losing it signals the engine mid-startup, which records
+    # Click's interrupt path instead of the readiness line.
     wait_mode = scenario.get("wait_mode", "port")
+    ready_line = ""
     if wait_mode == "port":
         listening = wait_for_port(host, connect_port, proc)
     else:
@@ -308,7 +328,7 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
             while time.monotonic() < deadline and proc.poll() is None:
                 time.sleep(0.05)
         else:
-            time.sleep(float(scenario.get("settle_s", 2.0)))
+            ready_line = wait_for_ready_line(proc, deadline)
     bodies = [probe(host, connect_port, path) for path in scenario.get("probes", [])]
     # Give the access log a moment to flush before the signal.
     time.sleep(0.3)
@@ -325,6 +345,8 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         out += "\n<<TIMEOUT>>"
     if holder is not None:
         holder.close()
+    # The line consumed while waiting is the first line of stdout.
+    out = ready_line + out
 
     record = {
         "name": scenario["name"],
@@ -336,7 +358,6 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         "connect_port": scenario.get("connect_port"),
         "require_free_port": scenario.get("require_free_port"),
         "wait_mode": scenario.get("wait_mode", "port"),
-        "settle_s": scenario.get("settle_s"),
         "env": scenario.get("env", {}),
         "seed": scenario.get("seed", {}),
         "seed_dirs": scenario.get("seed_dirs", []),
@@ -475,8 +496,7 @@ SCENARIOS: list[dict] = [
         "name": "ui_port_zero",
         "argv": ["ui", "--no-browser", "--json"],
         "port_arg": 0,
-        "wait_mode": "settle",
-        "settle_s": 2.0,
+        "wait_mode": "ready",
         "probes": [],
     },
     {

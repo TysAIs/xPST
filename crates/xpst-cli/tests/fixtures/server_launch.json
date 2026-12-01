@@ -27,7 +27,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -61,7 +60,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -95,7 +93,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {
         "config.yaml": "version: 3\n"
@@ -131,7 +128,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -158,7 +154,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_API_TOKEN": "capture-token"
       },
@@ -195,7 +190,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -231,7 +225,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -266,7 +259,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -302,7 +294,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_UI_DIST": "<PROFILE>/ui-dist"
       },
@@ -349,7 +340,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_UI_DIST": "<PROFILE>/empty-dist"
       },
@@ -387,7 +377,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -413,7 +402,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
-      "settle_s": null,
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -439,8 +427,7 @@
       "omit_port": false,
       "connect_port": null,
       "require_free_port": null,
-      "wait_mode": "settle",
-      "settle_s": 2.0,
+      "wait_mode": "ready",
       "env": {},
       "seed": {},
       "seed_dirs": [],
@@ -465,7 +452,6 @@
       "connect_port": 18099,
       "require_free_port": 18099,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_DASHBOARD_PORT": "18099"
       },
@@ -501,7 +487,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
-      "settle_s": null,
       "env": {
         "XPST_DASHBOARD_PORT": "abc"
       },
@@ -528,7 +513,6 @@
       "connect_port": 8080,
       "require_free_port": 8080,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_DASHBOARD_PORT": ""
       },
@@ -564,7 +548,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "port",
-      "settle_s": null,
       "env": {
         "XPST_DASHBOARD_PORT": "70000"
       },
@@ -600,7 +583,6 @@
       "connect_port": null,
       "require_free_port": null,
       "wait_mode": "exit",
-      "settle_s": null,
       "env": {
         "XPST_DASHBOARD_PORT": "70000"
       },

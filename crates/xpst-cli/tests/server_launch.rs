@@ -482,12 +482,17 @@ fn run_scenario(scenario: &Value) -> Outcome {
 
     let mut child = command.spawn().expect("the rust binary runs");
 
+    // `port` waits for the socket, `exit` waits for the process to fail on its
+    // own (a bind refusal), `ready` waits for the readiness line on stdout (an
+    // ephemeral bind, whose port is only known from that line).
+    //
+    // `ready` reads the pipe rather than sleeping: a fixed sleep is a race on a
+    // slow runner, and losing it signals the engine mid-startup, which records
+    // Click's interrupt path instead of the readiness line.
+    let mut ready_line = String::new();
     let listening = if wait_mode == "port" {
         wait_for_port(host.as_str(), connect_port, &mut child)
     } else {
-        // `exit` waits for the process to fail on its own (a bind refusal);
-        // `settle` waits a fixed time (an ephemeral bind whose port is only
-        // known from the readiness line).
         let deadline = Instant::now() + LISTEN_TIMEOUT;
         if wait_mode == "exit" {
             while Instant::now() < deadline {
@@ -497,11 +502,7 @@ fn run_scenario(scenario: &Value) -> Outcome {
                 }
             }
         } else {
-            let settle = scenario
-                .get("settle_s")
-                .and_then(Value::as_f64)
-                .unwrap_or(2.0);
-            std::thread::sleep(Duration::from_secs_f64(settle));
+            ready_line = wait_for_ready_line(&mut child, deadline);
         }
         false
     };
@@ -541,7 +542,10 @@ fn run_scenario(scenario: &Value) -> Outcome {
     drop(holder);
 
     let code = output.0;
-    let stdout = mask(&String::from_utf8_lossy(&output.1), port, &profile);
+    // The line consumed while waiting is the first line of stdout.
+    let mut raw_stdout = ready_line.into_bytes();
+    raw_stdout.extend_from_slice(&output.1);
+    let stdout = mask(&String::from_utf8_lossy(&raw_stdout), port, &profile);
     let raw_stderr = String::from_utf8_lossy(&output.2).to_string();
     // A scenario that expects a traceback compares the exception line, not the
     // frames (see `contract_stderr`).
@@ -564,6 +568,34 @@ fn run_scenario(scenario: &Value) -> Outcome {
         stderr,
         bodies,
     }
+}
+
+/// Read stdout until the readiness line arrives; return it.
+///
+/// The line is consumed from the pipe, so the caller prepends it to the rest of
+/// stdout. A process that exits first returns whatever it wrote.
+fn wait_for_ready_line(child: &mut std::process::Child, deadline: Instant) -> String {
+    use std::io::{BufRead, BufReader};
+    let Some(pipe) = child.stdout.take() else {
+        return String::new();
+    };
+    let mut reader = BufReader::new(pipe);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if line.trim_start().starts_with('{') {
+                    // Put the pipe back so the rest of stdout is still read.
+                    child.stdout = Some(reader.into_inner());
+                    return line;
+                }
+            }
+        }
+    }
+    child.stdout = Some(reader.into_inner());
+    String::new()
 }
 
 /// Wait for the socket to accept, or for the child to exit.
