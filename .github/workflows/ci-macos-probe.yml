@@ -1,0 +1,73 @@
+name: CI macOS capacity probe
+
+# A deliberately-shaped run for proving the capacity-retry lane
+# (.github/workflows/ci-macos-retry.yml). It is NOT part of the product's gates
+# and is never scheduled: it exists so the retry's two directions can be shown
+# against a real GitHub run instead of a fixture.
+#
+# Why a separate file: cancelling a whole run makes the run conclude
+# `cancelled`, not `failure`, so the retry (which only looks at `failure`) would
+# never see it. The probe therefore fails on purpose in one non-macOS job while
+# its macOS legs are cancelled, which is exactly the shape a capacity event
+# produces -- a `failure` conclusion whose only non-success jobs are cancelled
+# macOS legs that never acquired a runner.
+#
+#   mode=capacity  -> the macOS legs are cancelled, `probe` fails on purpose.
+#                     The retry must re-run this run exactly once.
+#   mode=genuine   -> the macOS legs are cancelled AND a macOS leg fails a real
+#                     assertion. The retry must NOT re-run it.
+#
+# Dispatch it, cancel the macOS jobs while they are queued, and read the retry
+# lane's log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "capacity (retry must fire) or genuine (retry must not)"
+        type: choice
+        options: ["capacity", "genuine"]
+        default: "capacity"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe (fails on purpose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail on purpose so the run concludes failure
+        run: |
+          echo "::error::probe: this job fails on purpose so the run concludes 'failure'"
+          exit 1
+
+  macos:
+    name: macos-latest / Python ${{ matrix.python-version }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # `genuine` mode fails a real assertion on the 3.13 leg only, so the run
+      # has a genuine macOS failure *and* a cancelled macOS leg -- the mixed
+      # shape the retry must refuse.
+      - name: Real assertion
+        run: |
+          python - <<'PY'
+          import sys
+
+          expected = "3.13"
+          actual = f"{sys.version_info.major}.{sys.version_info.minor}"
+          print(f"python {actual}")
+          if "${{ inputs.mode }}" == "genuine" and actual == expected:
+              raise SystemExit(f"probe: deliberate assertion failure on {actual}")
+          assert actual == expected, f"expected {expected}, got {actual}"
+          PY
