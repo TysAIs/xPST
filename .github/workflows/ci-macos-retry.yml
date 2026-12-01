@@ -25,12 +25,16 @@ on:
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
+      branch:
+        description: "Branch whose CI runs to inspect"
+        type: string
+        default: "main"
       dry_run:
         description: "Classify only; do not re-run anything"
         type: boolean
         default: false
       limit:
-        description: "How many recent main runs to inspect"
+        description: "How many recent runs to inspect"
         type: string
         default: "20"
 
@@ -64,11 +68,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch || 'main' }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           LIMIT: ${{ inputs.limit || '20' }}
         run: |
           set -euo pipefail
-          args=(--repo "$GH_REPO" --branch main --workflow ci.yml --limit "$LIMIT" --json)
+          args=(--repo "$GH_REPO" --branch "$BRANCH" --workflow ci.yml --limit "$LIMIT" --json)
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
