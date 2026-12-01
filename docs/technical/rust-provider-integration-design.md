@@ -64,9 +64,11 @@ of this section.
 
 ### 1.2 The 16 network CLI commands
 
-Ledger source: `docs/technical/rust-parity-ledger.md:7` (67 of 88 implemented; the
-21 stubs are enumerated in the table below it). Dispatch: a command with no
-`IMPLEMENTED` entry answers `NOT_IMPLEMENTED`
+Ledger source: `docs/technical/rust-parity-ledger.md:7` (**69 of 88** implemented
+on `main`; it read 67 when this branch was cut, and the two that moved —
+`dashboard` and `ui` — are the local stubs this card excludes). The 19 remaining
+stubs are enumerated in the table below. Dispatch: a command with no `IMPLEMENTED`
+entry answers `NOT_IMPLEMENTED`
 (`crates/xpst-cli/src/lib.rs:162`, `crates/xpst-cli/src/exit.rs:23`).
 
 | # | Command | Rust module(s) that exist | Python counterpart | Class | The missing piece |
@@ -83,7 +85,7 @@ Ledger source: `docs/technical/rust-parity-ledger.md:7` (67 of 88 implemented; t
 | 10 | `refresh-tokens` | `crates/xpst-authflow/src/flow.rs:285` (request params), `crates/xpst-auth/src/credentials.rs:150` (store write) | `src/xpst/cli.py:4268` → `src/xpst/token_refresh.py:350` | **absent** | The token-endpoint POST, the due-token selection, and the bounded retry/deadline policy |
 | 11 | `run` | `crates/xpst-pipeline/src/pipeline.rs:281` | `src/xpst/cli.py:641` → `src/xpst/engine.py:552` | **absent** | The source fetch (`crates/xpst-source/src/lib.rs:1` is a stub), the pidfile guard, and `post` |
 | 12 | `schedule run` | `crates/xpst-state/src/schedule.rs:61` (listing) | `src/xpst/cli.py:6710` → `src/xpst/schedule_manager.py:280` | **absent** | `get_due()` (no Rust equivalent — the schedule module lists, adds, pauses and resumes but never selects due entries) and `post` |
-| 13 | `serve` | `crates/xpst-api/src/app.rs:501` (`serve`), `:324` (`build_router`) | `src/xpst/cli.py:4639` → `src/xpst/serve.py:310` | **partial** | No binary serves it (`xpst-api` has no `[[bin]]`), no scheduler loop, and no publisher registry population — `with_publisher` (`crates/xpst-api/src/app.rs:204`) is only called from tests (`crates/xpst-api/tests/publish_pipeline.rs:56`) |
+| 13 | `serve` | `crates/xpst-api/src/app.rs:501` (`serve`), `:324` (`build_router`); the `dashboard`/`ui` commands now run that router from `xpst-cli` | `src/xpst/cli.py:4639` → `src/xpst/serve.py:310` | **partial** | The socket half is now proven (`dashboard`/`ui` are implemented and byte-compared by a process harness), but `serve` itself is still a stub: no scheduler loop, and no publisher registry population — `with_publisher` (`crates/xpst-api/src/app.rs:204`) is only called from tests (`crates/xpst-api/tests/publish_pipeline.rs:56`) |
 | 14 | `stream fetch-key` | `crates/xpst-surface/src/stream.rs:935` (destination report) | `src/xpst/cli.py:8155` → `src/xpst/stream/ingest.py:926` | **absent** | The per-vendor ingest-key fetch (YouTube liveStream, Facebook live video) |
 | 15 | `stream live` | `crates/xpst-surface/src/stream.rs:935` | `src/xpst/cli.py:8320` → `src/xpst/stream/ingest.py:1064` | **absent** | The per-vendor "who is live" query |
 | 16 | `watch` | `crates/xpst-pipeline/src/pipeline.rs:281` | `src/xpst/cli.py:797` | **absent** | The loop, the interval policy, and `run` |
@@ -455,7 +457,7 @@ Tranche 1 is the credential-store unification. Explicitly **not** in it:
 8. **No `xpst-authflow` removal.** Its PKCE, loopback listener, flow matrix and
    ban-risk registry stay; only its *file store* leaves the profile path.
 9. **No config-schema change.** `accounts.<platform>` sections are untouched.
-10. **No behaviour change to any implemented command.** The 67 implemented rows
+10. **No behaviour change to any implemented command.** The 69 implemented rows
     keep their byte-compared payloads.
 
 ---
