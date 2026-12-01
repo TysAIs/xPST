@@ -1515,13 +1515,26 @@ SCENARIOS = [
         # `yt-dlp` is resolved from `XPST_YTDLP_PATH`, then `PATH`, then the
         # installer locations — all machine-dependent. A stub pins the source
         # row's `yt_dlp_path`/`yt_dlp_version` to the fixture.
+        #
+        # `ffmpeg` is pinned for a different reason: `health` builds a
+        # `CrossPostEngine`, whose `__init__` constructs a `VideoProcessor` that
+        # raises `FFmpegNotFoundError` when no binary resolves. On a runner with
+        # no system ffmpeg the Python engine therefore died with a traceback
+        # before printing anything, and the row failed as "stdout is not JSON"
+        # rather than as a behaviour difference. The Rust engine has no
+        # `VideoProcessor`, so the stub only makes the Python side runnable —
+        # `health` reports no ffmpeg fact, so the payload is unchanged.
         "seed": {
             "config.yaml": "version: 4\n",
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
             "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
         },
-        "executable": ["bin/yt-dlp"],
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
         "env": {
             "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "network_probe": True,
@@ -1557,11 +1570,15 @@ SCENARIOS = [
                 "    enabled: false\n"
             ),
             "credentials/x_cookies.json": '{"auth_token": "parity"}',
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
             "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
         },
-        "executable": ["bin/yt-dlp"],
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
         "env": {
             "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "network_probe": True,
@@ -1615,11 +1632,15 @@ SCENARIOS = [
                 '{"token": "parity", "refresh_token": "r", '
                 '"expiry": "2027-01-01T00:00:00Z"}'
             ),
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
             "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
         },
-        "executable": ["bin/yt-dlp"],
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
         "env": {
             "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "network_probe": True,

@@ -5322,12 +5322,16 @@
       ],
       "seed": {
         "config.yaml": "version: 4\n",
+        "bin/ffmpeg": "#!/bin/sh\n",
+        "bin/ffprobe": "#!/bin/sh\n",
         "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n"
       },
       "compare": "stdout",
       "exit_code": 0,
       "env": {
         "HOME": "PROFILE",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask": [
@@ -5337,6 +5341,8 @@
         "network.detail"
       ],
       "executable": [
+        "bin/ffmpeg",
+        "bin/ffprobe",
         "bin/yt-dlp"
       ],
       "network_probe": true,
@@ -5351,12 +5357,16 @@
       "seed": {
         "config.yaml": "version: 4\naccounts:\n  x:\n    enabled: true\n    username: parityuser\n    cookies_file: PROFILE/credentials/x_cookies.json\n  instagram:\n    enabled: false\n",
         "credentials/x_cookies.json": "{\"auth_token\": \"parity\"}",
+        "bin/ffmpeg": "#!/bin/sh\n",
+        "bin/ffprobe": "#!/bin/sh\n",
         "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n"
       },
       "compare": "stdout",
       "exit_code": 0,
       "env": {
         "HOME": "PROFILE",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask": [
@@ -5377,6 +5387,8 @@
         "platforms.x.posting_error"
       ],
       "executable": [
+        "bin/ffmpeg",
+        "bin/ffprobe",
         "bin/yt-dlp"
       ],
       "network_probe": true,
@@ -5391,12 +5403,16 @@
       "seed": {
         "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n    token_file: PROFILE/credentials/youtube_token.json\n",
         "credentials/youtube_token.json": "{\"token\": \"parity\", \"refresh_token\": \"r\", \"expiry\": \"2027-01-01T00:00:00Z\"}",
+        "bin/ffmpeg": "#!/bin/sh\n",
+        "bin/ffprobe": "#!/bin/sh\n",
         "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n"
       },
       "compare": "stdout",
       "exit_code": 0,
       "env": {
         "HOME": "PROFILE",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask": [
@@ -5415,6 +5431,8 @@
         "details"
       ],
       "executable": [
+        "bin/ffmpeg",
+        "bin/ffprobe",
         "bin/yt-dlp"
       ],
       "network_probe": true,
