@@ -527,11 +527,15 @@ git show c2a6953:crates/xpst-mcp/src/registry.rs | grep -c 'Implementation::Stub
 
 ## Appendix B — the baseline this design was measured on
 
+Measured at the base commit `c2a6953`, which is the tree every citation in this
+document resolves against — not at `main`, which moves:
+
 ```
-$ cargo test --workspace
+$ git checkout c2a6953 && cargo test --workspace
 result lines: 133  passed: 1257  failed: 0
 ```
 
 `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
-warnings`, `cargo xtask parity` and `cargo xtask ledger` are the other gates this
-tree passes; they are unchanged by a docs-only branch.
+warnings`, `cargo xtask parity` and `cargo xtask ledger` are the other gates that
+tree passes. A docs-only branch changes none of them; re-run them on whatever
+commit you are reading this at rather than quoting the number above.
