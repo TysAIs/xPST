@@ -17,12 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **masked** address (`t***@g***.com`), never the literal, because the output
   lands in a public CI log. The `Commit identity scan` job in
   `public-safety.yml` runs it on the event's own range — `before..sha` on a push,
-  `base..head` on a pull request, with a merge-base fallback for a new branch or
-  a force-push — and echoes the range it scanned into the log and the job
-  summary. It is deliberately **not** a whole-history gate: the 2026-11-23 commit
-  `bd101a5` already carries a personal mailbox on public `main`, so a full-history
-  walk would fail forever and block every PR. Removing that commit is a human
-  history-rewrite decision. `CONTRIBUTING.md` and `AGENTS.md` now state the rule.
+  `base..head` on a pull request, with a fallback to the base branch's tip for a
+  new branch or a force-push — and echoes the range it scanned into the log and
+  the job summary. Range resolution **fails closed**: an unresolvable base, an
+  empty endpoint (`..HEAD`, what an unset variable produces) or a zero-commit
+  range exits 2 instead of reporting a clean scan of nothing, and a range with
+  no new commits (a branch deletion) says so explicitly rather than passing as
+  `OK: 0 commit(s)`. It is deliberately **not** a whole-history gate: the
+  2026-11-23 commit `bd101a5` already carries a personal mailbox on public
+  `main`, so a full-history walk would fail forever and block every PR. Removing
+  that commit is a human history-rewrite decision. `CONTRIBUTING.md` states the
+  rule for contributors.
 - **TikTok publishing through a rented aggregator (Zernio), as a route on `tiktok`.**
   TikTok's Content Posting API forces unaudited clients to private posts and
   TikTok's audit rules reject a tool that uploads to accounts its operator

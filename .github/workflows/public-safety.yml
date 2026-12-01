@@ -21,7 +21,9 @@ name: Public Safety
 #    authored with a personal mailbox reached public main on 2026-11-23 and
 #    stayed there. The range is the event's, never the whole history: that
 #    commit is permanent, so a full-history gate would block every PR forever.
-#    See scripts/check_commit_identities.py.
+#    The range resolution fails CLOSED -- an unresolvable base, an empty
+#    endpoint or a zero-commit range exits 2 rather than reporting a clean scan
+#    of nothing. See scripts/check_commit_identities.py.
 #
 # Findings never carry the matched value: reports contain only paths, categories
 # and offsets, and the identity guard prints a masked address. See
@@ -124,9 +126,19 @@ jobs:
       #
       # Two shapes need care:
       #   * a brand-new branch push has `before` = 40 zeros, which is not a
-      #     commit; fall back to the merge base with the default branch.
+      #     commit; fall back to the base branch's tip, so the range is the
+      #     commits that branch actually adds.
       #   * a force-push can leave `before` unreachable; the same fallback
       #     applies, so the gate still covers the commits that arrived.
+      #
+      # The fallback must FAIL CLOSED. `git merge-base` exits 1 when there is no
+      # common ancestor (an orphan branch, an unrelated history), and an
+      # assignment that swallowed that would leave BASE empty -- RANGE would
+      # become `..<head>`, `git rev-list` would exit 0 with no commits, and the
+      # guard would print "OK: 0 commit(s)" and pass while checking nothing.
+      # So: resolve the base branch tip explicitly, and exit 2 if it cannot be
+      # resolved. The guard itself also rejects an empty endpoint or a
+      # zero-commit range, so both layers fail closed independently.
       - name: Scan the event's commit range for personal identities
         shell: bash
         env:
@@ -148,10 +160,18 @@ jobs:
             HEAD="$PUSH_AFTER"
           fi
 
+          if [ -z "$HEAD" ] || ! git cat-file -e "${HEAD}^{commit}" 2>/dev/null; then
+            echo "::error::head ${HEAD:-<unset>} is not a reachable commit; cannot scope the scan"
+            exit 2
+          fi
+
           if [ -z "$BASE" ] || [ "$BASE" = "$ZERO_SHA" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             echo "Base ${BASE:-<unset>} is not a reachable commit (new branch or force-push);"
-            echo "falling back to the merge base with origin/${DEFAULT_BRANCH}."
-            BASE="$(git merge-base "origin/${DEFAULT_BRANCH}" "$HEAD")"
+            echo "falling back to the tip of origin/${DEFAULT_BRANCH}."
+            if ! BASE="$(git rev-parse --verify --quiet "origin/${DEFAULT_BRANCH}^{commit}")"; then
+              echo "::error::cannot resolve origin/${DEFAULT_BRANCH}; refusing to scan an empty range"
+              exit 2
+            fi
           fi
 
           RANGE="${BASE}..${HEAD}"
@@ -165,6 +185,15 @@ jobs:
             echo "- base: \`${BASE}\`"
             echo "- head: \`${HEAD}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+          # A branch deletion (or a dispatch on the default branch) legitimately
+          # has no new commits. Say so explicitly instead of letting the guard
+          # bless an empty scan: the guard exits 2 on a zero-commit range.
+          if [ "$(git rev-list --count "$RANGE")" = "0" ]; then
+            echo "No new commits in ${RANGE}; nothing to scan."
+            echo "- result: no new commits, nothing to scan" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           python scripts/check_commit_identities.py --range "$RANGE"
 
