@@ -39,7 +39,12 @@
 //!   and a wrong one is worse than none;
 //! * the `Aborted!` line Click prints when a command raises `Abort` after
 //!   SIGINT. The exit code (1) is reproduced; the line is Click's, not the
-//!   command's.
+//!   command's;
+//! * the frames of the traceback uvicorn logs when the port cannot be bound
+//!   (`OverflowError: bind(): port must be 0-65535.`). The exception line and
+//!   the exit code (1) are reproduced; the frames name `asyncio`, `uvicorn` and
+//!   the interpreter's install path, which a compiled engine has no equivalent
+//!   of.
 
 use std::path::{Path, PathBuf};
 
