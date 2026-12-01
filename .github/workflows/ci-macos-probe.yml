@@ -5,6 +5,13 @@ name: CI macOS capacity probe
 # and is never scheduled: it exists so the retry's two directions can be shown
 # against a real GitHub run instead of a fixture.
 #
+# The shape a capacity event produces is a run that concludes `failure` while
+# every job that actually ran succeeded -- only the queued macOS legs are
+# `cancelled` (measured on main: run 46609214408, 16 success + 1 cancelled
+# macOS leg, conclusion `failure`). So the probe's non-macOS job must SUCCEED;
+# a failing probe job would be a genuine failure and the retry would (rightly)
+# refuse it.
+#
 # Why a separate file, and why `push` rather than `workflow_dispatch`:
 #
 # * Cancelling a whole run makes the run conclude `cancelled`, not `failure`,
@@ -17,14 +24,12 @@ name: CI macOS capacity probe
 #
 # So the `macos` job carries a job-level concurrency group with
 # `cancel-in-progress: true`: pushing the trigger file a second time cancels
-# the FIRST run's macOS job (and only that job), while the first run's `probe`
-# job fails on purpose. The result is exactly the shape a capacity event
-# produces -- a `failure` conclusion whose only non-success job is a cancelled
-# macOS leg that never acquired a runner.
+# the FIRST run's macOS legs (and only those jobs), leaving its `probe` job
+# green. The result is exactly the capacity shape.
 #
 # The mode is read from `.github/probe-mode` in the pushed tree:
 #
-#   capacity  -> supersede the macOS job; `probe` fails on purpose.
+#   capacity  -> supersede the macOS legs; `probe` succeeds.
 #                The retry must re-run this run exactly once.
 #   genuine   -> let the macOS 3.13 leg run and fail a real assertion.
 #                The retry must NOT re-run it.
@@ -39,23 +44,21 @@ permissions:
 
 jobs:
   probe:
-    name: probe (fails on purpose)
+    name: probe (succeeds)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Fail on purpose so the run concludes failure
+      - name: Succeed, so the only red jobs are the cancelled macOS legs
         run: |
           echo "mode: $(cat .github/probe-mode)"
-          echo "::error::probe: this job fails on purpose so the run concludes 'failure'"
-          exit 1
+          echo "this job must stay green: a failing probe would be a genuine failure"
 
   macos:
     name: macos-latest / Python ${{ matrix.python-version }}
     runs-on: macos-latest
     # Job-level concurrency, keyed per matrix leg: a second push cancels BOTH
-    # macOS legs of the earlier run and leaves the rest of that run alone. That
-    # is how queued macOS legs are cancelled without cancelling the run. The
+    # macOS legs of the earlier run and leaves the rest of that run alone. The
     # matrix value must be in the group, or the legs cancel each other inside a
     # single run (measured: a shared group made 3.13 cancel 3.10 immediately).
     concurrency:
