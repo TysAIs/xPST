@@ -43,7 +43,15 @@ to a scraper reading a public CI log.
 Exit codes
 ----------
 ``0`` clean, ``1`` at least one personal identity, ``2`` the range could not be
-resolved or the allow list is malformed (a usage error, not a finding).
+resolved, names zero commits, or the allow list is malformed (a usage error, not
+a finding).
+
+A zero-commit range is a usage error on purpose. ``..HEAD`` (what an unset base
+variable produces) and ``HEAD..HEAD`` both make ``git rev-list`` exit 0 with no
+output, so a guard that trusted the exit status would print ``OK: 0 commit(s)``
+and pass while checking nothing. A caller with a legitimately empty range -- a
+branch deletion, a manual dispatch on the default branch -- must say so itself
+instead of leaning on this script to bless an empty scan.
 """
 
 from __future__ import annotations
@@ -222,8 +230,29 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def resolve_range(repo: Path, rev_range: str) -> str:
-    """Return the range as given once git confirms it resolves to commits."""
-    _git(repo, "rev-list", "--max-count=1", rev_range)
+    """Return the range as given once git confirms it resolves to at least one commit.
+
+    Two failure shapes are rejected here rather than left to the caller:
+
+    * an empty endpoint -- ``..HEAD``, ``HEAD..``, ``..`` -- which is what an
+      unset shell variable produces, and which git happily resolves;
+    * a range that resolves to zero commits, which ``git rev-list`` reports with
+      exit 0 and no output.
+
+    Either one would otherwise reach the scanner as an empty commit list and be
+    reported as ``OK: 0 commit(s)``: a guard that passes while checking nothing.
+    """
+    base, sep, head = rev_range.partition("..")
+    if not sep:
+        raise RangeError(f"range {rev_range!r} is not of the form <base>..<head>")
+    if not base.strip() or not head.strip():
+        raise RangeError(
+            f"range {rev_range!r} has an empty endpoint; pass an explicit <base>..<head> "
+            "(an unset base variable is the usual cause)"
+        )
+    commits = _git(repo, "rev-list", rev_range).split()
+    if not commits:
+        raise RangeError(f"range {rev_range!r} resolves to zero commits; nothing would be scanned")
     return rev_range
 
 

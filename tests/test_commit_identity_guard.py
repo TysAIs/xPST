@@ -402,6 +402,59 @@ def test_range_and_base_together_is_rejected(tmp_path):
     assert result.returncode == 2
 
 
+# --- Fail closed: an empty scan must never read as a clean scan -----------
+# A guard that reports "OK: 0 commit(s)" is worse than no guard: it is a green
+# check that proves nothing. Both shapes below reach the scanner as an empty
+# commit list while `git rev-list` exits 0, so the script has to reject them
+# itself rather than trust git's exit status.
+
+
+@pytest.mark.parametrize(
+    "rev_range",
+    ["..HEAD", "HEAD..", "..", "HEAD..HEAD"],
+    ids=["empty-base", "empty-head", "both-empty", "zero-commits"],
+)
+def test_empty_or_zero_commit_range_exits_2(tmp_path, rev_range):
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "clean", author=NOREPLY_EMAIL)
+
+    result = _guard(repo, "--range", rev_range)
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    # The failure mode this pins: a green "OK: 0 commit(s)".
+    assert "OK" not in result.stdout
+    assert "0 commit(s), no personal" not in result.stdout
+
+
+def test_empty_base_range_does_not_bless_a_personal_commit(tmp_path):
+    """The exact production shape: an unset base variable, a leaky head.
+
+    ``..HEAD`` is what the workflow produced when ``git merge-base`` failed and
+    the assignment swallowed the error. It must be a usage error, not a pass.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "leak", author=PERSONAL_EMAIL)
+
+    result = _guard(repo, "--range", "..HEAD")
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "empty endpoint" in result.stderr
+    assert PERSONAL_DOMAIN not in result.stdout + result.stderr
+
+
+def test_resolve_range_rejects_an_empty_scan_directly(tmp_path):
+    """The library entry point fails closed too, not just the CLI wrapper."""
+    guard = _load_guard()
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "clean", author=NOREPLY_EMAIL)
+
+    for bad in ("..HEAD", "HEAD..HEAD"):
+        with pytest.raises(guard.RangeError):
+            guard.resolve_range(repo, bad)
+    # A real range still resolves.
+    assert guard.resolve_range(repo, "HEAD~1..HEAD") == "HEAD~1..HEAD"
+
+
 # --- CI wiring ------------------------------------------------------------
 
 
@@ -461,3 +514,212 @@ def test_ci_job_is_gating_and_prints_the_range_it_scanned():
     # The range is echoed into the log so a reader can see what was covered.
     assert "range" in run_text.lower()
     assert "GITHUB_STEP_SUMMARY" in run_text or "echo" in run_text
+
+
+# --- The step body itself, executed ---------------------------------------
+# The wiring assertions above read the YAML; these run the step's own shell
+# against a fixture remote. That distinction is the whole point: the fallback
+# for a new branch used to fail OPEN (an empty BASE produced `..<head>`, the
+# guard scanned 0 commits and exited 0) and no YAML assertion could see it,
+# because the YAML was correct about *which* range it meant to scan.
+
+
+def _step_body() -> str:
+    job = _identity_job()
+    steps = [step for step in job["steps"] if "check_commit_identities.py" in str(step.get("run", ""))]
+    assert len(steps) == 1
+    return str(steps[0]["run"])
+
+
+def _run_step_body(repo: Path, *, event: str, before: str, after: str, home: Path) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's step body verbatim, without the runner's implicit ``bash -e``.
+
+    The step declares ``set -uo pipefail`` itself, so that is the contract under
+    test. Relying on ``-e`` to kill a failed assignment is exactly the accident
+    that hid the fail-open path.
+    """
+    script = repo / "step-body.sh"
+    script.write_text(_step_body(), encoding="utf-8")
+    env = _git_env(home)
+    env.update(
+        {
+            "EVENT_NAME": event,
+            "PUSH_BEFORE": before,
+            "PUSH_AFTER": after,
+            "PR_BASE": "",
+            "PR_HEAD": "",
+            "DEFAULT_BRANCH": "main",
+            "GITHUB_STEP_SUMMARY": str(home / "summary.md"),
+        }
+    )
+    return subprocess.run(
+        ["bash", str(script)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+def _fixture_remote(tmp_path: Path) -> tuple[Path, Path]:
+    """A bare remote with a clean ``main``, plus a clone of it.
+
+    The clone carries a copy of the guard at ``scripts/`` because the step body
+    invokes it by relative path, exactly as the checkout does in CI.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True, capture_output=True)
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True, capture_output=True)
+    _run(seed, "config", "user.name", "Tester")
+    _run(seed, "config", "user.email", NOREPLY_EMAIL)
+    _commit(seed, "base", author=NOREPLY_EMAIL)
+    _run(seed, "remote", "add", "origin", str(remote))
+    _run(seed, "push", "-q", "origin", "HEAD:main")
+
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True, capture_output=True)
+    # The bare remote's HEAD still names `master`, so the clone arrives with no
+    # worktree; check `main` out explicitly.
+    _run(clone, "checkout", "-q", "main")
+    _run(clone, "config", "user.name", "Tester")
+    _run(clone, "config", "user.email", NOREPLY_EMAIL)
+    (clone / "scripts").mkdir()
+    (clone / "scripts" / "check_commit_identities.py").write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+    return remote, clone
+
+
+def test_step_body_fails_closed_on_an_orphan_branch(tmp_path):
+    """A new branch with no common ancestor must not scan zero commits and pass.
+
+    This is the reproduced defect: ``git merge-base origin/main <orphan>`` exits
+    1, the old assignment left BASE empty, RANGE became ``..<head>``, and the
+    guard printed ``OK: 0 commit(s)`` with exit 0 -- on a branch whose only
+    commit carried a personal address.
+    """
+    _remote, clone = _fixture_remote(tmp_path)
+    _run(clone, "checkout", "-q", "--orphan", "orphan")
+    _run(clone, "rm", "-rq", "--cached", ".")
+    leak_sha = _commit(clone, "leak on an orphan branch", author=PERSONAL_EMAIL)
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before="0" * 40,
+        after=leak_sha,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0, combined
+    # It must not report a clean scan of nothing.
+    assert "OK: 0 commit(s)" not in combined
+    # And it must not leak the address it refused to scan.
+    assert PERSONAL_DOMAIN not in combined
+
+
+def test_step_body_scans_the_new_branch_range_against_the_base_tip(tmp_path):
+    """A new branch that DOES share history is scanned from the base tip.
+
+    The fallback resolves ``origin/main``'s tip, so the range is the commits the
+    branch adds -- not the whole history, and not zero commits.
+    """
+    _remote, clone = _fixture_remote(tmp_path)
+    _run(clone, "checkout", "-q", "-b", "feature")
+    clean_sha = _commit(clone, "clean feature commit", author=NOREPLY_EMAIL)
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before="0" * 40,
+        after=clean_sha,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "OK: 1 commit(s)" in combined, combined
+    assert "Commit identity scan range:" in combined
+
+
+def test_step_body_fails_on_a_personal_commit_in_the_push_range(tmp_path):
+    """The ordinary push path: ``before..after`` with a personal author."""
+    _remote, clone = _fixture_remote(tmp_path)
+    before = _run(clone, "rev-parse", "HEAD").stdout.strip()
+    leak_sha = _commit(clone, "leak", author=PERSONAL_EMAIL)
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before=before,
+        after=leak_sha,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 1, combined
+    assert leak_sha[:12] in combined
+    assert PERSONAL_DOMAIN not in combined
+
+
+def test_step_body_passes_when_the_range_has_no_new_commits(tmp_path):
+    """A branch deletion has nothing to scan; that is a pass, said out loud."""
+    _remote, clone = _fixture_remote(tmp_path)
+    head = _run(clone, "rev-parse", "HEAD").stdout.strip()
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before=head,
+        after=head,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 0, combined
+    assert "nothing to scan" in combined
+    # It must not claim a clean scan of commits it never looked at.
+    assert "OK: 0 commit(s)" not in combined
+
+
+def test_step_body_fails_closed_when_the_base_branch_cannot_be_resolved(tmp_path):
+    """No ``origin/main`` at all: refuse to scan rather than scan nothing."""
+    _remote, clone = _fixture_remote(tmp_path)
+    _run(clone, "checkout", "-q", "--orphan", "orphan")
+    _run(clone, "rm", "-rq", "--cached", ".")
+    leak_sha = _commit(clone, "leak", author=PERSONAL_EMAIL)
+    _run(clone, "update-ref", "-d", "refs/remotes/origin/main")
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before="0" * 40,
+        after=leak_sha,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 2, combined
+    assert "::error::" in combined
+    assert "OK: 0 commit(s)" not in combined
+
+
+def test_step_body_rejects_an_unreachable_head(tmp_path):
+    """A head that is not a commit cannot scope a scan, so it must not pass."""
+    _remote, clone = _fixture_remote(tmp_path)
+
+    result = _run_step_body(
+        clone,
+        event="push",
+        before="0" * 40,
+        after="1" * 40,
+        home=tmp_path / "home",
+    )
+
+    combined = result.stdout + result.stderr
+    assert result.returncode == 2, combined
+    assert "::error::" in combined
