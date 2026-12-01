@@ -12,9 +12,15 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > sends the signal and compares the startup text, the readiness line and the exit code —
 > eighteen scenarios, including a port outside 0-65535, `--port 0` and the declared
 > `XPST_DASHBOARD_PORT` variable.
-> The ledger now reads **69 of 88**, and the three `Python network` corrections this
+> The ledger now reads **70 of 88**, and the three `Python network` corrections this
 > document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
 > map below is left as the snapshot it is; the generated ledger is the current count.
+>
+> **Tranche 2 (2026-12-01)** then took `health` — the first network-tranche surface, and
+> read-only: it composes the auth table, the cooldown view, the quota ledger and the
+> connectivity probe, and reports a credentialed provider `unverified` rather than
+> inventing a verdict. The `auth` row stays a stub until tranche 3 lands the live
+> `ProbeSource`.
 >
 > **Count corrected 2026-11-26.** This note said 66 and the re-derivation below said 61;
 > both were stale. `docs/technical/rust-parity-ledger.md` is the source of truth for the
