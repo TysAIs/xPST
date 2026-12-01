@@ -566,5 +566,14 @@ pub const DEVIATIONS: &[&str] = &[
      SIGTERM (uvicorn re-raises the captured signal, so the process dies of it); `ui` returns 1 \
      on SIGINT (the interrupt escapes into Click, which prints `Aborted!`) and 143 on SIGTERM. \
      A taken port is exit 3 in both engines, with uvicorn's `[Errno 98] error while attempting \
-     to bind on address ('<host>', <port>): [errno 98] address already in use` line.",
+     to bind on address ('<host>', <port>): [errno 98] address already in use` line. A port \
+     outside 0-65535 is exit 1 in both engines, after the banner printed the requested value: \
+     Python's `sock.bind` raises `OverflowError: bind(): port must be 0-65535.`, and the Rust \
+     engine prints that exception line where Python prints the traceback frames that lead to it \
+     (the frames name `asyncio`, `uvicorn` and the interpreter's install path, which a compiled \
+     engine has no equivalent of).",
+    "Under a real TTY the Rust engine emits no ANSI styling where Python's Rich does (`xPST UI \
+     ready` is wrapped in a bold-green SGR sequence in Python, plain here). The process harness \
+     pins `NO_COLOR=1` and `TERM=dumb`, so the difference is invisible to it; it is the same \
+     COLUMNS/TTY divergence `wrap.rs` records for the log block.",
 ];

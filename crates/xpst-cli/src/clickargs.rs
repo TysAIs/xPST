@@ -24,6 +24,16 @@
 //! `IntRange`), so `generate ideas --count 999` is refused here even though the
 //! command itself is still a stub — exactly as Click refuses it before the
 //! callback runs.
+//!
+//! # `envvar=`
+//!
+//! Click also reads a declared `envvar` when the option is absent from the
+//! command line, and converts it through the same type: `XPST_DASHBOARD_PORT=abc`
+//! is the same exit-2 usage error as `--port abc`, and an empty value means
+//! "unset". The manifest records the name (`ParamSpec::envvar`), so the
+//! conversion is validated here and the value is resolved by
+//! [`option_text`] — one place, so a handler cannot read the flag and miss the
+//! environment.
 
 use std::io::Write;
 
@@ -47,10 +57,10 @@ pub fn validate_numeric_options<E: Write>(
         if param.is_flag || param.is_positional() {
             continue;
         }
-        let Some(long) = param.long_opts().first().copied() else {
+        if param.long_opts().is_empty() {
             continue;
-        };
-        let Some(raw) = crate::string_value(leaf, &cli::option_id(long)) else {
+        }
+        let Some(raw) = option_text(leaf, param) else {
             continue;
         };
         match param.type_name.as_str() {
@@ -117,6 +127,51 @@ pub fn validate_numeric_options<E: Write>(
         }
     }
     None
+}
+
+/// The text Click would hand the callback for `param`: the command line when
+/// the option was given, otherwise the declared `envvar` when it is set to a
+/// non-empty value, otherwise `None` (the default applies).
+///
+/// Click's precedence is exactly this — an explicit option wins over the
+/// environment, and an empty environment value counts as unset
+/// (`XPST_DASHBOARD_PORT=` is 8080 in Python).
+#[must_use]
+pub fn option_text(leaf: &ArgMatches, param: &ParamSpec) -> Option<String> {
+    if let Some(long) = param.long_opts().first().copied() {
+        if let Some(raw) = crate::string_value(leaf, &cli::option_id(long)) {
+            return Some(raw);
+        }
+    }
+    let name = param.envvar.as_deref()?;
+    let value = std::env::var(name).ok()?;
+    (!value.is_empty()).then_some(value)
+}
+
+/// [`option_text`] for a handler that receives the leaf as an `Option`.
+#[must_use]
+pub fn leaf_option_text(leaf: Option<&ArgMatches>, path: &[String], name: &str) -> Option<String> {
+    let leaf = leaf?;
+    let param = parity::command_at(path)?
+        .params
+        .iter()
+        .find(|param| param.name == name)?;
+    option_text(leaf, param)
+}
+
+/// Click's usage-error block for a value that does not convert, written to
+/// `err`; the caller returns [`exit::CONFIG_ERROR`].
+///
+/// This is the one place a handler can refuse a value Click would have refused
+/// before the callback ran, so the message cannot drift from
+/// [`validate_numeric_options`]'s.
+pub fn refuse_value<E: Write>(path: &[String], param_name: &str, detail: &str, err: &mut E) {
+    let Some(param) = parity::command_at(path)
+        .and_then(|spec| spec.params.iter().find(|param| param.name == param_name))
+    else {
+        return;
+    };
+    let _ = writeln!(err, "{}", invalid_value(path, param, detail));
 }
 
 /// A numeric option's converted value, for a handler that runs after

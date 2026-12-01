@@ -39,7 +39,12 @@
 //!   and a wrong one is worse than none;
 //! * the `Aborted!` line Click prints when a command raises `Abort` after
 //!   SIGINT. The exit code (1) is reproduced; the line is Click's, not the
-//!   command's.
+//!   command's;
+//! * the frames of the traceback uvicorn logs when the port cannot be bound
+//!   (`OverflowError: bind(): port must be 0-65535.`). The exception line and
+//!   the exit code (1) are reproduced; the frames name `asyncio`, `uvicorn` and
+//!   the interpreter's install path, which a compiled engine has no equivalent
+//!   of.
 
 use std::path::{Path, PathBuf};
 
@@ -101,7 +106,7 @@ fn repo_ui_dist() -> PathBuf {
 /// then `console.print("[dim]Press Ctrl+C to stop[/dim]\n")` — the trailing
 /// `\n` inside the second print is what produces the blank line.
 #[must_use]
-pub fn dashboard_banner(host: &str, port: u16) -> String {
+pub fn dashboard_banner(host: &str, port: &str) -> String {
     format!("Starting xPST Dashboard on http://{host}:{port}\nPress Ctrl+C to stop\n\n")
 }
 
@@ -112,7 +117,7 @@ pub fn dashboard_banner(host: &str, port: u16) -> String {
 /// (80 when stdout is not a TTY), which is why the hint is folded here rather
 /// than printed as one long line.
 #[must_use]
-pub fn ui_banner(host: &str, port: u16, ui_built: bool, width: usize) -> String {
+pub fn ui_banner(host: &str, port: &str, ui_built: bool, width: usize) -> String {
     let mut text = format!("Starting xPST UI on http://{host}:{port} ...\n");
     if !ui_built {
         let warning = format!("No web UI build found: {UI_BUILD_HINT}");
@@ -248,14 +253,23 @@ mod tests {
     #[test]
     fn the_dashboard_banner_is_pythons_two_lines_and_a_blank() {
         assert_eq!(
-            dashboard_banner("127.0.0.1", 8080),
+            dashboard_banner("127.0.0.1", "8080"),
             "Starting xPST Dashboard on http://127.0.0.1:8080\nPress Ctrl+C to stop\n\n"
         );
     }
 
     #[test]
+    fn the_dashboard_banner_prints_the_requested_port_even_when_it_cannot_bind() {
+        // Python prints the value Click converted, then fails to bind it.
+        assert_eq!(
+            dashboard_banner("127.0.0.1", "70000"),
+            "Starting xPST Dashboard on http://127.0.0.1:70000\nPress Ctrl+C to stop\n\n"
+        );
+    }
+
+    #[test]
     fn the_ui_banner_wraps_the_missing_build_hint_at_eighty_columns() {
-        let text = ui_banner("127.0.0.1", 8080, false, 80);
+        let text = ui_banner("127.0.0.1", "8080", false, 80);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "Starting xPST UI on http://127.0.0.1:8080 ...");
         assert!(lines[1].starts_with(
@@ -267,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_built_ui_prints_no_warning() {
-        let text = ui_banner("127.0.0.1", 8080, true, 80);
+        let text = ui_banner("127.0.0.1", "8080", true, 80);
         assert_eq!(text, "Starting xPST UI on http://127.0.0.1:8080 ...\n");
     }
 

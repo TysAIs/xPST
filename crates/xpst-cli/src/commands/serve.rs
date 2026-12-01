@@ -16,17 +16,34 @@
 //! | Situation | Python | Here |
 //! |---|---|---|
 //! | `dashboard`, SIGINT | 0 | 0 |
-//! | `dashboard`, SIGTERM | 0 | 0 |
+//! | `dashboard`, SIGTERM | 143 (killed by the signal) | 143 |
 //! | `dashboard`, port taken | 3 | 3 |
+//! | `dashboard`, port outside 0-65535 | 1 (`OverflowError`) | 1 |
 //! | `ui`, SIGINT | 1 (Click's `Aborted!`) | 1 |
 //! | `ui`, SIGTERM | 143 (killed by the signal) | 143 |
+//! | `ui`, port outside 0-65535 | 1 (`OverflowError`) | 1 |
 //!
 //! `dashboard` swallows the interrupt because `uvicorn.run` catches
 //! `KeyboardInterrupt` and returns; `ui` runs `uvicorn.Server.run` directly, so
-//! the interrupt escapes into Click, which prints `Aborted!` and exits 1, while
-//! SIGTERM is re-raised by uvicorn's `capture_signals` and kills the process
-//! (a shell reports 128 + 15). Both are reproduced deliberately: a script that
+//! the interrupt escapes into Click, which prints `Aborted!` and exits 1. Both
+//! re-raise a captured SIGTERM, so the process dies of the signal and a shell
+//! reports 128 + 15. All of them are reproduced deliberately: a script that
 //! branches on the code must see the same number from either engine.
+//!
+//! A port outside `0..=65535` is not a usage error — Click's `int` accepts it
+//! and the banner prints it — so the refusal happens where Python's does, in
+//! the bind: the startup block, three uvicorn lines, then
+//! `OverflowError: bind(): port must be 0-65535.` and exit 1, with no shutdown
+//! block. `--port 0` is a real request for an ephemeral port and serves.
+//!
+//! # The one `envvar=`
+//!
+//! `dashboard --port` declares `envvar="XPST_DASHBOARD_PORT"`
+//! (`cli.py:4686`, documented in `docs/troubleshooting.md`). Precedence is
+//! Click's: the flag, then the variable, then 8080; an empty value is unset,
+//! and a non-integer is the same exit-2 usage error as `--port abc`. The
+//! manifest records the name (`ParamSpec::envvar`), so `cargo xtask parity`
+//! fails if the Python tree grows another one and this engine does not read it.
 //!
 //! # What the server serves
 //!
@@ -49,7 +66,7 @@ use xpst_surface::wrap::{console_width, RichLog};
 
 use crate::commands::bio::{ensure_api_token, API_TOKEN_KEY};
 use crate::commands::bootstrap;
-use crate::{exit, flag, leaf_flag, leaf_string, GlobalOptions};
+use crate::{clickargs, exit, flag, leaf_flag, leaf_string, pythonnum, GlobalOptions};
 
 /// `_LOOPBACK_HOSTS` (`dashboard/server.py`): the spellings that mean "this
 /// machine", and therefore the ones that keep reads open.
@@ -170,7 +187,7 @@ fn log_startup(
     err: &mut dyn Write,
     dir: &std::path::Path,
     host: &str,
-    port: u16,
+    port: &str,
     created_config: bool,
     log_start_line: bool,
     token_created: bool,
@@ -278,13 +295,58 @@ fn status_text(status: u16) -> &'static str {
     }
 }
 
-/// The port from `--port`, already converted by Click's `int` in Python.
-fn port_of(leaf: Option<&ArgMatches>) -> u16 {
-    let raw = crate::clickargs::leaf_integer(leaf, "opt:port").unwrap_or(8080);
-    // Click's `int` accepts any integer; a value outside `u16` cannot be bound,
-    // and Python's socket raises `OverflowError` for it. Clamping would invent
-    // a port, so the caller reports the refusal instead.
-    u16::try_from(raw).unwrap_or(0)
+/// The port text Click would hand the callback: the flag when given, else the
+/// declared `envvar` (`XPST_DASHBOARD_PORT`), else the declared default.
+///
+/// Click's precedence, and the reason the env var is read here rather than in
+/// the handler: `dashboard --port` is the only option in the tree with an
+/// `envvar=`, and dropping it silently is what the manifest now prevents.
+fn dashboard_port_text(leaf: Option<&ArgMatches>) -> String {
+    clickargs::leaf_option_text(leaf, &["dashboard".to_string()], "port")
+        .unwrap_or_else(|| "8080".to_string())
+}
+
+/// The port text for `ui`, which declares no `envvar`.
+fn ui_port_text(leaf: Option<&ArgMatches>) -> String {
+    clickargs::leaf_option_text(leaf, &["ui".to_string()], "port")
+        .unwrap_or_else(|| "8080".to_string())
+}
+
+/// The requested port as a bindable `u16`, or the requested text when it does
+/// not fit one.
+///
+/// Click's `int` accepts any integer, and Python's socket raises
+/// `OverflowError` for a value outside `0..=65535` — *after* the banner has
+/// printed the requested value. So the refusal keeps the text (the banner must
+/// say `:70000`, not `:0`) and the caller reports it instead of binding an
+/// ephemeral port nobody asked for. `--port 0` is a real request for an
+/// ephemeral port and stays `Ok(0)`.
+fn port_of(raw: &str) -> Result<u16, String> {
+    let canonical = pythonnum::int_text(raw).unwrap_or_else(|| raw.to_string());
+    canonical.parse::<u16>().map_err(|_| canonical)
+}
+
+/// The port text the banners and the startup block print: the requested value
+/// as Click converted it, whether or not it can be bound.
+fn banner_port(port: &Result<u16, String>) -> String {
+    match port {
+        Ok(value) => value.to_string(),
+        Err(raw) => raw.clone(),
+    }
+}
+
+/// The `OverflowError` uvicorn's `Server.startup` raises for a port that does
+/// not fit a socket address.
+///
+/// Python logs the whole traceback as one record: the first line carries the
+/// `ERROR:` prefix and the frames follow, ending with the bare exception line.
+/// The frames name `asyncio`, `uvicorn` and the interpreter's own install path —
+/// a property of the Python installation, not of the engine — so the engine
+/// prints the exception line itself, bare, exactly as Python's traceback body
+/// does. The ledger records the frames as a named deviation and the harness
+/// collapses them to a marker.
+fn overflow_line(err: &mut dyn Write) {
+    let _ = writeln!(err, "OverflowError: bind(): port must be 0-65535.");
 }
 
 /// The host from `--host`.
@@ -304,17 +366,55 @@ pub fn dashboard(
         Err(error) => return bootstrap::report(out, err, &error),
     };
     let host = host_of(leaf);
-    let port = port_of(leaf);
+    let port_text = dashboard_port_text(leaf);
+    let port = port_of(&port_text);
 
     // The two lines Python prints before it touches the server, then the blank
-    // line the second print's trailing `\n` produces.
-    let _ = write!(out, "{}", server_launch::dashboard_banner(&host, port));
+    // line the second print's trailing `\n` produces. The banner carries the
+    // *requested* port, which is why it is rendered from the text: Python
+    // prints `:70000` and then fails to bind it.
+    let banner_port = banner_port(&port);
+    let _ = write!(
+        out,
+        "{}",
+        server_launch::dashboard_banner(&host, &banner_port)
+    );
     let _ = out.flush();
 
     let require_read_auth = !is_loopback(&host);
     let extra_tokens = 0;
     let log_start_line = true;
     let auth = auth_config(&dir, None, require_read_auth);
+
+    // A port outside `u16` never reaches the socket: Python's `sock.bind`
+    // raises `OverflowError` after the app is built, so the startup block and
+    // the three uvicorn lines are already on stderr, and the process exits 1
+    // with no shutdown block.
+    let Ok(port) = port else {
+        let mut log = RichLog::new();
+        let (created, accepted) = ensure_token(&dir, extra_tokens);
+        log_startup(
+            &mut log,
+            err,
+            &dir,
+            &host,
+            &banner_port,
+            created_config,
+            log_start_line,
+            created,
+            accepted,
+        );
+        uvicorn_line(
+            err,
+            "INFO",
+            &format!("Started server process [{}]", std::process::id()),
+        );
+        uvicorn_line(err, "INFO", "Waiting for application startup.");
+        uvicorn_line(err, "INFO", "Application startup complete.");
+        overflow_line(err);
+        return exit::GENERAL;
+    };
+
     let bound = match xpst_api::bind(&host, port, &auth) {
         Ok(bound) => bound,
         Err(error) => {
@@ -328,7 +428,7 @@ pub fn dashboard(
                 err,
                 &dir,
                 &host,
-                port,
+                &banner_port,
                 created_config,
                 log_start_line,
                 created,
@@ -355,7 +455,7 @@ pub fn dashboard(
         err,
         &dir,
         &host,
-        port,
+        &banner_port,
         created_config,
         log_start_line,
         created,
@@ -425,7 +525,8 @@ pub fn ui(
         Err(error) => return bootstrap::report(out, err, &error),
     };
     let host = host_of(leaf);
-    let port = port_of(leaf);
+    let port_text = ui_port_text(leaf);
+    let port = port_of(&port_text);
     let json = global.json || leaf.is_some_and(|m| flag(m, "opt:json"));
     // `--no-browser` is accepted and recorded; the Rust engine never opens a
     // browser (see the module docs), so the flag changes nothing it does.
@@ -436,11 +537,15 @@ pub fn ui(
     let ui_dist = server_launch::ui_dist_dir();
     let ui_built = ui_dist.is_some();
 
+    // `ui` prints its banner only in text mode, and the banner carries the
+    // requested port — `ui -p 70000` prints nothing on stdout in either mode
+    // and fails on stderr, exactly like Python.
+    let banner_port = banner_port(&port);
     if !json {
         let _ = write!(
             out,
             "{}",
-            server_launch::ui_banner(&host, port, ui_built, console_width())
+            server_launch::ui_banner(&host, &banner_port, ui_built, console_width())
         );
         let _ = out.flush();
     }
@@ -453,6 +558,35 @@ pub fn ui(
     let extra_tokens = 1;
     let log_start_line = false;
     let auth = auth_config(&dir, Some(&ui_token), require_read_auth);
+
+    // A port outside `u16` fails inside uvicorn's startup, after the app is
+    // built: the startup block and three uvicorn lines, then the exception,
+    // then exit 1 with no shutdown block and no readiness line.
+    let Ok(port) = port else {
+        let mut log = RichLog::new();
+        let (created, accepted) = ensure_token(&dir, extra_tokens);
+        log_startup(
+            &mut log,
+            err,
+            &dir,
+            &host,
+            &banner_port,
+            created_config,
+            log_start_line,
+            created,
+            accepted,
+        );
+        uvicorn_line(
+            err,
+            "INFO",
+            &format!("Started server process [{}]", std::process::id()),
+        );
+        uvicorn_line(err, "INFO", "Waiting for application startup.");
+        uvicorn_line(err, "INFO", "Application startup complete.");
+        overflow_line(err);
+        return exit::GENERAL;
+    };
+
     let bound = match xpst_api::bind(&host, port, &auth) {
         Ok(bound) => bound,
         Err(error) => {
@@ -463,7 +597,7 @@ pub fn ui(
                 err,
                 &dir,
                 &host,
-                port,
+                &banner_port,
                 created_config,
                 log_start_line,
                 created,
@@ -490,7 +624,7 @@ pub fn ui(
         err,
         &dir,
         &host,
-        port,
+        &banner_port,
         created_config,
         log_start_line,
         created,
@@ -624,6 +758,37 @@ mod tests {
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "INFO:     127.0.0.1:37704 - \"GET /health HTTP/1.1\" 200 OK\n"
+        );
+    }
+
+    #[test]
+    fn a_port_outside_u16_is_refused_with_the_requested_text() {
+        // Python's `sock.bind` raises `OverflowError` for these; the banner
+        // still prints the value Click converted, so the text is kept.
+        assert_eq!(port_of("70000"), Err("70000".to_string()));
+        assert_eq!(port_of("65536"), Err("65536".to_string()));
+        assert_eq!(port_of("-1"), Err("-1".to_string()));
+        // `--port 0` is a real request for an ephemeral port.
+        assert_eq!(port_of("0"), Ok(0));
+        assert_eq!(port_of("8080"), Ok(8080));
+        assert_eq!(port_of("65535"), Ok(65535));
+        // Click canonicalises before the socket sees it.
+        assert_eq!(port_of("0900"), Ok(900));
+    }
+
+    #[test]
+    fn the_banner_prints_the_requested_port_whether_or_not_it_binds() {
+        assert_eq!(banner_port(&Ok(8080)), "8080");
+        assert_eq!(banner_port(&Err("70000".to_string())), "70000");
+    }
+
+    #[test]
+    fn the_overflow_line_is_pythons_bare_exception_line() {
+        let mut out: Vec<u8> = Vec::new();
+        overflow_line(&mut out);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "OverflowError: bind(): port must be 0-65535.\n"
         );
     }
 }

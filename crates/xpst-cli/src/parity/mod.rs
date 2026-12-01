@@ -89,6 +89,12 @@ pub struct ParamSpec {
     pub max: Option<f64>,
     #[serde(default)]
     pub default: Option<serde_json::Value>,
+    /// Click's `envvar=`: the environment variable the option falls back to
+    /// when it is absent from the command line. `dashboard --port` is the only
+    /// one in the tree (`XPST_DASHBOARD_PORT`), and dropping it silently is
+    /// exactly what the manifest exists to prevent.
+    #[serde(default)]
+    pub envvar: Option<String>,
     #[serde(default)]
     pub help: String,
 }
