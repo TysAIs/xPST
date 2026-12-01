@@ -5,32 +5,34 @@ name: CI macOS capacity probe
 # and is never scheduled: it exists so the retry's two directions can be shown
 # against a real GitHub run instead of a fixture.
 #
-# Why a separate file: cancelling a whole run makes the run conclude
-# `cancelled`, not `failure`, so the retry (which only looks at `failure`) would
-# never see it. And GitHub's per-job cancel endpoint answers 404, so a queued
-# macOS job cannot be cancelled directly. The `macos` job therefore carries a
-# job-level concurrency group with `cancel-in-progress: true`: dispatching this
-# workflow a second time cancels the FIRST run's macOS job (and only that job),
-# while the first run's `probe` job fails on purpose. The result is exactly the
-# shape a capacity event produces -- a `failure` conclusion whose only
-# non-success job is a cancelled macOS leg that never acquired a runner.
+# Why a separate file, and why `push` rather than `workflow_dispatch`:
 #
-#   mode=capacity  -> supersede the macOS job, `probe` fails on purpose.
-#                     The retry must re-run this run exactly once.
-#   mode=genuine   -> let the macOS 3.13 leg run and fail a real assertion.
-#                     The retry must NOT re-run it.
+# * Cancelling a whole run makes the run conclude `cancelled`, not `failure`,
+#   so the retry (which only looks at `failure`) would never see it.
+# * GitHub's per-job cancel endpoint answers 404 (measured: POST
+#   /repos/TysAIs/xPST/actions/jobs/<id>/cancel -> 404 for a queued job), so a
+#   queued macOS leg cannot be cancelled directly.
+# * `workflow_dispatch` only resolves a workflow that exists on the DEFAULT
+#   branch, so a probe that lives on a feature branch is not dispatchable.
 #
-# Dispatch it, supersede the macOS job while it is queued, and read the retry
-# lane's log.
+# So the `macos` job carries a job-level concurrency group with
+# `cancel-in-progress: true`: pushing the trigger file a second time cancels
+# the FIRST run's macOS job (and only that job), while the first run's `probe`
+# job fails on purpose. The result is exactly the shape a capacity event
+# produces -- a `failure` conclusion whose only non-success job is a cancelled
+# macOS leg that never acquired a runner.
+#
+# The mode is read from `.github/probe-mode` in the pushed tree:
+#
+#   capacity  -> supersede the macOS job; `probe` fails on purpose.
+#                The retry must re-run this run exactly once.
+#   genuine   -> let the macOS 3.13 leg run and fail a real assertion.
+#                The retry must NOT re-run it.
 
 on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: "capacity (retry must fire) or genuine (retry must not)"
-        type: choice
-        options: ["capacity", "genuine"]
-        default: "capacity"
+  push:
+    paths:
+      - ".github/probe-mode"
 
 permissions:
   contents: read
@@ -40,17 +42,20 @@ jobs:
     name: probe (fails on purpose)
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - name: Fail on purpose so the run concludes failure
         run: |
+          echo "mode: $(cat .github/probe-mode)"
           echo "::error::probe: this job fails on purpose so the run concludes 'failure'"
           exit 1
 
   macos:
     name: macos-latest / Python ${{ matrix.python-version }}
     runs-on: macos-latest
-    # Job-level concurrency: a second dispatch cancels THIS job in the earlier
-    # run and leaves the rest of that run alone. That is how a queued macOS leg
-    # is cancelled without cancelling the run.
+    # Job-level concurrency: a second push cancels THIS job in the earlier run
+    # and leaves the rest of that run alone. That is how a queued macOS leg is
+    # cancelled without cancelling the run.
     concurrency:
       group: ci-macos-probe-macos
       cancel-in-progress: true
@@ -68,17 +73,16 @@ jobs:
       # `genuine` mode fails a real assertion on the 3.13 leg, so the run has a
       # genuine macOS failure -- the direction the retry must refuse.
       - name: Real assertion
-        env:
-          MODE: ${{ inputs.mode }}
         run: |
           python - <<'PY'
-          import os
+          import pathlib
           import sys
 
+          mode = pathlib.Path(".github/probe-mode").read_text(encoding="utf-8").strip()
           expected = "3.13"
           actual = f"{sys.version_info.major}.{sys.version_info.minor}"
-          print(f"python {actual} mode={os.environ['MODE']}")
-          if os.environ["MODE"] == "genuine" and actual == expected:
+          print(f"python {actual} mode={mode}")
+          if mode == "genuine" and actual == expected:
               raise SystemExit(f"probe: deliberate assertion failure on {actual}")
           assert actual == expected, f"expected {expected}, got {actual}"
           PY
