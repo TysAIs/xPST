@@ -68,8 +68,31 @@ def _param(p: click.Parameter) -> dict:
         # explicitly declared that way (`--merge`, `--api-only` today), and every
         # other case is False in every Click version.
         "default": _flag_default(p) if is_flag else _jsonable(p.default if not callable(p.default) else None),
+        # Click's `envvar=`: the option's fallback when it is absent from the
+        # command line. Recorded so the Rust engine can honour it (and so a
+        # dropped knob shows up as a manifest diff instead of a silent gap).
+        # Omitted when absent, like `_bounds`, so the fixture diff is the one
+        # parameter that has one.
+        **_envvar(p),
         "help": (getattr(p, "help", "") or "").strip(),
     }
+
+
+def _envvar(p: click.Parameter) -> dict:
+    """`{"envvar": name}` when Click would read one, `{}` otherwise.
+
+    Click accepts a list; the tree declares one name, so a list is joined with
+    a comma only when it has more than one entry — a shape the manifest would
+    then show honestly rather than flattening.
+    """
+    envvar = getattr(p, "envvar", None)
+    if envvar is None:
+        return {}
+    if isinstance(envvar, (list, tuple)):
+        if not envvar:
+            return {}
+        return {"envvar": ",".join(str(name) for name in envvar)}
+    return {"envvar": str(envvar)}
 
 
 def _jsonable(value):

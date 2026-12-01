@@ -40,7 +40,7 @@ const FIXTURE: &str = include_str!("fixtures/server_launch.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 10;
+const EXPECTED_SCENARIOS: usize = 18;
 
 /// How long to wait for the socket to accept before giving up.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -135,6 +135,34 @@ fn pinned_env() -> Vec<(String, String)> {
     .collect()
 }
 
+/// Collapse a Python traceback to the exception line it ends with.
+///
+/// A traceback's frames name `asyncio`, `uvicorn` and the interpreter's own
+/// install path — a property of the Python installation, not of the engine, and
+/// a compiled engine has no equivalent of them. The contract is the exception
+/// line (what a script greps for) plus everything logged before it, so a
+/// scenario that expects a traceback compares those and records the frames as
+/// the ledger's named deviation.
+fn contract_stderr(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let Some(start) = lines
+        .iter()
+        .position(|line| line.starts_with("ERROR:    Traceback"))
+    else {
+        return text.to_string();
+    };
+    let end = lines[start..]
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |offset| start + offset);
+    // The exception line is the last non-empty line of the traceback; the
+    // frames between the `ERROR:` header and it are the deviation.
+    let mut collapsed: Vec<&str> = lines[..start].to_vec();
+    collapsed.push(lines[end]);
+    collapsed.extend_from_slice(&lines[end + 1..]);
+    collapsed.join("\n")
+}
+
 /// Replace every machine-specific value with its placeholder.
 ///
 /// The same masks the capture script applies, in the same order: the profile
@@ -153,6 +181,17 @@ fn mask(text: &str, port: u16, profile: &Path) -> String {
     text = mask_peer_ports(&text);
     text = text.replace(&format!(":{port}"), ":PORT");
     text = text.replace(&format!("', {port})"), "', PORT)");
+    // A port the scenario asked for by name (an out-of-range one, or one the
+    // env var supplied) is a property of the scenario, not of the machine, so
+    // it masks to the same placeholder the harness port uses.
+    for named in NAMED_PORTS {
+        text = text.replace(&format!(":{named}"), ":PORT");
+        text = text.replace(&format!("', {named})"), "', PORT)");
+    }
+    // A usage error names the program: Click prints `python -m xpst` because the
+    // harness runs the engine as a module, the Rust binary prints `xpst`. That
+    // is the ledger's recorded usage-error deviation, so both mask to `xpst`.
+    text = text.replace("python -m xpst", "xpst");
     text
 }
 
@@ -182,6 +221,12 @@ fn collapse_wrapped_profile(text: &str) -> String {
 
 /// The level names `RichHandler` renders, padded to eight cells.
 const LEVELS: &[&str] = &["INFO", "WARNING", "ERROR", "DEBUG", "CRITICAL"];
+
+/// Ports a scenario names itself (an out-of-range `--port`, or one supplied by
+/// `XPST_DASHBOARD_PORT`). They are part of the scenario, not of the machine,
+/// so they mask to the same `:PORT` placeholder the harness's own port does.
+/// `u32` because two of them are deliberately outside `u16`.
+const NAMED_PORTS: [u32; 3] = [70000, 65536, 18099];
 
 /// `[MM/DD/YY HH:MM:SS]` at the start of a line → `[STAMP]`.
 ///
@@ -368,8 +413,39 @@ fn run_scenario(scenario: &Value) -> Outcome {
         .iter()
         .map(|item| item.as_str().expect("argv entry is text").to_string())
         .collect();
-    argv.push("--port".to_string());
-    argv.push(port.to_string());
+    // `port_arg` pins the value the command is given (an out-of-range port, or
+    // 0 for an ephemeral bind); `omit_port` leaves the flag off entirely so the
+    // declared `envvar`/default decides; otherwise the harness picks a free one.
+    let port_arg = scenario.get("port_arg").and_then(Value::as_i64);
+    let omit_port = scenario
+        .get("omit_port")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !omit_port {
+        argv.push("--port".to_string());
+        argv.push(port_arg.map_or_else(|| port.to_string(), |value| value.to_string()));
+    }
+    // The port to probe: the harness's own, unless the scenario names one.
+    let connect_port = scenario
+        .get("connect_port")
+        .and_then(Value::as_u64)
+        .map_or(port, |value| value as u16);
+    let wait_mode = scenario
+        .get("wait_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("port");
+    // A scenario that relies on a fixed port (the declared default) refuses to
+    // run when something else already holds it, rather than recording a bind
+    // failure and calling it parity.
+    if let Some(required) = scenario.get("require_free_port").and_then(Value::as_u64) {
+        let probe = TcpListener::bind(("127.0.0.1", required as u16)).unwrap_or_else(|error| {
+            panic!(
+                "scenario {} needs port {required} free: {error}",
+                scenario["name"].as_str().unwrap_or("?")
+            )
+        });
+        drop(probe);
+    }
 
     let mut command = Command::new(binary());
     command
@@ -406,19 +482,28 @@ fn run_scenario(scenario: &Value) -> Outcome {
 
     let mut child = command.spawn().expect("the rust binary runs");
 
-    let listening = if hold_port {
-        // The command is expected to fail on its own; wait for that instead of
-        // signalling a process that is still starting up.
+    let listening = if wait_mode == "port" {
+        wait_for_port(host.as_str(), connect_port, &mut child)
+    } else {
+        // `exit` waits for the process to fail on its own (a bind refusal);
+        // `settle` waits a fixed time (an ephemeral bind whose port is only
+        // known from the readiness line).
         let deadline = Instant::now() + LISTEN_TIMEOUT;
-        while Instant::now() < deadline {
-            match child.try_wait().expect("poll the child") {
-                Some(_) => break,
-                None => std::thread::sleep(Duration::from_millis(50)),
+        if wait_mode == "exit" {
+            while Instant::now() < deadline {
+                match child.try_wait().expect("poll the child") {
+                    Some(_) => break,
+                    None => std::thread::sleep(Duration::from_millis(50)),
+                }
             }
+        } else {
+            let settle = scenario
+                .get("settle_s")
+                .and_then(Value::as_f64)
+                .unwrap_or(2.0);
+            std::thread::sleep(Duration::from_secs_f64(settle));
         }
         false
-    } else {
-        wait_for_port(host.as_str(), port, &mut child)
     };
 
     let bodies: Vec<Probe> = scenario
@@ -427,7 +512,13 @@ fn run_scenario(scenario: &Value) -> Outcome {
         .map(|paths| {
             paths
                 .iter()
-                .map(|path| probe(&host, port, path.as_str().expect("probe path is text")))
+                .map(|path| {
+                    probe(
+                        &host,
+                        connect_port,
+                        path.as_str().expect("probe path is text"),
+                    )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -451,7 +542,19 @@ fn run_scenario(scenario: &Value) -> Outcome {
 
     let code = output.0;
     let stdout = mask(&String::from_utf8_lossy(&output.1), port, &profile);
-    let stderr = mask(&String::from_utf8_lossy(&output.2), port, &profile);
+    let raw_stderr = String::from_utf8_lossy(&output.2).to_string();
+    // A scenario that expects a traceback compares the exception line, not the
+    // frames (see `contract_stderr`).
+    let stderr_text = if scenario
+        .get("traceback")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        contract_stderr(&raw_stderr)
+    } else {
+        raw_stderr
+    };
+    let stderr = mask(&stderr_text, port, &profile);
     let _ = std::fs::remove_dir_all(&profile);
 
     Outcome {
@@ -643,10 +746,18 @@ fn the_fixture_covers_both_commands_and_both_signals() {
         "dashboard_sigint",
         "dashboard_sigterm",
         "dashboard_port_taken",
+        "dashboard_port_out_of_range",
+        "dashboard_env_port",
+        "dashboard_env_port_invalid",
+        "dashboard_env_port_empty",
+        "dashboard_env_port_overridden",
+        "dashboard_env_port_out_of_range",
         "ui_sigint",
         "ui_json_sigint",
         "ui_sigterm",
         "ui_with_build",
+        "ui_port_out_of_range",
+        "ui_port_zero",
     ] {
         assert!(
             names.contains(&required),

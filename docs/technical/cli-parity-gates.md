@@ -9,7 +9,9 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > invocation is the network probe. Tranche 12 then took the last two local commands,
 > `dashboard` and `ui` (gate B below), with a process harness
 > (`crates/xpst-cli/tests/server_launch.rs`) that spawns both engines, waits for the port,
-> sends the signal and compares the startup text, the readiness line and the exit code.
+> sends the signal and compares the startup text, the readiness line and the exit code —
+> eighteen scenarios, including a port outside 0-65535, `--port 0` and the declared
+> `XPST_DASHBOARD_PORT` variable.
 > The ledger now reads **69 of 88**, and the three `Python network` corrections this
 > document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
 > map below is left as the snapshot it is; the generated ledger is the current count.
@@ -166,11 +168,15 @@ only meaningful once the server exists.
 Both are now ported. The server half was already there (`crates/xpst-api` serves 23 of the 57
 routes and answers a typed `501` for the rest); tranche 12 added the command that binds it,
 prints Python's exact lines and shuts down cleanly, and proved it with a **process harness**
-(`crates/xpst-cli/tests/server_launch.rs` over `xtask/scripts/capture_server_launch.py`): ten
-scenarios spawn both engines, wait for the port, probe the routes, send SIGINT or SIGTERM and
-compare the startup text, the Rich INFO block, uvicorn's lifecycle and access lines, the
-readiness line and the exit code. The live-auth warm-up and the browser launch are the two
-named deviations (see the ledger's deviations section).
+(`crates/xpst-cli/tests/server_launch.rs` over `xtask/scripts/capture_server_launch.py`):
+eighteen scenarios spawn both engines, wait for the port, probe the routes, send SIGINT or
+SIGTERM and compare the startup text, the Rich INFO block, uvicorn's lifecycle and access
+lines, the readiness line and the exit code. They cover both signals, a taken port, a port
+outside 0-65535 (`OverflowError`, exit 1), `--port 0` (an ephemeral bind), the declared
+`XPST_DASHBOARD_PORT` variable (supplied, invalid, empty, overridden by the flag, and
+out-of-range), the non-loopback branch and both `_ui_dist_dir` branches. The live-auth
+warm-up, the browser launch and the traceback frames are the named deviations (see the
+ledger's deviations section).
 
 Route count, measured rather than quoted: `_create_app` mounts a 47-route `APIRouter`
 (`dashboard/api.py:312`) plus 10 routes declared in `dashboard/server.py` — **57 application

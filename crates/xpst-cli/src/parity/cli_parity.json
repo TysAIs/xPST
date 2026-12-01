@@ -2,7 +2,7 @@
  "schema_version": 1,
  "captured_from": {
   "repo": "TysAIs/xPST",
-  "git_ref": "e6c0057",
+  "git_ref": "d32fe4c",
   "source": "src/xpst/cli.py",
   "framework": "click",
   "captured_by": "xtask/scripts/capture_python_cli.py"
@@ -1568,6 +1568,7 @@
      "type": "integer",
      "choices": null,
      "default": 8080,
+     "envvar": "XPST_DASHBOARD_PORT",
      "help": "Dashboard HTTP port (env: XPST_DASHBOARD_PORT)"
     },
     {

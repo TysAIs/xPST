@@ -116,11 +116,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGTERM, `ui` 1 on SIGINT (Click's `Aborted!`) and 143 on SIGTERM, and 3 when
   the port is taken. `ui`'s readiness line (`url`, `pid`, `ui_built`) and
   `_ui_dist_dir` (`XPST_UI_DIST`, then the checkout's `ui/dist`) are ported.
+  `--port` honours its declared `envvar` (`XPST_DASHBOARD_PORT`), a port
+  outside 0-65535 fails the way Python's socket does (banner first, then
+  `OverflowError`, exit 1), and `--port 0` still binds an ephemeral port.
   Proven by a process harness (`crates/xpst-cli/tests/server_launch.rs` over
-  `xtask/scripts/capture_server_launch.py`): ten scenarios spawn both engines,
-  wait for the port, probe the routes, send the signal and compare stdout,
-  stderr and the exit code. The live-auth cache warm-up and the browser launch
-  are the two named deviations. The CLI parity ledger moves to **69 of 88**.
+  `xtask/scripts/capture_server_launch.py`): eighteen scenarios spawn both
+  engines, wait for the port, probe the routes, send the signal and compare
+  stdout, stderr and the exit code. The live-auth cache warm-up, the browser
+  launch and the traceback frames are the named deviations. The CLI parity
+  ledger moves to **69 of 88**.
 
 ### Fixed
 - **The CLI and the dashboard start when the distribution is not installed.**

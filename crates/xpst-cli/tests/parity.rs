@@ -193,3 +193,28 @@ fn help_covers_the_full_documented_surface_count() {
     let all = parity::manifest().commands.len();
     assert_eq!(all, 103, "total command path count drifted (root + 102)");
 }
+
+#[test]
+fn the_manifest_records_click_envvars() {
+    // `dashboard --port` is the only option in the Python tree with an
+    // `envvar=`. The manifest has to carry it: without the name the Rust engine
+    // cannot honour `XPST_DASHBOARD_PORT`, and `cargo xtask parity` would stay
+    // green while a documented knob was silently dropped.
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for command in &parity::manifest().commands {
+        for param in &command.params {
+            if let Some(envvar) = &param.envvar {
+                found.push((command.path.join(" "), param.name.clone(), envvar.clone()));
+            }
+        }
+    }
+    assert_eq!(
+        found,
+        vec![(
+            "dashboard".to_string(),
+            "port".to_string(),
+            "XPST_DASHBOARD_PORT".to_string()
+        )],
+        "the captured `envvar=` set drifted from the Python tree"
+    );
+}

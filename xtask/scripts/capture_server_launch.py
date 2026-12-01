@@ -89,6 +89,11 @@ _JSON_PID = re.compile(r'"pid": \d+')
 _CLIENT = re.compile(r"127\.0\.0\.1:\d+")
 _PORT = re.compile(r":\d{4,5}\b")
 
+#: Ports a scenario names itself (an out-of-range `--port`, or one supplied by
+#: `XPST_DASHBOARD_PORT`). They are part of the scenario, not of the machine, so
+#: they mask to the same `:PORT` placeholder the harness's own port does.
+NAMED_PORTS = (70000, 65536, 18099)
+
 #: How long to wait for the socket to accept before giving up.
 LISTEN_TIMEOUT_S = 30.0
 #: How long to wait for the process to exit after the signal.
@@ -141,6 +146,33 @@ def probe(host: str, port: int, path: str) -> dict:
         return {"path": path, "status": None, "sha256": None, "body": str(error)}
 
 
+def contract_stderr(text: str) -> str:
+    """Collapse a Python traceback to the exception line it ends with.
+
+    A traceback's frames name `asyncio`, `uvicorn` and the interpreter's own
+    install path — a property of the Python installation, not of the engine, and
+    a compiled engine has no equivalent of them. The contract is the exception
+    line (what a script greps for) plus everything logged before it, so a
+    scenario that expects a traceback compares those and records the frames as
+    the ledger's named deviation.
+    """
+    lines = text.split("\n")
+    start = next(
+        (index for index, line in enumerate(lines) if line.startswith("ERROR:    Traceback")),
+        None,
+    )
+    if start is None:
+        return text
+    # The exception line is the last non-empty line of the traceback; the
+    # frames between the `ERROR:` header and it are the deviation.
+    end = max(
+        (index for index, line in enumerate(lines[start:], start) if line.strip()),
+        default=start,
+    )
+    collapsed = lines[:start] + [lines[end]] + lines[end + 1 :]
+    return "\n".join(collapsed)
+
+
 def mask(text: str, port: int, profile: str) -> str:
     """Replace every machine-specific value with its placeholder."""
     text = text.replace(profile, "<PROFILE>")
@@ -161,6 +193,16 @@ def mask(text: str, port: int, profile: str) -> str:
     text = text.replace(f":{port}", ":PORT")
     # The bind-failure line names the port twice, in uvicorn's own quoting.
     text = text.replace(f"', {port})", "', PORT)")
+    # A port the scenario asked for by name (an out-of-range one, or one the
+    # env var supplied) is a property of the scenario, not of the machine, so
+    # it is masked to the same placeholder the harness port uses.
+    for named in NAMED_PORTS:
+        text = text.replace(f":{named}", ":PORT")
+        text = text.replace(f"', {named})", "', PORT)")
+    # A usage error names the program: Click prints `python -m xpst` because the
+    # harness runs the engine as a module, the Rust binary prints `xpst`. That
+    # is the ledger's recorded usage-error deviation, so both mask to `xpst`.
+    text = text.replace("python -m xpst", "xpst")
     return text
 
 
@@ -210,7 +252,27 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
     for key, value in scenario.get("env", {}).items():
         env[key] = value.replace("<PROFILE>", str(profile)).replace("<PORT>", str(port))
 
-    argv = list(argv_prefix) + list(scenario["argv"]) + ["--port", str(port)]
+    # `port_arg` pins the value the command is given (an out-of-range port, or
+    # 0 for an ephemeral bind); `omit_port` leaves the flag off entirely so the
+    # declared `envvar`/default decides; otherwise the harness picks a free one.
+    port_arg = scenario.get("port_arg")
+    argv = list(argv_prefix) + list(scenario["argv"])
+    if not scenario.get("omit_port"):
+        argv += ["--port", str(port if port_arg is None else port_arg)]
+
+    # A scenario that relies on a fixed port (the declared default) refuses to
+    # run when something else already holds it, rather than recording a bind
+    # failure and calling it parity.
+    required = scenario.get("require_free_port")
+    if required is not None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+            probe_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe_sock.bind(("127.0.0.1", required))
+            except OSError as error:
+                raise SystemExit(
+                    f"scenario {scenario['name']} needs port {required} free: {error}"
+                )
 
     # A scenario may hold the port itself, to prove the bind-failure path.
     holder = None
@@ -230,17 +292,24 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         start_new_session=True,
     )
     host = scenario.get("connect_host", "127.0.0.1")
-    if scenario.get("hold_port"):
-        # The command is expected to fail on its own; wait for that instead of
-        # signalling a process that is still starting up (a SIGINT mid-startup
-        # would record Click's interrupt path, not the bind failure).
+    # The port to probe: the harness's own, unless the scenario names one.
+    connect_port = scenario.get("connect_port", port)
+    # How to decide the command has reached the state the scenario is about:
+    # `port` waits for the socket, `exit` waits for the process to fail on its
+    # own (a bind refusal), `settle` waits a fixed time (an ephemeral bind whose
+    # port is only known from the readiness line).
+    wait_mode = scenario.get("wait_mode", "port")
+    if wait_mode == "port":
+        listening = wait_for_port(host, connect_port, proc)
+    else:
         listening = False
         deadline = time.monotonic() + LISTEN_TIMEOUT_S
-        while time.monotonic() < deadline and proc.poll() is None:
-            time.sleep(0.05)
-    else:
-        listening = wait_for_port(host, port, proc)
-    bodies = [probe(host, port, path) for path in scenario.get("probes", [])]
+        if wait_mode == "exit":
+            while time.monotonic() < deadline and proc.poll() is None:
+                time.sleep(0.05)
+        else:
+            time.sleep(float(scenario.get("settle_s", 2.0)))
+    bodies = [probe(host, connect_port, path) for path in scenario.get("probes", [])]
     # Give the access log a moment to flush before the signal.
     time.sleep(0.3)
 
@@ -262,6 +331,12 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         "argv": scenario["argv"],
         "signal": signalled,
         "hold_port": bool(scenario.get("hold_port")),
+        "port_arg": port_arg,
+        "omit_port": bool(scenario.get("omit_port")),
+        "connect_port": scenario.get("connect_port"),
+        "require_free_port": scenario.get("require_free_port"),
+        "wait_mode": scenario.get("wait_mode", "port"),
+        "settle_s": scenario.get("settle_s"),
         "env": scenario.get("env", {}),
         "seed": scenario.get("seed", {}),
         "seed_dirs": scenario.get("seed_dirs", []),
@@ -273,7 +348,13 @@ def run_scenario(scenario: dict, argv_prefix: list[str], python: str | None) -> 
         # Recording the shell's number is what a script actually branches on.
         "exit_code": proc.returncode if proc.returncode >= 0 else 128 - proc.returncode,
         "stdout": mask(out, port, str(profile)),
-        "stderr": mask(err, port, str(profile)),
+        # A scenario that expects a traceback compares the exception line, not
+        # the frames (see `contract_stderr`).
+        "stderr": mask(
+            contract_stderr(err) if scenario.get("traceback") else err,
+            port,
+            str(profile),
+        ),
         "bodies": bodies,
         "compare": scenario.get("compare", "full"),
     }
@@ -313,6 +394,7 @@ SCENARIOS: list[dict] = [
         "name": "dashboard_port_taken",
         "argv": ["dashboard"],
         "hold_port": True,
+        "wait_mode": "exit",
         "probes": [],
     },
     {
@@ -363,6 +445,92 @@ SCENARIOS: list[dict] = [
         "probes": ["/health"],
         "seed_dirs": ["empty-dist"],
         "env": {"XPST_UI_DIST": "<PROFILE>/empty-dist"},
+    },
+    {
+        # A port outside `u16` is not a usage error: Click's `int` accepts it,
+        # the banner prints the requested value, and the bind raises
+        # `OverflowError` — exit 1, no shutdown block, no readiness line.
+        "name": "dashboard_port_out_of_range",
+        "argv": ["dashboard"],
+        "port_arg": 70000,
+        "wait_mode": "exit",
+        "traceback": True,
+        "probes": [],
+    },
+    {
+        # `ui` prints nothing on stdout in either mode when the port cannot be
+        # bound, and must not print a readiness line for a port nobody asked
+        # for (the defect this scenario exists to catch).
+        "name": "ui_port_out_of_range",
+        "argv": ["ui", "--no-browser"],
+        "port_arg": 70000,
+        "wait_mode": "exit",
+        "traceback": True,
+        "probes": [],
+    },
+    {
+        # `--port 0` is a real request for an ephemeral port: the banner says
+        # `:0`, the server binds one the OS picks, and the readiness line names
+        # the port it actually got.
+        "name": "ui_port_zero",
+        "argv": ["ui", "--no-browser", "--json"],
+        "port_arg": 0,
+        "wait_mode": "settle",
+        "settle_s": 2.0,
+        "probes": [],
+    },
+    {
+        # `dashboard --port` declares `envvar="XPST_DASHBOARD_PORT"`: with no
+        # flag, the variable supplies the port.
+        "name": "dashboard_env_port",
+        "argv": ["dashboard"],
+        "omit_port": True,
+        "require_free_port": 18099,
+        "connect_port": 18099,
+        "probes": ["/health"],
+        "env": {"XPST_DASHBOARD_PORT": "18099"},
+    },
+    {
+        # A non-integer in the variable is Click's exit-2 usage error, with the
+        # same message `--port abc` produces.
+        "name": "dashboard_env_port_invalid",
+        "argv": ["dashboard"],
+        "omit_port": True,
+        "wait_mode": "exit",
+        "probes": [],
+        "env": {"XPST_DASHBOARD_PORT": "abc"},
+    },
+    {
+        # An empty variable is unset: the declared default (8080) applies. The
+        # harness's own free port is passed as the flag, so the run is
+        # isolated; the banner must still say 8080, not the flag.
+        "name": "dashboard_env_port_empty",
+        "argv": ["dashboard"],
+        "omit_port": True,
+        "require_free_port": 8080,
+        "connect_port": 8080,
+        "probes": ["/health"],
+        "env": {"XPST_DASHBOARD_PORT": ""},
+    },
+    {
+        # An explicit `--port` wins over the variable: the variable names an
+        # out-of-range port, and the flag's free port is what binds and serves.
+        "name": "dashboard_env_port_overridden",
+        "argv": ["dashboard"],
+        "probes": ["/health"],
+        "env": {"XPST_DASHBOARD_PORT": "70000"},
+    },
+    {
+        # The variable alone, with no flag, supplies an out-of-range port: the
+        # same `OverflowError` path as `--port 70000`, which is what proves the
+        # variable is read at all rather than silently ignored.
+        "name": "dashboard_env_port_out_of_range",
+        "argv": ["dashboard"],
+        "omit_port": True,
+        "wait_mode": "exit",
+        "traceback": True,
+        "probes": [],
+        "env": {"XPST_DASHBOARD_PORT": "70000"},
     },
 ]
 
