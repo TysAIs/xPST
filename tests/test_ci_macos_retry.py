@@ -1,0 +1,337 @@
+"""The macOS capacity-retry lane must fire on a capacity cancellation and never on a real failure.
+
+GitHub's ``macos-latest`` pool is arm64 and capacity-constrained: a queued job
+that never acquires a runner is cancelled by GitHub itself, and the run then
+concludes ``failure`` with every job that actually ran green. Measured on
+``main`` (2026-12-01): run ``46655599369`` was 15/17 green with two macOS legs
+cancelled at ``runner_name: ""`` / ``steps: []``, run ``46609214408`` had the
+same shape on one leg, and run ``46649134064`` was 17/17 green.
+
+``scripts/ci_macos_retry.py`` re-runs such a run once. The dangerous direction
+is the other one -- re-running a genuine failure burns a runner and hides the
+defect -- so both directions are pinned here against payloads captured from
+those real runs (``tests/fixtures/ci_macos_retry/``), not hand-written shapes.
+
+The bound is GitHub's own ``run_attempt`` counter rather than a marker file, so
+"at most one re-run per run id" is proven by feeding attempt 2 and attempt 3.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "ci_macos_retry.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci-macos-retry.yml"
+FIXTURES = ROOT / "tests" / "fixtures" / "ci_macos_retry"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ci_macos_retry as retry  # noqa: E402  (path set above)
+
+
+def _load(slug: str) -> tuple[retry.Run, tuple[retry.Job, ...]]:
+    payload = json.loads((FIXTURES / f"{slug}.json").read_text(encoding="utf-8"))
+    return retry.parse_run(payload["run"]), retry.parse_jobs(payload["jobs"])
+
+
+def _verdict(slug: str, **kwargs) -> retry.Verdict:
+    run, jobs = _load(slug)
+    return retry.classify(run, jobs, **kwargs)
+
+
+# --- The decision table, against captured real payloads --------------------
+
+
+def test_one_capacity_cancelled_macos_leg_is_re_run() -> None:
+    """Run 46609214408: 16 green, `macos-latest / Python 3.11` cancelled, no runner."""
+    verdict = _verdict("capacity-cancelled-one-macos-leg")
+    assert verdict.should_rerun, verdict.reason
+    assert verdict.cancelled_jobs == ("macos-latest / Python 3.11",)
+    assert verdict.failed_jobs == ()
+
+
+def test_two_capacity_cancelled_macos_legs_are_re_run() -> None:
+    """Run 46655599369 attempt 1: 15 green, `3.10` and `3.12` cancelled."""
+    verdict = _verdict("capacity-cancelled-two-macos-legs")
+    assert verdict.should_rerun, verdict.reason
+    assert verdict.cancelled_jobs == ("macos-latest / Python 3.10", "macos-latest / Python 3.12")
+
+
+def test_a_genuine_macos_failure_is_never_re_run() -> None:
+    """Run 46553402107: `macos-latest / Python 3.13` failed after 19 steps."""
+    verdict = _verdict("genuine-macos-failure")
+    assert not verdict.should_rerun
+    assert verdict.failed_jobs == ("macos-latest / Python 3.13",)
+    assert "genuine failure" in verdict.reason
+
+
+def test_a_genuine_windows_failure_is_never_re_run() -> None:
+    verdict = _verdict("genuine-windows-failure")
+    assert not verdict.should_rerun
+    assert verdict.failed_jobs == ("windows-latest / Python 3.13",)
+
+
+def test_four_genuine_windows_failures_are_never_re_run() -> None:
+    """Run 45688432461: the choco-ffmpeg incident, four windows legs red."""
+    verdict = _verdict("genuine-four-windows-failures")
+    assert not verdict.should_rerun
+    assert len(verdict.failed_jobs) == 4
+
+
+def test_non_matrix_failures_are_never_re_run() -> None:
+    """Run 45199424552: `Licence policy` and `Rust engine (P0 scaffold)` failed."""
+    verdict = _verdict("genuine-licence-and-rust-failures")
+    assert not verdict.should_rerun
+    assert set(verdict.failed_jobs) == {"Licence policy", "Rust engine (P0 scaffold)"}
+
+
+def test_an_all_green_run_is_left_alone() -> None:
+    verdict = _verdict("all-green")
+    assert not verdict.should_rerun
+    assert "not failure" in verdict.reason
+
+
+# --- The bound: one re-run per run id --------------------------------------
+
+
+@pytest.mark.parametrize("attempt", [2, 3, 7])
+def test_a_run_already_re_run_is_not_re_run_again(attempt: int) -> None:
+    """`run_attempt` is GitHub's own counter, so the bound survives a lost marker file."""
+    run, jobs = _load("capacity-cancelled-two-macos-legs")
+    spent = retry.Run(
+        id=run.id,
+        conclusion=run.conclusion,
+        event=run.event,
+        head_branch=run.head_branch,
+        run_attempt=attempt,
+        head_sha=run.head_sha,
+    )
+    verdict = retry.classify(spent, jobs)
+    assert not verdict.should_rerun
+    assert "attempt budget spent" in verdict.reason
+
+
+def test_the_attempt_budget_is_configurable_but_defaults_to_one_re_run() -> None:
+    assert retry.DEFAULT_MAX_ATTEMPTS == 2
+    run, jobs = _load("capacity-cancelled-one-macos-leg")
+    assert retry.classify(run, jobs, max_attempts=1).should_rerun is False
+    assert retry.classify(run, jobs, max_attempts=2).should_rerun is True
+
+
+# --- Shapes that look like a capacity cancellation but are not -------------
+
+
+def _job(name: str, conclusion: str, runner: str = "", steps: tuple[str, ...] = ()) -> retry.Job:
+    return retry.Job(name=name, conclusion=conclusion, runner_name=runner, steps=steps)
+
+
+def _run(conclusion: str = "failure", event: str = "push", attempt: int = 1) -> retry.Run:
+    return retry.Run(id=1, conclusion=conclusion, event=event, head_branch="main", run_attempt=attempt)
+
+
+def test_a_macos_leg_cancelled_after_it_started_is_not_a_capacity_event() -> None:
+    """A job that acquired a runner and ran steps was cancelled for another reason."""
+    jobs = (
+        _job("ubuntu-latest / Python 3.13", "success"),
+        _job("macos-latest / Python 3.13", "cancelled", runner="GitHub Actions 1000029410", steps=("Checkout",)),
+    )
+    verdict = retry.classify(_run(), jobs)
+    assert not verdict.should_rerun
+    assert "cancelled after starting" in verdict.reason
+
+
+def test_a_cancelled_non_macos_job_is_not_a_capacity_event() -> None:
+    jobs = (
+        _job("ubuntu-latest / Python 3.13", "success"),
+        _job("windows-latest / Python 3.13", "cancelled"),
+    )
+    verdict = retry.classify(_run(), jobs)
+    assert not verdict.should_rerun
+    assert "outside the macOS matrix" in verdict.reason
+
+
+def test_a_capacity_cancellation_alongside_a_genuine_failure_is_not_re_run() -> None:
+    """The mixed shape is the one that would hide a defect, so it must lose."""
+    jobs = (
+        _job("macos-latest / Python 3.10", "cancelled"),
+        _job("macos-latest / Python 3.13", "failure", runner="GitHub Actions 1", steps=("Test",)),
+    )
+    verdict = retry.classify(_run(), jobs)
+    assert not verdict.should_rerun
+    assert verdict.failed_jobs == ("macos-latest / Python 3.13",)
+
+
+def test_skipped_jobs_are_not_failures() -> None:
+    """`skipped` is a normal matrix outcome (a conditional step), not a red job."""
+    jobs = (
+        _job("macos-latest / Python 3.10", "cancelled"),
+        _job("ubuntu-latest / Python 3.10", "skipped"),
+    )
+    assert retry.classify(_run(), jobs).should_rerun
+
+
+def test_a_pull_request_run_is_out_of_scope_by_default() -> None:
+    jobs = (_job("macos-latest / Python 3.10", "cancelled"),)
+    verdict = retry.classify(_run(event="pull_request"), jobs)
+    assert not verdict.should_rerun
+    assert "out of scope" in verdict.reason
+
+
+def test_a_run_with_no_red_job_is_not_re_run() -> None:
+    """Defensive: a `failure` conclusion with nothing red is not a capacity event."""
+    jobs = (_job("ubuntu-latest / Python 3.13", "success"),)
+    verdict = retry.classify(_run(), jobs)
+    assert not verdict.should_rerun
+    assert "nothing to recover" in verdict.reason
+
+
+# --- The CLI: it must not call `gh run rerun` for a genuine failure --------
+
+
+def test_cli_reruns_a_capacity_cancellation_and_nothing_else(monkeypatch, capsys) -> None:
+    """Drive `main()` in live mode with the API stubbed; record every re-run."""
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    genuine = _load("genuine-macos-failure")
+    runs = [capacity[0], genuine[0]]
+    jobs_by_id = {capacity[0].id: capacity[1], genuine[0].id: genuine[1]}
+    rerun_calls: list[int] = []
+
+    monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: runs)
+    monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: jobs_by_id[run.id])
+    monkeypatch.setattr(retry, "rerun_failed", lambda repo, run_id: rerun_calls.append(run_id))
+
+    assert retry.main(["--repo", "owner/name"]) == 0
+    assert rerun_calls == [capacity[0].id], "only the capacity-cancelled run may be re-run"
+    out = capsys.readouterr().out
+    assert f"re-ran {capacity[0].id}" in out
+
+
+def test_cli_dry_run_never_calls_gh(monkeypatch) -> None:
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    rerun_calls: list[int] = []
+    monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: [capacity[0]])
+    monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: capacity[1])
+    monkeypatch.setattr(retry, "rerun_failed", lambda repo, run_id: rerun_calls.append(run_id))
+
+    assert retry.main(["--repo", "owner/name", "--dry-run"]) == 0
+    assert rerun_calls == []
+
+
+def test_cli_reports_a_failed_rerun_as_an_error(monkeypatch) -> None:
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: [capacity[0]])
+    monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: capacity[1])
+
+    def boom(repo: str, run_id: int) -> None:
+        raise RuntimeError("gh run rerun failed: HTTP 403")
+
+    monkeypatch.setattr(retry, "rerun_failed", boom)
+    assert retry.main(["--repo", "owner/name"]) == 1
+
+
+def test_cli_rejects_a_repo_without_an_owner() -> None:
+    assert retry.main(["--repo", "xPST"]) == 2
+
+
+def test_cli_fixture_mode_is_offline_and_machine_readable(capsys) -> None:
+    code = retry.main(
+        [
+            "--fixture",
+            str(FIXTURES / "capacity-cancelled-two-macos-legs.json"),
+            "--fixture",
+            str(FIXTURES / "genuine-macos-failure.json"),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [entry["action"] for entry in payload] == ["rerun", "skip"]
+    assert payload[0]["cancelled_jobs"] == ["macos-latest / Python 3.10", "macos-latest / Python 3.12"]
+
+
+def test_cli_fixture_mode_reports_an_unreadable_fixture(tmp_path, capsys) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json", encoding="utf-8")
+    assert retry.main(["--fixture", str(broken)]) == 2
+    assert "cannot read fixture" in capsys.readouterr().err
+
+
+def test_the_script_runs_as_a_subprocess_without_a_token() -> None:
+    """The scheduled lane runs it with only GH_TOKEN; fixture mode must need nothing else."""
+    completed = subprocess.run(
+        [sys.executable, str(SCRIPT), "--fixture", str(FIXTURES / "all-green.json")],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(ROOT),
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "SKIP" in completed.stdout
+
+
+# --- Workflow wiring -------------------------------------------------------
+
+
+def _workflow() -> dict:
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_workflow_is_scheduled_and_dispatchable() -> None:
+    # `on:` is parsed as the boolean True by YAML 1.1, so read the raw key set.
+    triggers = _workflow()[True]
+    assert triggers["schedule"] == [{"cron": "*/30 * * * *"}]
+    assert "workflow_dispatch" in triggers
+
+
+def test_workflow_has_the_actions_write_permission_gh_rerun_needs() -> None:
+    assert _workflow()["permissions"]["actions"] == "write"
+
+
+def test_workflow_serialises_its_own_ticks() -> None:
+    concurrency = _workflow()["concurrency"]
+    assert concurrency["cancel-in-progress"] is False
+
+
+def test_workflow_never_uses_continue_on_error() -> None:
+    """`continue-on-error` would hide a real macOS failure -- the opposite of the goal.
+
+    Checked on the parsed structure, not the raw text: the file's own comment
+    explains why the key is absent, and a text search would match that comment.
+    """
+    workflow = _workflow()
+    for job in workflow["jobs"].values():
+        assert "continue-on-error" not in job
+        for step in job.get("steps", []):
+            assert "continue-on-error" not in step
+
+
+def test_workflow_runs_the_classifier_against_main() -> None:
+    steps = _workflow()["jobs"]["retry"]["steps"]
+    run_text = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "scripts/ci_macos_retry.py" in run_text
+    assert "--branch main" in run_text
+    assert "--workflow ci.yml" in run_text
+
+
+def test_workflow_self_checks_every_captured_fixture() -> None:
+    """A classifier change cannot land without its own evidence executing."""
+    steps = _workflow()["jobs"]["retry"]["steps"]
+    run_text = "\n".join(str(step.get("run", "")) for step in steps)
+    for fixture in sorted(FIXTURES.glob("*.json")):
+        assert fixture.name in run_text, f"{fixture.name} is not exercised by the workflow"
+
+
+def test_ci_workflow_still_has_no_continue_on_error_on_the_matrix() -> None:
+    """The retry lane exists so the matrix does NOT need to swallow failures."""
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    test_job = ci["jobs"]["test"]
+    assert "continue-on-error" not in test_job
+    for step in test_job["steps"]:
+        assert "continue-on-error" not in step

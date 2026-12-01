@@ -1,0 +1,89 @@
+name: CI macOS capacity retry
+
+# GitHub's `macos-latest` pool is arm64 and capacity-constrained. A queued job
+# that never acquires a runner is cancelled by GitHub itself, and the run then
+# concludes `failure` even though every job that actually ran passed. Measured
+# on `main` (2026-12-01): run 46655599369 (06f3e93) was 15/17 green with
+# `macos-latest / Python 3.10` and `3.12` cancelled at `runner_name: ""` and
+# `steps: []`; run 46609214408 (a9e0bd3) had the same shape on one leg; run
+# 46649134064 (fdae324) was 17/17 green. `gh run rerun <id> --failed` recovers
+# them, so this lane does exactly that, unattended and bounded.
+#
+# The decision lives in scripts/ci_macos_retry.py, which is unit-tested against
+# captured payloads from those runs (tests/test_ci_macos_retry.py). This file
+# only schedules it and hands it a token.
+#
+# Deliberately NOT `continue-on-error` on the macOS legs: that would hide a real
+# macOS test failure, which is the opposite of the goal. A run with any genuine
+# `failure` job is never re-run -- the script skips it and says which job.
+
+on:
+  schedule:
+    # Every 30 minutes. A capacity cancellation is usually visible within a few
+    # minutes of the run concluding, and the re-run itself takes 30-45 min on a
+    # macOS leg, so a tighter cadence would only queue behind its own work.
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Classify only; do not re-run anything"
+        type: boolean
+        default: false
+      limit:
+        description: "How many recent main runs to inspect"
+        type: string
+        default: "20"
+
+# One tick at a time. Two overlapping ticks would both read attempt 1 and both
+# try to re-run; the script re-reads the attempt before firing, but serialising
+# here removes the race entirely.
+concurrency:
+  group: ci-macos-capacity-retry
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # `gh run rerun` needs write on actions.
+  actions: write
+
+jobs:
+  retry:
+    name: Re-run capacity-cancelled macOS legs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # The script is stdlib-only on purpose: a scheduled lane that needs a
+      # dependency install is a lane that fails when PyPI is slow.
+      - name: Classify and re-run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          LIMIT: ${{ inputs.limit || '20' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "$GH_REPO" --branch main --workflow ci.yml --limit "$LIMIT" --json)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python scripts/ci_macos_retry.py "${args[@]}"
+
+      # The decision table is cheap and pure; running it here means a change to
+      # the classifier cannot land without its own evidence executing.
+      - name: Classifier self-check against captured runs
+        run: |
+          set -euo pipefail
+          python scripts/ci_macos_retry.py \
+            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-one-macos-leg.json \
+            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-two-macos-legs.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-macos-failure.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-windows-failure.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-four-windows-failures.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-licence-and-rust-failures.json \
+            --fixture tests/fixtures/ci_macos_retry/all-green.json

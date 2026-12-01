@@ -1,0 +1,1305 @@
+{
+  "jobs": [
+    {
+      "completed_at": "2026-12-01T12:44:50Z",
+      "conclusion": "success",
+      "name": "Licence policy",
+      "runner_name": "GitHub Actions 1000029358",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run dtolnay/rust-toolchain@stable"
+        },
+        {
+          "conclusion": "success",
+          "name": "Fetch locked dependencies"
+        },
+        {
+          "conclusion": "success",
+          "name": "Licence check from the lockfiles (no extra binary)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install cargo-deny"
+        },
+        {
+          "conclusion": "success",
+          "name": "cargo deny (engine workspace)"
+        },
+        {
+          "conclusion": "success",
+          "name": "cargo deny (Tauri shell)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:16:50Z",
+      "conclusion": "success",
+      "name": "ubuntu-latest / Python 3.13",
+      "runner_name": "GitHub Actions 1000029362",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T12:44:34Z",
+      "conclusion": "success",
+      "name": "Lockfile freshness",
+      "runner_name": "GitHub Actions 1000029364",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run astral-sh/setup-uv@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Verify uv.lock matches pyproject.toml"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run astral-sh/setup-uv@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T12:45:32Z",
+      "conclusion": "success",
+      "name": "Docker build smoke",
+      "runner_name": "GitHub Actions 1000029363",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build Docker image"
+        },
+        {
+          "conclusion": "success",
+          "name": "Smoke Docker CLI"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T12:45:42Z",
+      "conclusion": "success",
+      "name": "Shell (Tauri/Rust)",
+      "runner_name": "GitHub Actions 1000029359",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install Linux system dependencies (Tauri v2)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run dtolnay/rust-toolchain@stable"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run Swatinem/rust-cache@v2"
+        },
+        {
+          "conclusion": "success",
+          "name": "Stub the bundle resource paths"
+        },
+        {
+          "conclusion": "success",
+          "name": "Rust formatting"
+        },
+        {
+          "conclusion": "success",
+          "name": "Shell unit tests"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run Swatinem/rust-cache@v2"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:30:11Z",
+      "conclusion": "success",
+      "name": "macos-latest / Python 3.11",
+      "runner_name": "GitHub Actions 1000029380",
+      "started_at": "2026-12-01T12:51:42Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:39:49Z",
+      "conclusion": "success",
+      "name": "ubuntu-latest / Python 3.11",
+      "runner_name": "GitHub Actions 1000029366",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T12:51:26Z",
+      "conclusion": "success",
+      "name": "Rust engine (P0 scaffold)",
+      "runner_name": "GitHub Actions 1000029365",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run dtolnay/rust-toolchain@stable"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run Swatinem/rust-cache@v2"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install Linux system dependencies (libdbus for keyring)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Formatting"
+        },
+        {
+          "conclusion": "success",
+          "name": "Clippy (deny warnings)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Tests"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI parity manifest is current"
+        },
+        {
+          "conclusion": "success",
+          "name": "Local surface matches the Python engine"
+        },
+        {
+          "conclusion": "success",
+          "name": "Parity ledger is current"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build release binary"
+        },
+        {
+          "conclusion": "success",
+          "name": "Record release binary size"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "cargo audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run Swatinem/rust-cache@v2"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:55:15Z",
+      "conclusion": "success",
+      "name": "windows-latest / Python 3.12",
+      "runner_name": "GitHub Actions 1000029360",
+      "started_at": "2026-12-01T12:44:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:32:05Z",
+      "conclusion": "success",
+      "name": "windows-latest / Python 3.13",
+      "runner_name": "GitHub Actions 1000029368",
+      "started_at": "2026-12-01T12:44:35Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:48:25Z",
+      "conclusion": "success",
+      "name": "ubuntu-latest / Python 3.10",
+      "runner_name": "GitHub Actions 1000029375",
+      "started_at": "2026-12-01T12:46:19Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:13:10Z",
+      "conclusion": "success",
+      "name": "macos-latest / Python 3.13",
+      "runner_name": "GitHub Actions 1000029372",
+      "started_at": "2026-12-01T12:45:44Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T14:02:03Z",
+      "conclusion": "success",
+      "name": "windows-latest / Python 3.10",
+      "runner_name": "GitHub Actions 1000029370",
+      "started_at": "2026-12-01T12:45:33Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:56:36Z",
+      "conclusion": "success",
+      "name": "windows-latest / Python 3.11",
+      "runner_name": "GitHub Actions 1000029374",
+      "started_at": "2026-12-01T12:46:13Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:45:55Z",
+      "conclusion": "success",
+      "name": "macos-latest / Python 3.12",
+      "runner_name": "GitHub Actions 1000029382",
+      "started_at": "2026-12-01T12:55:30Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:34:55Z",
+      "conclusion": "success",
+      "name": "macos-latest / Python 3.10",
+      "runner_name": "GitHub Actions 1000029376",
+      "started_at": "2026-12-01T12:48:29Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "completed_at": "2026-12-01T13:46:31Z",
+      "conclusion": "success",
+      "name": "ubuntu-latest / Python 3.12",
+      "runner_name": "GitHub Actions 1000029377",
+      "started_at": "2026-12-01T12:49:27Z",
+      "status": "completed",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install FFmpeg"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (macOS arm64)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Install package"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Install FFmpeg (Windows, pinned + checksum-verified)"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Verify FFmpeg (Windows)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Test"
+        },
+        {
+          "conclusion": "success",
+          "name": "Lint"
+        },
+        {
+          "conclusion": "success",
+          "name": "Type check"
+        },
+        {
+          "conclusion": "success",
+          "name": "Security scan (Bandit)"
+        },
+        {
+          "conclusion": "success",
+          "name": "Vulnerability audit"
+        },
+        {
+          "conclusion": "success",
+          "name": "Public safety scan"
+        },
+        {
+          "conclusion": "success",
+          "name": "Build package"
+        },
+        {
+          "conclusion": "success",
+          "name": "CLI smoke"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-python@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@v7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    }
+  ],
+  "run": {
+    "conclusion": "success",
+    "created_at": "2026-12-01T12:44:25Z",
+    "event": "push",
+    "head_branch": "main",
+    "head_sha": "fdae324f27b8cead382fa185be1dc6142396712a",
+    "id": 46649134064,
+    "name": "CI",
+    "run_attempt": 1,
+    "status": "completed"
+  }
+}
