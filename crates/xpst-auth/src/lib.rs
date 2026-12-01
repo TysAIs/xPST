@@ -36,6 +36,7 @@ pub mod canonical;
 pub mod credentials;
 mod facts;
 pub mod probe;
+pub mod refresh;
 mod state;
 mod table;
 

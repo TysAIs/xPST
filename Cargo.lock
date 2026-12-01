@@ -3951,6 +3951,7 @@ dependencies = [
  "xpst-limits",
  "xpst-mcp",
  "xpst-media",
+ "xpst-provider",
  "xpst-state",
  "xpst-store",
  "xpst-surface",
