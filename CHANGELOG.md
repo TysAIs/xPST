@@ -145,6 +145,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stdout, stderr and the exit code. The live-auth cache warm-up, the browser
   launch and the traceback frames are the named deviations. The CLI parity
   ledger moves to **69 of 88**.
+- **`xpst health` and `xpst_health` run on the Rust engine.** The first
+  network-tranche surface is read-only and publishes nothing: it assembles the
+  connectivity report from the blocks that already existed — the source rows
+  (`yt-dlp` presence and version, cookie availability, the local folder count),
+  the canonical auth table (`xpst-auth`'s `build_canonical_status` over the
+  offline probe, the same document `doctor` renders), circuit breakers, the
+  state statistics, the quota ledger, the stored-session ages, the persisted
+  cooldown view (`xpst-limits`) and the network probe. A provider that HOLDS a
+  credential is reported `unverified` (probe class `unverified`, badge
+  `unknown`, a named reason) rather than probed — the Rust engine has no live
+  transport yet, and inventing a verdict is the bug this surface exists to
+  prevent. The MCP tool serves the same document minus `sessions` and
+  `network`, which the Python handler never adds. Proven by three
+  `local_surface` rows (no credentials, one platform configured, a failing
+  probe) byte-compared against the shipped CLI, a `mcp_stdio` row byte-compared
+  against the shipped server, and twelve unit tests pinning the masked verdicts.
+  The CLI parity ledger moves to **70 of 88**; the MCP surface to **36 of 46**.
 
 ### Fixed
 - **`dashboard` and `ui` catch SIGINT/SIGTERM from the instant the port accepts.**

@@ -16,6 +16,7 @@
 //! on by the CLI.
 
 pub mod analytics;
+pub mod auth_facts;
 pub mod best_time;
 pub mod bio;
 pub mod bootstrap;
@@ -31,19 +32,24 @@ pub mod dashboard;
 pub mod disconnect;
 pub mod followers;
 pub mod generate;
+pub mod health;
 pub mod isotime;
 pub mod kb;
 pub mod kb_store;
 pub mod messenger_rules;
+pub mod net;
 pub mod net_guard;
 pub mod paths;
 pub mod preflight;
 pub mod provider_status;
+pub mod quota;
 pub mod readiness;
 pub mod schedule;
 pub mod security;
 pub mod server_launch;
+pub mod session_health;
 pub mod setup_transaction;
 pub mod stream;
 pub mod transcript;
 pub mod wrap;
+pub mod ytdlp;

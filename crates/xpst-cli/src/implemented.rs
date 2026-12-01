@@ -124,6 +124,12 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         doctor,
     ),
     implemented(
+        "health",
+        "xpst-surface",
+        "The connectivity report: sources, the canonical auth table, circuit breakers, state statistics, quotas, stored-session ages, the persisted cooldown view and the network probe; payload byte-compared with the Python CLI over a no-credential, a one-platform and a failing-probe profile. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet, and inventing a verdict is the bug this surface exists to prevent.",
+        health,
+    ),
+    implemented(
         "version",
         "xpst-cli",
         "Rust engine identity (`version`, `engine`, `phase`, `commit`); `--version` matches Click's shape. Python's dependency list has no Rust equivalent, so the payload differs by design (see the deviations).",
@@ -611,6 +617,17 @@ fn doctor(
     let mut out_ref: &mut dyn Write = out;
     let mut err_ref: &mut dyn Write = err;
     commands::doctor::run(global, leaf, &mut out_ref, &mut err_ref)
+}
+
+fn health(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let mut out_ref: &mut dyn Write = out;
+    let mut err_ref: &mut dyn Write = err;
+    commands::health::run(global, leaf, &mut out_ref, &mut err_ref)
 }
 
 fn version(

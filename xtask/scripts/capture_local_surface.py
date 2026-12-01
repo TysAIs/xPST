@@ -1494,6 +1494,175 @@ SCENARIOS = [
         ],
         "compare": "stdout",
     },
+    # ── the connectivity report (t_9cbfe766) ──────────────────────────────
+    #
+    # `health --json` is the read-only connectivity report: sources, the
+    # canonical auth table, circuit breakers, state statistics, quotas, stored
+    # session ages, the persisted cooldown view and the network probe. The
+    # probe is pointed at a loopback listener so the ANSWER is deterministic
+    # (an offline runner would otherwise report `online: false`), and the
+    # detail — which carries a measured latency — is masked.
+    #
+    # `HOME` is pinned to the scratch profile for the same reason `doctor`'s is:
+    # the Python engine refreshes and re-saves the X cookie session while
+    # probing, which with the runner's real HOME writes into the operator's live
+    # `~/.xpst/credentials`.
+    {
+        # A profile with no credentials at all: every provider short-circuits
+        # before a socket opens, so the payload is the fresh-install document.
+        "name": "health_no_credentials",
+        "argv": ["health", "--json"],
+        # `yt-dlp` is resolved from `XPST_YTDLP_PATH`, then `PATH`, then the
+        # installer locations — all machine-dependent. A stub pins the source
+        # row's `yt_dlp_path`/`yt_dlp_version` to the fixture.
+        #
+        # `ffmpeg` is pinned for a different reason: `health` builds a
+        # `CrossPostEngine`, whose `__init__` constructs a `VideoProcessor` that
+        # raises `FFmpegNotFoundError` when no binary resolves. On a runner with
+        # no system ffmpeg the Python engine therefore died with a traceback
+        # before printing anything, and the row failed as "stdout is not JSON"
+        # rather than as a behaviour difference. The Rust engine has no
+        # `VideoProcessor`, so the stub only makes the Python side runnable —
+        # `health` reports no ffmpeg fact, so the payload is unchanged.
+        "seed": {
+            "config.yaml": "version: 4\n",
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "network_probe": True,
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "network.detail",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # One platform configured (X, with a cookie file present) and one
+        # disabled (Instagram): the canonical table reports the configured
+        # provider `unverified` — the credential is stored but unproven — and
+        # the disabled one `disabled`, which is the honest-`unavailable` shape.
+        #
+        # The live-probe verdict for X is masked (Python reaches the API, the
+        # Rust engine reports `unverified`) and pinned Rust-side by
+        # `health_reports_a_credentialed_provider_as_unverified`; every other
+        # provider, and every other field of X's entry, is still compared.
+        "name": "health_one_platform_configured",
+        "argv": ["health", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    username: parityuser\n"
+                "    cookies_file: PROFILE/credentials/x_cookies.json\n"
+                "  instagram:\n"
+                "    enabled: false\n"
+            ),
+            "credentials/x_cookies.json": '{"auth_token": "parity"}',
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "network_probe": True,
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "network.detail",
+            # The interpreter-dependent source facts: `twikit_installed` and
+            # `instagrapi_installed` are a property of the interpreter the
+            # engine asks, not of the engine (the same reason `kb doctor`'s
+            # `dependencies` finding is masked). Pinned Rust-side against a
+            # stub interpreter in `crates/xpst-surface/src/ytdlp.rs`.
+            "twikit_installed",
+            "instagrapi_installed",
+            # The live-probe verdict for the configured provider.
+            "platforms.x.error",
+            "platforms.x.details",
+            "platforms.x.probe_class",
+            "platforms.x.probe_error",
+            "platforms.x.probe_retryable",
+            "platforms.x.badge",
+            "platforms.x.token_state",
+            "platforms.x.badge_reason",
+            "platforms.x.posting_error",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # A platform whose probe FAILS: a stored YouTube token document that is
+        # not a usable credential. The Python engine reaches the network and
+        # reports the credential's real verdict; the Rust engine has no live
+        # transport, so it reports `unverified` with a named reason.
+        #
+        # The verdict fields are masked and pinned Rust-side by
+        # `health_reports_a_credentialed_provider_as_unverified` in
+        # `crates/xpst-cli/tests/health.rs`; everything else in the document —
+        # sources, the other providers, quotas, sessions, cooldowns, state,
+        # network, key order, separators — is still compared byte for byte.
+        "name": "health_probe_fails",
+        "argv": ["health", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": (
+                '{"token": "parity", "refresh_token": "r", '
+                '"expiry": "2027-01-01T00:00:00Z"}'
+            ),
+            "bin/ffmpeg": "#!/bin/sh\n",
+            "bin/ffprobe": "#!/bin/sh\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "network_probe": True,
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "network.detail",
+            # The live-probe verdict: Python reaches the API, the Rust engine
+            # reports `unverified`. Named in the ledger's deviations.
+            "error",
+            "badge",
+            "token_state",
+            "badge_reason",
+            "posting_error",
+            "probe_class",
+            "probe_error",
+            "probe_retryable",
+            "details",
+        ],
+        "compare": "stdout",
+    },
     {
         "name": "kb_course_empty",
         "argv": ["kb", "course", "--json"],

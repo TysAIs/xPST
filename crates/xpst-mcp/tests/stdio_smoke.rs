@@ -167,10 +167,14 @@ fn the_binary_serves_the_registry_over_stdio() {
     );
     assert!(text.contains("XPST_MCP_ALLOW_MUTATIONS=1"), "{text}");
 
+    // A tool that is still a stub answers the typed `not_implemented` document.
+    // `xpst_health` used to be the example here; it is ported now, so the
+    // example moved to `xpst_auth_status` — read-only, so the consent guard
+    // does not answer first, and still a stub because it needs the live probe.
     let stubbed = server.request(
         5,
         "tools/call",
-        json!({"name": "xpst_health", "arguments": {}}),
+        json!({"name": "xpst_auth_status", "arguments": {}}),
     );
     assert_eq!(stubbed["result"]["isError"], json!(true));
     let text = stubbed["result"]["content"][0]["text"]

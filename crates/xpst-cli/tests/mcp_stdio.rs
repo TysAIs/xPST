@@ -723,6 +723,13 @@ fn the_rust_server_speaks_the_python_wire() {
                     if !clock_keys.is_empty() {
                         text = mask_keys(&text, &clock_keys);
                     }
+                    let any_depth: Vec<&str> = step["mask_keys_any_depth"]
+                        .as_array()
+                        .map(|keys| keys.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    if !any_depth.is_empty() {
+                        text = mask_keys(&text, &any_depth);
+                    }
                     assert_eq!(
                         text,
                         step["text"].as_str().expect("text"),

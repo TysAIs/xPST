@@ -274,6 +274,15 @@ pub const DEVIATIONS: &[&str] = &[
      accounts, the local source, TikTok's two independent capabilities) and refuses to invent the \
      rest. The placeholder is honest — `probe_class: unverified`, badge `unknown`, never green — \
      and the live probes are the remaining P1 gap.",
+    "`health --json` is byte-identical to the Python engine on a profile with no credentials \
+     (`health_no_credentials`) and on a profile with one platform configured \
+     (`health_one_platform_configured`, whose live-probe verdict and interpreter-dependent source \
+     facts are masked and pinned Rust-side). A provider that HOLDS a credential is reported \
+     `unverified` — probe class `unverified`, badge `unknown`, a named reason — rather than probed, \
+     for the same reason `doctor` is: the Rust engine has no live transport yet. The \
+     `health_probe_fails` row masks that verdict and compares the rest of the document byte for \
+     byte, so the divergence cannot drift into \"the two engines agree\" unnoticed. Text mode renders \
+     plain sections instead of Rich's layout; `--json` is the parity surface.",
     "`generate caption` and `generate ideas` always take the deterministic path. Python tries \
      the KB LLM first (`XPST_KB_LLM_ENABLED` plus a base URL) and only falls back to the \
      templates when none is configured; the LLM client is not ported, so a machine with the \
