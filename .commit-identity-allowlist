@@ -1,0 +1,19 @@
+# Commit-identity allow list for scripts/check_commit_identities.py.
+#
+# The guard accepts, with no entry here:
+#   * *@users.noreply.github.com   GitHub's per-account noreply address
+#   * noreply@github.com           the identity GitHub's own merges use
+#   * *@*.local                    agent-local identities (swe@xpst.local, ...)
+#   * RFC 2606/6761 reserved names (.test, .invalid, .example, .localhost,
+#                                  example.com/.org/.net) where no mailbox exists
+#
+# Anything else fails the run. An address that is genuinely not personal goes
+# here, one per line, as `<address>  <reason>`. The reason is mandatory: an
+# unexplained exemption is how an allow list rots into a blanket bypass, and
+# the guard refuses to run when an entry has none.
+#
+# Keep this list short and specific. Never add a whole domain.
+
+# Agent placeholder identity used by the 2026-11-24 parity stack. The domain has
+# no dot, so it is not a routable public mailbox and cannot identify a person.
+p@l  agent placeholder from the 2026-11-24 parity stack; domain is not routable
