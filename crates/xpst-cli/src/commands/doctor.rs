@@ -35,15 +35,18 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::net::ToSocketAddrs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use clap::ArgMatches;
 use serde_json::{Map, Value};
-use xpst_auth::badges::{attach_badge_truth, RefreshRecord, REFRESH_FAILURE_TTL_SECONDS};
-use xpst_auth::canonical::{build_canonical_status, posting_truth, ProviderFacts};
+use xpst_auth::badges::attach_badge_truth;
+use xpst_auth::canonical::{build_canonical_status, posting_truth};
 use xpst_auth::probe::{OfflineProbe, ProbeSource};
-use xpst_auth::{auth_path_risk, read_acknowledgements, CredentialFacts, Platform};
+use xpst_auth::{auth_path_risk, read_acknowledgements, Platform};
+use xpst_surface::auth_facts::{provider_facts, refresh_records};
+use xpst_surface::net::check_network;
+use xpst_surface::session_health::session_health;
+use xpst_surface::ytdlp::resolve_ytdlp_path;
 
 use crate::commands::bootstrap;
 use crate::commands::config_view::{self, ConfigView};
@@ -88,14 +91,6 @@ fn integer(number: i64) -> Value {
 fn null() -> Value {
     Value::Null
 }
-
-/// `PLAINTEXT_CREDENTIAL_FILES` — the library-native session files whose age
-/// `_session_health` reports.
-const PLAINTEXT_CREDENTIAL_FILES: [(&str, &str); 3] = [
-    ("youtube", "youtube_token.json"),
-    ("x", "x_cookies.json"),
-    ("instagram", "instagram_session.json"),
-];
 
 /// The providers `test_connections` reports on, in canonical order (every
 /// provider except the local file source).
@@ -668,83 +663,6 @@ fn build_report(view: &ConfigView, dir: &Path, now: f64, platform_filter: Option
     Value::Object(report)
 }
 
-/// One stored session's presence and age (`_session_health`).
-struct SessionHealth {
-    present: bool,
-    age_days: Option<i64>,
-}
-
-/// `_session_health()`: the plaintext library-native credential files.
-fn session_health(dir: &Path) -> BTreeMap<String, SessionHealth> {
-    let credentials = dir.join("credentials");
-    let now = jiff::Timestamp::now().as_second();
-    let mut sessions = BTreeMap::new();
-    for (name, filename) in PLAINTEXT_CREDENTIAL_FILES {
-        let path = credentials.join(filename);
-        let present = path.exists();
-        let age_days = if present {
-            std::fs::metadata(&path)
-                .and_then(|metadata| metadata.modified())
-                .ok()
-                .map(|modified| {
-                    let modified = jiff::Timestamp::try_from(modified)
-                        .map(|stamp| stamp.as_second())
-                        .unwrap_or(now);
-                    // Age can never be negative: clock skew or coarse
-                    // filesystem timestamps can put mtime marginally ahead.
-                    ((now - modified) / 86_400).max(0)
-                })
-        } else {
-            None
-        };
-        sessions.insert(name.to_string(), SessionHealth { present, age_days });
-    }
-    sessions
-}
-
-/// The persisted refresh report, filtered to failures still inside their TTL.
-fn refresh_records(dir: &Path, now: f64) -> BTreeMap<Platform, RefreshRecord> {
-    let path = dir.join("token_refresh_report.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return BTreeMap::new();
-    };
-    let Ok(payload) = serde_json::from_str::<Value>(&text) else {
-        return BTreeMap::new();
-    };
-    let Some(entries) = payload.as_object() else {
-        return BTreeMap::new();
-    };
-    let mut records = BTreeMap::new();
-    for (name, entry) in entries {
-        let Some(platform) = Platform::parse(name) else {
-            continue;
-        };
-        let failed = entry.get("ok").and_then(Value::as_bool) == Some(false);
-        if !failed {
-            continue;
-        }
-        let refreshed_at = entry.get("refreshed_at").and_then(Value::as_f64);
-        let fresh = refreshed_at
-            .map(|refreshed_at| (now - refreshed_at) <= REFRESH_FAILURE_TTL_SECONDS)
-            .unwrap_or(true);
-        if !fresh {
-            continue;
-        }
-        records.insert(
-            platform,
-            RefreshRecord {
-                failed: true,
-                attempts: entry.get("attempts").and_then(Value::as_u64).unwrap_or(0) as u32,
-                error: entry
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            },
-        );
-    }
-    records
-}
-
 /// `state.json`'s `health.sources`, or empty when the file is absent/corrupt.
 fn state_source_health(dir: &Path) -> Vec<(String, Value)> {
     let path = dir.join("state.json");
@@ -767,164 +685,6 @@ fn state_source_health(dir: &Path) -> Vec<(String, Value)> {
         .collect();
     rows.sort_by(|left, right| left.0.cmp(&right.0));
     rows
-}
-
-/// The config-shaped credential facts for every provider.
-fn provider_facts(view: &ConfigView, dir: &Path) -> Vec<ProviderFacts> {
-    Platform::ALL
-        .into_iter()
-        .map(|platform| {
-            let name = platform.as_str();
-            let enabled = if platform == Platform::Local {
-                true
-            } else {
-                view.truthy(name, "enabled")
-            };
-            let path_exists = |field: &str| -> bool {
-                let value = view.text_or_empty(name, field);
-                !value.is_empty() && expand_home(&value).exists()
-            };
-            let mut facts = CredentialFacts {
-                enabled,
-                auth_mode: view.python_text(name, "auth_mode"),
-                publish_mode: view.python_text(name, "publish_mode"),
-                sandbox: view.truthy(name, "sandbox"),
-                token_file_exists: path_exists("token_file"),
-                token_document_present: youtube_token_document(view, dir).is_some(),
-                cookies_file_exists: path_exists("cookies_file"),
-                session_file_exists: path_exists("session_file"),
-                local_path_exists: path_exists("path"),
-                local_path: view.text_or_empty(name, "path"),
-                browser_jar_exists: tiktok_browser_jar_exists(view, dir),
-                cookies_from_browser: view.truthy(name, "cookies_from_browser"),
-                username: view.truthy(name, "username"),
-                identifier: view.truthy(name, "identifier"),
-                client_key: view.truthy(name, "client_key"),
-                access_token: view.truthy(name, "access_token"),
-                refresh_token: view.truthy(name, "refresh_token"),
-                api_key: view.truthy(name, "api_key"),
-                api_secret: view.truthy(name, "api_secret"),
-                access_token_secret: view.truthy(name, "access_token_secret"),
-                bearer_token: view.truthy(name, "bearer_token"),
-                graph_access_token: view.truthy(name, "graph_access_token"),
-                graph_ig_user_id: view.truthy(name, "graph_ig_user_id"),
-                threads_user_id: view.truthy(name, "threads_user_id"),
-                page_id: view.truthy(name, "page_id"),
-                page_access_token: view.truthy(name, "page_access_token"),
-                credentials_stored: false,
-                token_configured: false,
-                has_refresh_token: false,
-                expires_at: None,
-                provider: view.python_text(name, "provider"),
-                aggregator_account_id: view.text_or_empty(name, "aggregator.account_id"),
-            };
-            if platform == Platform::YouTube {
-                if let Some(document) = youtube_token_document(view, dir) {
-                    facts.has_refresh_token = document
-                        .get("refresh_token")
-                        .and_then(Value::as_str)
-                        .is_some_and(|token| !token.is_empty());
-                    facts.expires_at = document
-                        .get("expiry")
-                        .and_then(Value::as_str)
-                        .and_then(parse_expiry);
-                    facts.token_configured = true;
-                }
-            }
-            ProviderFacts {
-                platform,
-                facts,
-                account_type: view.text_or_empty("instagram", "account_type"),
-                account_type_source: view.text_or_empty("instagram", "account_type_source"),
-            }
-        })
-        .collect()
-}
-
-/// The stored YouTube token document, when one exists (`_youtube_token_document`).
-fn youtube_token_document(view: &ConfigView, dir: &Path) -> Option<Value> {
-    let token_file = view.text_or_empty("youtube", "token_file");
-    if !token_file.is_empty() {
-        let path = expand_home(&token_file);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) {
-                return Some(Value::Object(map));
-            }
-        }
-    }
-    let encrypted = dir.join("credentials").join("youtube_token.enc");
-    if !encrypted.exists() {
-        return None;
-    }
-    let store = xpst_auth::credentials::CredentialStore::new(dir);
-    store.retrieve_json("youtube_token")
-}
-
-/// TikTok's browser-mode cookie jar (configured path or the default).
-fn tiktok_browser_jar_exists(view: &ConfigView, dir: &Path) -> bool {
-    let configured = view.text_or_empty("tiktok", "cookies_file");
-    let jar = if configured.is_empty() {
-        dir.join("credentials").join("tiktok_cookies.txt")
-    } else {
-        expand_home(&configured)
-    };
-    jar.exists()
-}
-
-/// `parse_expiry()`: a Google-style RFC3339 expiry string → epoch seconds.
-fn parse_expiry(text: &str) -> Option<f64> {
-    let normalized = text.trim().replace('Z', "+00:00");
-    if normalized.is_empty() {
-        return None;
-    }
-    normalized
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(|stamp| stamp.as_second() as f64)
-}
-
-/// `resolve_ytdlp_path()`: `XPST_YTDLP_PATH`, then `PATH`, then the fallbacks.
-fn resolve_ytdlp_path() -> Option<String> {
-    if let Ok(value) = std::env::var("XPST_YTDLP_PATH") {
-        if !value.is_empty() && Path::new(&value).exists() {
-            return Some(value);
-        }
-    }
-    if let Some(found) = which("yt-dlp") {
-        return Some(found);
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let candidates = [
-        home.join(".local/bin/yt-dlp"),
-        home.join("bin/yt-dlp"),
-        home.join(".xpst/bin/yt-dlp"),
-    ];
-    candidates
-        .into_iter()
-        .find(|candidate| candidate.is_file())
-        .map(|candidate| candidate.display().to_string())
-}
-
-/// `shutil.which()` for one binary name.
-fn which(name: &str) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate.display().to_string());
-        }
-    }
-    None
-}
-
-/// `os.path.expanduser` for the `~`-relative paths the config carries.
-fn expand_home(value: &str) -> PathBuf {
-    if let Some(rest) = value.strip_prefix("~/") {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(rest);
-        }
-    }
-    PathBuf::from(value)
 }
 
 /// The environment section: ffmpeg, ffprobe, yt-dlp, network, config dir.
@@ -1018,63 +778,6 @@ fn environment_checks(dir: &Path) -> Vec<Value> {
         ),
     ]));
     rows
-}
-
-/// The connectivity answer (`xpst.utils.net.check_network`).
-struct NetworkStatus {
-    online: bool,
-    detail: String,
-}
-
-/// `check_network()`: best-effort DNS + TCP probe, never raises.
-fn check_network() -> NetworkStatus {
-    let targets: Vec<(String, u16)> = match std::env::var("XPST_NETWORK_PROBE_HOST") {
-        Ok(host) if !host.is_empty() => vec![(
-            host,
-            std::env::var("XPST_NETWORK_PROBE_PORT")
-                .ok()
-                .and_then(|port| port.parse().ok())
-                .unwrap_or(443),
-        )],
-        _ => vec![
-            ("one.one.one.one".to_string(), 443),
-            ("dns.google".to_string(), 443),
-            ("api.github.com".to_string(), 443),
-        ],
-    };
-    let mut last_error = String::new();
-    for (host, port) in &targets {
-        let started = std::time::Instant::now();
-        let address = match (host.as_str(), *port).to_socket_addrs() {
-            Ok(mut addresses) => addresses.next(),
-            Err(error) => {
-                last_error = format!("DNS resolution failed for {host} ({error})");
-                continue;
-            }
-        };
-        let Some(address) = address else {
-            last_error = format!("DNS resolution failed for {host} (no address)");
-            continue;
-        };
-        match std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2)) {
-            Ok(_) => {
-                let elapsed = started.elapsed().as_secs_f64();
-                return NetworkStatus {
-                    online: true,
-                    detail: format!("online (reached {host}:{port} in {elapsed:.2}s)"),
-                };
-            }
-            Err(error) => {
-                last_error = format!("could not reach {host}:{port} ({error})");
-            }
-        }
-    }
-    NetworkStatus {
-        online: false,
-        detail: format!(
-            "offline — {last_error}. Nothing can be downloaded or posted until connectivity returns."
-        ),
-    }
 }
 
 /// `describe_remediation()`: a copy-pasteable fix for a known failure, or `None`.

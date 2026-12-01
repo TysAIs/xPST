@@ -65,10 +65,11 @@ safe).
 | `xpst_analytics` | `analytics.db`, `state.json` | `_handle_analytics()` with `live=false`: `build_outcome_report()` over the ledger and the publish records, the ownership gate (YouTube fails closed — its check is a network call) and `_collection_status` from the persisted run ledger. `totals` is `null` for a platform with no metric-bearing owned post, and a row recorded during a failed collection stays visible but out of the totals. `live: true` answers `not_implemented`. |
 | `xpst_suggest_caption` | nothing (pure string algorithm) | `generate_caption_deterministic()` over the `video_path` argument, which the shipped handler passes as the **transcript text** rather than reading the file. The LLM path is unreachable over MCP: `asyncio.run` inside the server's event loop always raises, so the deterministic branch is the contract. |
 | `xpst_generate_ideas` | nothing (pure string algorithm) | `generate_ideas_deterministic()`: the shipped template rotation, `count` clamped to 1–10 after Python's `int()`. Same `asyncio.run` fallback, so no LLM is required or reachable. |
+| `xpst_health` | `config.yaml`, `state.json`, `quotas.json`, `rate_cooldowns.json`, credential files | `_handle_health()`: `check_health(include_platforms=False)` — sources, the canonical auth table, circuit breakers, state statistics, quotas and the persisted cooldown view. The CLI's `health` adds `sessions` and `network` on top; this tool serves neither, because the Python handler never adds them. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet. |
 | `messenger_set_rules` | writes `config.yaml` | `_handle_messenger_set_rules`: `rules or {}` (truthiness, so a truthy non-object is Python's `'<type>' object has no attribute 'items'`), `bool(args.get("auto_reply", True))`, `str()` on both sides of the map, then `config.save()` — the whole-file rewrite in `xpst_surface::config_save`, byte-compared against the shipped engine over nine profiles and 70 `XPST_*` overrides. |
 | `xpst_disconnect` | credential store, `credentials/`, `sessions/`, `config.yaml` | `disconnect_platform()`: the platform's encrypted-store keys, its library-native plaintext file and its `sessions/*<platform>*` artifacts are removed, `accounts.<platform>.enabled` flips to false and the config is saved. An unknown platform returns the failure document before anything is touched. No platform-side revoke — Python does not call one either. |
 
-Thirty-three ported, thirteen stubbed. Nothing is half-implemented: a tool is
+Thirty-four ported, twelve stubbed. Nothing is half-implemented: a tool is
 either answering from a real local store or saying `not_implemented` with the
 reason.
 
@@ -84,7 +85,6 @@ ledger), or it writes through an engine service that does not exist in Rust yet.
 | `xpst_run` | runs the posting pipeline, which is not ported |
 | `xpst_post` | publishes through provider adapters, which are not ported |
 | `xpst_failures_retry` | re-uploads through provider adapters, which are not ported |
-| `xpst_health` | probes every platform over the network |
 | `xpst_backfill` | re-posts through provider adapters, which are not ported |
 | `xpst_auth_status` | probes platform credentials, which needs the network |
 | `xpst_delete` | deletes posts on the platform, which needs provider adapters |

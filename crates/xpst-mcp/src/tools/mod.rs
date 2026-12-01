@@ -19,6 +19,7 @@ pub mod config_show;
 pub mod disconnect;
 pub mod followers;
 pub mod generate;
+pub mod health;
 pub mod kb;
 pub mod messenger_rules;
 pub mod preflight;

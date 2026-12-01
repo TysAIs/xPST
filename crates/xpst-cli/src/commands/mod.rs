@@ -26,6 +26,7 @@ pub mod doctor;
 pub mod failures;
 pub mod followers;
 pub mod generate;
+pub mod health;
 pub mod kb;
 pub mod kb_store;
 pub mod logs;

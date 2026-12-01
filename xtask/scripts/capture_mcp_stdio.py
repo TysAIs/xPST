@@ -101,6 +101,12 @@ READ_ONLY_CALLS = [
     ("xpst_capabilities", {}),
     ("xpst_schedule_list", {}),
     ("xpst_rate_limit_status", {}),
+    # `xpst_health` is the connectivity report: sources, the canonical auth
+    # table, circuit breakers, state statistics, quotas and the persisted
+    # cooldown view. The scenario's profile has no credentials, so every
+    # provider short-circuits before a socket opens and the payload is
+    # deterministic apart from the probe's own `checked_at` stamps.
+    ("xpst_health", {}),
     ("xpst_best_time", {}),
     ("xpst_followers", {}),
     # `xpst_cross_post_analytics` reads the local ledger only. The three seeded
@@ -310,6 +316,12 @@ MASK_CHECKS = {"xpst_readiness": ["python"]}
 # `checked_at` on every call, so two runs never agree on it; the key is replaced
 # with a fixed marker and the rest of the document is still byte-compared.
 MASK_FIELDS = {"xpst_chat": ["checked_at"]}
+
+# Keys whose value is the wall clock, replaced at ANY depth. `xpst_health`
+# stamps `checked_at`/`checked_at_iso`/`check_age_seconds` on every provider
+# entry, so two runs never agree on them; the keys stay in the document (a
+# dropped field still fails) and the rest is byte-compared.
+MASK_KEYS_ANY_DEPTH = {"xpst_health": ["checked_at", "checked_at_iso", "check_age_seconds"]}
 
 # Keys whose STRING value is a clock reading or a random identifier, replaced at
 # any depth. The setup transaction stamps `created_at`/`updated_at` on every
@@ -989,6 +1001,23 @@ def mask_clock(value, keys: list[str]):
     return value
 
 
+def mask_any_depth(value, keys: list[str]):
+    """Replace the value of any named key, at any depth, with `<CLOCK>`.
+
+    The same rule as [`mask_clock`] — a `null` is left alone so "never stamped"
+    is still compared — but the marker is `<CLOCK>` and the keys are the ones a
+    payload stamps on every entry rather than the ones a writer mints.
+    """
+    if isinstance(value, dict):
+        return {
+            key: ("<CLOCK>" if key in keys and item is not None else mask_any_depth(item, keys))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [mask_any_depth(item, keys) for item in value]
+    return value
+
+
 def scrub_profile(text: str, profile: Path) -> str:
     """Replace the scratch profile's path with `<PROFILE>`, and the fragments of
     it that survive a `[.!?]` split with `<PROFILE-FRAGMENT>`.
@@ -1344,6 +1373,14 @@ def run_scenario(python: str, scenario: dict) -> dict:
                     payload = None
                 if payload is not None:
                     text = json.dumps(mask_clock(payload, mask_keys), default=str)
+            any_depth = MASK_KEYS_ANY_DEPTH.get(tool, [])
+            if any_depth:
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    payload = None
+                if payload is not None:
+                    text = json.dumps(mask_any_depth(payload, any_depth), default=str)
             recorded.append(
                 {
                     "id": step["id"],
@@ -1356,6 +1393,7 @@ def run_scenario(python: str, scenario: dict) -> dict:
                     "mask_checks": mask_checks,
                     "mask_fields": mask_fields,
                     "mask_keys": mask_keys,
+                    "mask_keys_any_depth": any_depth,
                     "multiline": multiline,
                     "text": text,
                 }

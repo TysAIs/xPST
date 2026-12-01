@@ -279,8 +279,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_health",
         Consent::ReadOnly,
-        Implementation::Stub {
-            reason: "probes every platform over the network",
+        Implementation::Ported {
+            handler: crate::tools::health::run,
+            render: Render::Pretty,
         },
     ),
     (
