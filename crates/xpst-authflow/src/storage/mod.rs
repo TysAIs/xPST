@@ -8,6 +8,15 @@
 //! fails at runtime. A credential store that panics there is useless exactly
 //! where automation lives, and one that silently writes plaintext is worse.
 //!
+//! ## Not the profile path
+//!
+//! The entries here are a JSON envelope (`{"version":1,"kdf":"argon2id",…}`)
+//! sealed with XChaCha20-Poly1305. The shipped Python engine writes Fernet
+//! tokens to the same file names and cannot read this envelope, and this store
+//! cannot read a Fernet token — so it must never be pointed at a real profile.
+//! [`xpst_auth::credentials::CredentialStore`] is the profile-path store; this
+//! one is the flow crate's own, exercised by `tests/storage_fallback.rs`.
+//!
 //! ## The policy, spelled out
 //!
 //! * [`StoragePolicy::KeychainFirst`] (default): use the OS keychain when it

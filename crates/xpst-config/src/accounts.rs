@@ -20,9 +20,12 @@
 //! store keys (`bluesky_app_password`), so a user who connected through either
 //! engine is pointing at the same entry rather than at a second secret.
 //!
-//! Storage is [`xpst_authflow::storage::CredentialStore`]'s job — keychain
-//! first, Argon2id + XChaCha20-Poly1305 file fallback — and this crate never
-//! touches it beyond handing the caller the key to look up.
+//! Storage is [`xpst_auth::credentials::CredentialStore`]'s job — the
+//! profile-path store, whose Fernet format the shipped Python engine writes and
+//! reads back — and this crate never touches it beyond handing the caller the
+//! key to look up. (`xpst-authflow`'s Argon2id file store writes the same
+//! directory in a different envelope and is not on the profile path; see
+//! `docs/technical/rust-provider-integration-design.md` §2.1.)
 //!
 //! ## Validation fails loudly, with the next step
 //!

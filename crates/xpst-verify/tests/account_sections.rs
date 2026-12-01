@@ -1,16 +1,16 @@
 //! The two account sections, end to end: config → credential store → plan.
 //!
 //! No network. Every credential here is fictional, and the store is the real
-//! encrypted-file backend with an unavailable keychain injected — which is what
-//! the headless case looks like.
+//! profile-path store (`xpst_auth::credentials::CredentialStore`) writing the
+//! Fernet format the shipped Python engine writes — which is what a real
+//! profile looks like.
 
 use std::cell::RefCell;
 use std::path::Path;
 use std::time::Duration;
 
 use tempfile::TempDir;
-use xpst_authflow::storage::{CredentialStore, KeychainBackend, StoragePolicy};
-use xpst_authflow::{AuthMode, AuthPlatform, Credential, SecretString};
+use xpst_auth::credentials::CredentialStore;
 use xpst_config::{BLUESKY_CREDENTIAL_KEY, BLUESKY_SESSION_KEY, MASTODON_CREDENTIAL_KEY};
 use xpst_verify::{
     plans, run, Action, Attempt, Method, Plan, Platform, Request, Transport, Verdict,
@@ -18,23 +18,6 @@ use xpst_verify::{
 
 const APP_PASSWORD: &str = "abcd-efgh-ijkl-mnop";
 const MASTODON_TOKEN: &str = "fic-mastodon-access-token-0000000000";
-
-struct UnavailableKeychain;
-
-impl KeychainBackend for UnavailableKeychain {
-    fn probe(&self) -> Result<(), String> {
-        Err("no Secret Service provider".to_string())
-    }
-    fn get(&self, _key: &str) -> Result<Option<String>, String> {
-        Err("no Secret Service provider".to_string())
-    }
-    fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
-        Err("no Secret Service provider".to_string())
-    }
-    fn delete(&self, _key: &str) -> Result<(), String> {
-        Err("no Secret Service provider".to_string())
-    }
-}
 
 /// A profile directory holding a config file and, optionally, encrypted
 /// credential entries.
@@ -45,29 +28,13 @@ fn profile(config: &str) -> TempDir {
 }
 
 fn store(dir: &Path) -> CredentialStore {
-    // No explicit passphrase: this is how a connect path with the default
-    // policy ends up on a box without a keychain — the per-install secret is
-    // created beside the entries, and the smoke is expected to read it back.
-    CredentialStore::with_keychain(
-        dir.join("credentials"),
-        StoragePolicy::EncryptedFileOnly,
-        Box::new(UnavailableKeychain),
-    )
-    .expect("open the credential store")
+    CredentialStore::new(dir)
 }
 
-fn store_credential(dir: &Path, key: &str, platform: AuthPlatform, mode: AuthMode, secret: &str) {
-    store(dir)
-        .put(
-            key,
-            &Credential::from_static_secret(
-                platform,
-                mode,
-                Some("example.invalid".to_string()),
-                SecretString::new(secret),
-            ),
-        )
-        .expect("store credential");
+/// Store a credential the way the Python engine does: a bare string under the
+/// key (`cred_store.store(CRED_APP_PASSWORD, app_password)`).
+fn store_credential(dir: &Path, key: &str, secret: &str) {
+    store(dir).store(key, secret).expect("store credential");
 }
 
 fn plan_for(plans: &[Plan], platform: Platform) -> &Plan {
@@ -173,13 +140,7 @@ fn a_malformed_instance_url_is_refused_before_any_request() {
 #[test]
 fn a_stored_app_password_becomes_exactly_one_create_session_plan() {
     let dir = profile(bluesky_config());
-    store_credential(
-        dir.path(),
-        BLUESKY_CREDENTIAL_KEY,
-        AuthPlatform::Bluesky,
-        AuthMode::AppPassword,
-        APP_PASSWORD,
-    );
+    store_credential(dir.path(), BLUESKY_CREDENTIAL_KEY, APP_PASSWORD);
 
     let planned = plans(dir.path()).expect("plans");
     let plan = plan_for(&planned, Platform::Bluesky);
@@ -213,9 +174,10 @@ fn a_stored_app_password_becomes_exactly_one_create_session_plan() {
 #[test]
 fn a_cached_session_is_preferred_over_logging_in_again() {
     let dir = profile(bluesky_config());
-    // A stored session is a bearer token, so the probe is a GET.
+    // A stored session is a bearer token, so the probe is a GET. The Python
+    // engine writes it with `store_json`, so the fixture does too.
     store(dir.path())
-        .put(
+        .store_json(
             BLUESKY_SESSION_KEY,
             &serde_json::json!({"accessJwt": "fic-session-jwt", "handle": "example.bsky.social"}),
         )
@@ -244,13 +206,7 @@ fn a_cached_session_is_preferred_over_logging_in_again() {
 #[test]
 fn a_stored_mastodon_token_becomes_one_verify_credentials_plan() {
     let dir = profile(mastodon_config());
-    store_credential(
-        dir.path(),
-        MASTODON_CREDENTIAL_KEY,
-        AuthPlatform::Mastodon,
-        AuthMode::PersonalAccessToken,
-        MASTODON_TOKEN,
-    );
+    store_credential(dir.path(), MASTODON_CREDENTIAL_KEY, MASTODON_TOKEN);
 
     let planned = plans(dir.path()).expect("plans");
     match &plan_for(&planned, Platform::Mastodon).action {
@@ -284,13 +240,7 @@ fn a_missing_credential_says_where_to_put_it() {
 #[test]
 fn an_unreadable_entry_is_reported_as_unreadable_not_as_missing() {
     let dir = profile(bluesky_config());
-    store_credential(
-        dir.path(),
-        BLUESKY_CREDENTIAL_KEY,
-        AuthPlatform::Bluesky,
-        AuthMode::AppPassword,
-        APP_PASSWORD,
-    );
+    store_credential(dir.path(), BLUESKY_CREDENTIAL_KEY, APP_PASSWORD);
     // Remove the key material: the entry is there, but cannot be decrypted, and
     // the smoke must not silently create a new secret.
     std::fs::remove_file(dir.path().join("credentials").join(".fallback_secret"))
@@ -310,6 +260,40 @@ fn an_unreadable_entry_is_reported_as_unreadable_not_as_missing() {
             .exists(),
         "the read must not create key material"
     );
+}
+
+/// The bug this tranche fixes, pinned as a test: a credential store the shipped
+/// Python engine wrote must be readable. Before tranche 1 the smoke read through
+/// `xpst-authflow`'s Argon2id store, which cannot decrypt a Fernet entry at all.
+#[test]
+fn a_python_written_store_is_readable() {
+    let dir = profile(bluesky_config());
+    // The Python store's own shape: a bare string under the key, written by the
+    // same Fernet/scrypt construction (`xtask/scripts/capture_credential_round_trip.py`
+    // captures the bytes; this test writes them through the Rust store, which
+    // produces the identical format).
+    store_credential(dir.path(), BLUESKY_CREDENTIAL_KEY, APP_PASSWORD);
+    let entry = dir
+        .path()
+        .join("credentials")
+        .join(format!("{BLUESKY_CREDENTIAL_KEY}.enc"));
+    let token = std::fs::read_to_string(&entry).expect("read entry");
+    assert!(
+        token.starts_with("gAAAAA"),
+        "the entry must be a Fernet token, not an Argon2id envelope: {token}"
+    );
+
+    let planned = plans(dir.path()).expect("plans");
+    match &plan_for(&planned, Platform::Bluesky).action {
+        Action::Call { request, .. } => {
+            let body = request.body.as_ref().expect("json body").expose();
+            assert!(
+                body.contains(APP_PASSWORD),
+                "the Python-written credential did not reach the request"
+            );
+        }
+        other => panic!("expected one call, got {other:?}"),
+    }
 }
 
 /// A transport that answers from a script and records what it was asked.
@@ -332,20 +316,8 @@ fn the_run_loop_sends_one_request_per_configured_platform_and_keeps_secrets_out(
     let dir = profile(
         "version: 4\naccounts:\n  bluesky:\n    enabled: true\n    identifier: example.bsky.social\n  mastodon:\n    enabled: true\n    instance: https://mastodon.example\n",
     );
-    store_credential(
-        dir.path(),
-        BLUESKY_CREDENTIAL_KEY,
-        AuthPlatform::Bluesky,
-        AuthMode::AppPassword,
-        APP_PASSWORD,
-    );
-    store_credential(
-        dir.path(),
-        MASTODON_CREDENTIAL_KEY,
-        AuthPlatform::Mastodon,
-        AuthMode::PersonalAccessToken,
-        MASTODON_TOKEN,
-    );
+    store_credential(dir.path(), BLUESKY_CREDENTIAL_KEY, APP_PASSWORD);
+    store_credential(dir.path(), MASTODON_CREDENTIAL_KEY, MASTODON_TOKEN);
 
     let planned = plans(dir.path()).expect("plans");
     let transport = FakeTransport {

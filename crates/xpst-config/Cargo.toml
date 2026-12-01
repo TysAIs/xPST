@@ -15,10 +15,10 @@ serde-saphyr.workspace = true
 thiserror.workspace = true
 
 # Tests only: proving that a config round trip cannot carry a secret requires
-# the real credential store (keychain-first, encrypted fallback), so the test
-# exercises xpst-authflow's API instead of a stand-in.
+# the real profile-path credential store (the Fernet store the shipped Python
+# engine writes), so the test exercises `xpst-auth`'s API instead of a stand-in.
 [dev-dependencies]
-xpst-authflow = { path = "../xpst-authflow" }
+xpst-auth = { version = "1.3.0", path = "../xpst-auth" }
 tempfile = "3"
 
 [lints]

@@ -142,6 +142,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ledger moves to **69 of 88**.
 
 ### Fixed
+- **The Rust credential store on the profile path is the one the Python engine
+  can read.** Two Rust stores wrote `<config>/credentials/<key>.enc` in
+  incompatible formats: `xpst-auth` (Fernet + scrypt, which the shipped Python
+  `CredentialStore` writes and reads back) and `xpst-authflow` (an Argon2id JSON
+  envelope, which it cannot). `xpst-verify` — the read-only live smoke, and the
+  component `auth status`'s live probe is meant to reuse — read through the
+  second one, so on a real profile every credential came back unreadable
+  (`could not access …/credentials/.fallback_secret: stream did not contain
+  valid UTF-8`). It now reads through `xpst_auth::credentials::CredentialStore`,
+  keeping its "decrypt, never write" and "only when key material already exists"
+  guarantees, and accepts both shapes the engine stores (a bare string for
+  `bluesky_app_password`, a JSON document for `bluesky_session`).
+  `xpst-authflow`'s file store stays in its crate — its PKCE, loopback listener,
+  flow matrix, ban-risk registry and `storage_fallback.rs` tests are untouched —
+  but nothing on the profile path opens it. Both directions of the round trip are
+  now a checked-in guard (`crates/xpst-auth/tests/round_trip.rs`) over a fixture
+  captured from the real Python store
+  (`xtask/scripts/capture_credential_round_trip.py`), and the store gained a
+  fallible `retrieve_checked` so a status surface can tell "nothing stored" from
+  "stored but unreadable". No command surface changed: the ledger stays at
+  **69 of 88** and the MCP registry at 35 ported / 11 stub of 46.
 - **The CLI and the dashboard start when the distribution is not installed.**
   `click.version_option` and `FastAPI(version=...)` were built from
   `importlib.metadata.version("xpst")` at import time, which raises

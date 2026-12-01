@@ -205,6 +205,12 @@ teach `xpst-authflow` to read Fernet. Recommendation: the former — `xpst-auth`
 already round-trips both directions, and `xpst-authflow`'s Argon2id store has no
 Python counterpart to be compatible with.
 
+**Settled and implemented in tranche 1** (Q2, option (a)): `xpst-verify` now
+reads through `xpst_auth::credentials::CredentialStore`, and
+`crates/xpst-auth/tests/round_trip.rs` pins both directions against a fixture
+captured from the real Python store. The `xpst-authflow` store remains in its
+crate, off the profile path.
+
 ### 2.2 Cooldown / rate-limit ledger: two files, two schemas
 
 | | Python | Rust |
@@ -374,7 +380,7 @@ work, (c) publish risk last. Each tranche is one card.
 
 | # | Tranche | Unlocks | Rationale |
 |---|---|---|---|
-| 1 | **One credential store** — make `xpst-auth` the profile-path store; retire `xpst-authflow`'s file store from it; fix `xpst-verify`'s read path | 0 surfaces | A correctness prerequisite for every auth and publish command, and a live bug today (§2.1). Small, offline, fully testable. |
+| 1 | **One credential store** — make `xpst-auth` the profile-path store; retire `xpst-authflow`'s file store from it; fix `xpst-verify`'s read path | 0 surfaces | A correctness prerequisite for every auth and publish command, and a live bug today (§2.1). Small, offline, fully testable. **Done.** |
 | 2 | **`health` + `xpst_health`** — the command handler over the blocks that exist, with the missing ones reported as `unavailable` rather than invented | 1 CLI + 1 MCP | Read-only, no publish risk, and it exercises the auth table and the cooldown view end to end. The honest-`unavailable` shape is the same one `doctor` already uses. |
 | 3 | **`auth status` + `xpst_auth_status`** — a live `ProbeSource` over `xpst-verify`'s identity requests | 1 CLI + 1 MCP | The first live network read in the Rust engine, and it publishes nothing. Unblocks the `auth` ledger row's network half. |
 | 4 | **`post --dry-run`** — plan → confirm → report, no publish | 1 CLI + 1 MCP (dry-run half) | Composes the ported decisions (route plan, visibility, envelopes, ingest verdict) into the pipeline's `plan`/`confirm` (`crates/xpst-pipeline/src/pipeline.rs:281`). Proves the composition root before any adapter exists. |
@@ -438,7 +444,7 @@ plausible-looking success or an identical payload with a different side effect.
 | 9 | **Posting window** | §2.5: absent. A Rust publish at 03:00 where Python defers to 08:00 produces an identical payload and a different side effect | A clock-injected test at 03:00 and 09:00 local, asserting `Defer` with the next opening |
 | 10 | **Idempotency key derivation** | Bluesky derives the record key from content (`crates/xpst-provider-bluesky/src/rkey.rs:45`); YouTube and X get server-side ids. A retry that derives a different key creates a second post | A retry-after-lost-answer scenario per provider asserting exactly one post exists |
 | 11 | **Blocking transport in an async executor** | `reqwest::blocking` panics if driven from a runtime; X and Instagram's provider traits are synchronous (`docs/technical/live-transports.md:186`) | The adapter boundary uses `spawn_blocking`; a test that drives the adapter from inside a `tokio` runtime |
-| 12 | **Two credential stores** | §2.1: `xpst-authflow` cannot read a Python-written entry, and `xpst-verify` uses it | The round-trip probe in §2.1, promoted to a checked-in test in tranche 1 |
+| 12 | **Two credential stores** | §2.1: `xpst-authflow` cannot read a Python-written entry, and `xpst-verify` uses it | The round-trip probe in §2.1, promoted to a checked-in test in tranche 1 — `crates/xpst-auth/tests/round_trip.rs`, both directions, against a fixture captured from the real Python store |
 
 ---
 
@@ -483,6 +489,26 @@ store and `xpst-authflow`'s file store is retired from it; (b) teach
 **Recommendation: (a).** `xpst-auth` round-trips both directions today (§2.1);
 `xpst-authflow`'s Argon2id store has no Python counterpart to be compatible with,
 so keeping it on the profile path means maintaining a second format forever.
+
+**Status: settled as (a), implemented in tranche 1.** `xpst-verify` reads through
+`xpst_auth::credentials::CredentialStore`; `xpst-authflow`'s file store is off the
+profile path (it stays in the crate for its own tests). Both directions of the
+round trip are pinned by `crates/xpst-auth/tests/round_trip.rs` against a fixture
+captured from the real Python store
+(`xtask/scripts/capture_credential_round_trip.py`).
+
+**Residual question for the maintainer — do existing Argon2id entries need to
+keep working?** Options: (a) no migration — an Argon2id entry is reported as
+unreadable and the operator re-authenticates; (b) a one-shot migration that
+decrypts Argon2id entries and rewrites them as Fernet.
+**Recommendation: (a), for now.** Nothing in the shipped tree writes an Argon2id
+entry to a real profile: the only writer is `xpst-authflow`'s own store, and no
+CLI, MCP or verify path opens it against `~/.xpst` (the connect flows are still
+Python). So the population of affected users is, as far as this tree can tell,
+empty — and a migration would have to read `.fallback_secret` as *both* a
+passphrase string and raw bytes, which is exactly the ambiguity that made the two
+stores incompatible. If a Rust connect path ever writes Argon2id entries before
+this is revisited, (b) becomes mandatory and should be its own card.
 
 **Q3 — During the dual-run window, which cooldown file is authoritative?**
 Options: (a) Rust writes both (`rate_cooldowns.json` in the Python schema, plus

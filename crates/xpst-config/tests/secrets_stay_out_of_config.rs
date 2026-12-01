@@ -1,19 +1,19 @@
 //! The secret never lands in the config file.
 //!
 //! The account sections carry a *reference* (`credential_ref`) and nothing
-//! else: the app password and the access token live in
-//! `xpst-authflow`'s credential store. This test wires the two halves together
-//! the way a connect path will — store the secret through the credential-store
-//! API, write the config, then look at the bytes on disk — and asserts that no
-//! plaintext secret is among them.
+//! else: the app password and the access token live in the profile-path
+//! credential store, `xpst_auth::credentials::CredentialStore` — the Fernet
+//! store the shipped Python engine writes and reads back. This test wires the
+//! two halves together the way a connect path will — store the secret through
+//! the credential-store API, write the config, then look at the bytes on disk —
+//! and asserts that no plaintext secret is among them.
 //!
 //! It is deliberately an integration test against the public API of both
 //! crates: if a future change adds a field that can hold a secret, the
 //! round-trip assertions below are what notice.
 
 use tempfile::TempDir;
-use xpst_authflow::storage::{CredentialStore, KeychainBackend, StoragePolicy};
-use xpst_authflow::{AuthMode, AuthPlatform, Credential, SecretString};
+use xpst_auth::credentials::CredentialStore;
 use xpst_config::{
     BlueskyAccount, ConfigDocument, Mapping, MastodonAccount, Value, BLUESKY_CREDENTIAL_KEY,
     MASTODON_CREDENTIAL_KEY,
@@ -22,35 +22,12 @@ use xpst_config::{
 /// Fictional credentials. Nothing here is a real account's secret.
 const APP_PASSWORD: &str = "abcd-efgh-ijkl-mnop";
 const MASTODON_TOKEN: &str = "fic-mastodon-access-token-0000000000";
-const PASSPHRASE: &str = "fic-config-round-trip-passphrase";
 
-/// A keychain that is never available: the headless-Linux case, and the reason
-/// the encrypted fallback exists.
-struct UnavailableKeychain;
-
-impl KeychainBackend for UnavailableKeychain {
-    fn probe(&self) -> Result<(), String> {
-        Err("org.freedesktop.Secret.Service was not provided by any .service files".to_string())
-    }
-    fn get(&self, _key: &str) -> Result<Option<String>, String> {
-        Err("no Secret Service".to_string())
-    }
-    fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
-        Err("no Secret Service".to_string())
-    }
-    fn delete(&self, _key: &str) -> Result<(), String> {
-        Err("no Secret Service".to_string())
-    }
-}
-
+/// The profile-path store, rooted at a throwaway profile. `new` takes the
+/// config directory, not the credentials directory, because that is the
+/// contract the engine's callers use.
 fn store(dir: &std::path::Path) -> CredentialStore {
-    CredentialStore::with_keychain_and_passphrase(
-        dir,
-        StoragePolicy::EncryptedFileOnly,
-        Box::new(UnavailableKeychain),
-        PASSPHRASE,
-    )
-    .expect("open the credential store")
+    CredentialStore::new(dir)
 }
 
 fn config_yaml() -> String {
@@ -77,29 +54,14 @@ fn a_config_round_trip_keeps_both_secrets_out_of_the_file() {
     let dir = TempDir::new().expect("tempdir");
     let credentials = dir.path().join("credentials");
 
-    // 1. The secret goes to the credential store, through its public API.
-    let mut credentials_store = store(&credentials);
+    // 1. The secret goes to the credential store, through its public API, in
+    //    the shape the Python engine writes: a bare string under the key.
+    let credentials_store = store(dir.path());
     credentials_store
-        .put(
-            BLUESKY_CREDENTIAL_KEY,
-            &Credential::from_static_secret(
-                AuthPlatform::Bluesky,
-                AuthMode::AppPassword,
-                Some("example.bsky.social".to_string()),
-                SecretString::new(APP_PASSWORD),
-            ),
-        )
+        .store(BLUESKY_CREDENTIAL_KEY, APP_PASSWORD)
         .expect("store the app password");
     credentials_store
-        .put(
-            MASTODON_CREDENTIAL_KEY,
-            &Credential::from_static_secret(
-                AuthPlatform::Mastodon,
-                AuthMode::PersonalAccessToken,
-                Some("https://mastodon.example".to_string()),
-                SecretString::new(MASTODON_TOKEN),
-            ),
-        )
+        .store(MASTODON_CREDENTIAL_KEY, MASTODON_TOKEN)
         .expect("store the access token");
 
     // 2. The config is written the way the engine would write it: references
@@ -161,25 +123,26 @@ fn a_config_round_trip_keeps_both_secrets_out_of_the_file() {
     assert_eq!(reparsed.mastodon.as_ref(), Some(mastodon));
 
     // 4. The secret is still there — in the store, where it belongs.
-    let mut reader = store(&credentials);
-    let restored: Credential = reader
-        .get(BLUESKY_CREDENTIAL_KEY)
-        .expect("read app password")
-        .expect("entry exists");
-    assert_eq!(restored.access_token.expose(), APP_PASSWORD);
-    let restored_token: Credential = reader
-        .get(MASTODON_CREDENTIAL_KEY)
-        .expect("read access token")
-        .expect("entry exists");
-    assert_eq!(restored_token.access_token.expose(), MASTODON_TOKEN);
+    let reader = store(dir.path());
+    assert_eq!(
+        reader.retrieve(BLUESKY_CREDENTIAL_KEY).as_deref(),
+        Some(APP_PASSWORD)
+    );
+    assert_eq!(
+        reader.retrieve(MASTODON_CREDENTIAL_KEY).as_deref(),
+        Some(MASTODON_TOKEN)
+    );
 
-    // 5. The encrypted entries themselves are not plaintext either.
+    // 5. The encrypted entries themselves are not plaintext either, and they
+    //    are the Fernet format the shipped Python engine reads back — not a
+    //    second envelope that only this workspace understands.
     for key in [BLUESKY_CREDENTIAL_KEY, MASTODON_CREDENTIAL_KEY] {
         let path = credentials.join(format!("{key}.enc"));
         let raw = std::fs::read_to_string(&path).expect("read encrypted entry");
         assert!(
-            raw.contains("argon2id"),
-            "not the encrypted envelope: {key}"
+            raw.starts_with("gAAAAA"),
+            "not a Fernet token: {key} starts with {:?}",
+            &raw[..raw.len().min(8)]
         );
         assert!(!raw.contains(APP_PASSWORD), "plaintext in {key}.enc");
         assert!(!raw.contains(MASTODON_TOKEN), "plaintext in {key}.enc");

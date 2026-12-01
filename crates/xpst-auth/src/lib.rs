@@ -53,6 +53,9 @@ pub use canonical::{
     build_canonical_status, posting_truth, with_posting_truth, PostingTruth, ProviderFacts,
     ProviderProbe,
 };
+#[doc(hidden)]
+pub use credentials::seal_deterministic;
+pub use credentials::{CredentialStore, ReadError, SALT_FILE, SECRET_FILE};
 pub use facts::{CredentialFacts, PlatformInput, ProbeClass, ProbeDetails, ProbeResult};
 pub use probe::{OfflineProbe, ProbeSource, UNVERIFIED_ERROR};
 pub use state::{Badge, BanRisk, Platform, ProviderState, Role, Severity, TokenState};

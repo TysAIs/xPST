@@ -5,13 +5,20 @@
 //! HMAC-SHA256) under a key derived by scrypt from a per-install random secret
 //! and salt (`credentials/.fallback_secret`, `credentials/.fallback_salt`).
 //!
-//! The Rust engine needs to *read* that store — `byo status` reports which
-//! platforms have an app, and `chat platforms` reports whether a YouTube token
-//! exists — and to delete from it (`byo clear`). It never writes: storing a
-//! credential is the auth flow's job (P1), and a half-implemented writer is
-//! worse than none.
+//! **This is the profile-path credential store.** It is the only Rust store
+//! that reads and writes `<config dir>/credentials/`, because it is the only one
+//! whose format the shipped Python engine can read back. `xpst-authflow`'s
+//! Argon2id file store writes the same directory in a different envelope and
+//! cannot read a Python-written entry; it stays in that crate for its own
+//! tests, but nothing on the profile path opens it
+//! (`docs/technical/rust-provider-integration-design.md` §2.1).
 //!
-//! Two behaviours are load-bearing:
+//! The Rust engine reads this store (`byo status` reports which platforms have
+//! an app, `chat platforms` reports whether a YouTube token exists), writes it
+//! (`store`/`store_json`, used by the connect paths and by the round-trip
+//! guard) and deletes from it (`byo clear`).
+//!
+//! Three behaviours are load-bearing:
 //!
 //! * **An unreadable credential is `None`, not an error.** Python logs a warning
 //!   and reports the credential as absent, because a rotated fallback secret or
@@ -52,6 +59,56 @@ const SECRET_BYTES: usize = 32;
 /// Bytes of the per-install salt (`_SALT_BYTES`).
 const SALT_BYTES: usize = 16;
 
+/// The per-install secret file, beside the entries (`_secret_file`).
+pub const SECRET_FILE: &str = ".fallback_secret";
+/// The per-install KDF salt file, beside the entries (`_salt_file`).
+pub const SALT_FILE: &str = ".fallback_salt";
+
+/// Why an entry that exists could not be read.
+///
+/// Deliberately not `Option`: a caller that reports to a human has to say
+/// whether the fix is "connect the account" or "repair the store", and the two
+/// are different sentences. Nothing here carries secret material — only a path
+/// and a cipher/KDF complaint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadError {
+    /// The entry exists but the key material that decrypts it does not.
+    ///
+    /// This is the state a profile is in when the entries were copied from
+    /// another install, or when `.fallback_secret`/`.fallback_salt` were
+    /// removed. Creating fresh material would silently make every existing
+    /// entry undecryptable, so it is reported instead.
+    MissingKeyMaterial {
+        /// The entry that could not be decrypted.
+        path: PathBuf,
+    },
+    /// The entry exists and the material is there, but decryption failed.
+    Unreadable {
+        /// The entry that could not be decrypted.
+        path: PathBuf,
+        /// What the cipher or the KDF said.
+        detail: String,
+    },
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingKeyMaterial { path } => write!(
+                f,
+                "{} exists but the key material that decrypts it ({SECRET_FILE} + {SALT_FILE}) \
+                 is missing, and reading must not create it",
+                path.display()
+            ),
+            Self::Unreadable { path, detail } => {
+                write!(f, "{} could not be decrypted: {detail}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
 /// The file-backed half of `CredentialStore`.
 #[derive(Debug, Clone)]
 pub struct CredentialStore {
@@ -81,13 +138,63 @@ impl CredentialStore {
     /// `None` covers "not stored", "unreadable key", "wrong fallback secret"
     /// and "corrupt file" — the same four cases Python folds into `None`.
     pub fn retrieve(&self, key: &str) -> Option<String> {
-        let path = self.path_for(key)?;
-        let token = std::fs::read(&path).ok()?;
-        let secret = std::fs::read(self.dir.join(".fallback_secret")).ok()?;
-        let salt = std::fs::read(self.dir.join(".fallback_salt")).ok()?;
-        let derived = derive_key(&secret, &salt).ok()?;
-        let plaintext = fernet_decrypt(&derived, &token).ok()?;
-        String::from_utf8(plaintext).ok()
+        self.retrieve_checked(key).ok().flatten()
+    }
+
+    /// [`Self::retrieve`], but keeping "stored and unreadable" distinct from
+    /// "nothing stored".
+    ///
+    /// A status surface has to tell those apart: the first is fixed by
+    /// repairing the store (or re-authenticating), the second by connecting the
+    /// account. `retrieve` folds them together because that is what Python's
+    /// `CredentialStore.retrieve()` does; a caller that reports to a human uses
+    /// this one.
+    ///
+    /// `Ok(None)` means the entry is absent — including a key that could never
+    /// have been written, which Python also reports as absent.
+    pub fn retrieve_checked(&self, key: &str) -> Result<Option<String>, ReadError> {
+        let Some(path) = self.path_for(key) else {
+            return Ok(None);
+        };
+        if !path.exists() {
+            return Ok(None);
+        }
+        let token = std::fs::read(&path).map_err(|error| ReadError::Unreadable {
+            path: path.clone(),
+            detail: error.to_string(),
+        })?;
+        let (secret, salt) = match self.key_material() {
+            Some(material) => material,
+            None => return Err(ReadError::MissingKeyMaterial { path }),
+        };
+        let derived = derive_key(&secret, &salt).map_err(|detail| ReadError::Unreadable {
+            path: path.clone(),
+            detail,
+        })?;
+        let plaintext =
+            fernet_decrypt(&derived, &token).map_err(|detail| ReadError::Unreadable {
+                path: path.clone(),
+                detail,
+            })?;
+        String::from_utf8(plaintext)
+            .map(Some)
+            .map_err(|_| ReadError::Unreadable {
+                path,
+                detail: "decrypted payload is not UTF-8".to_string(),
+            })
+    }
+
+    /// The per-install secret and salt, when **both** already exist.
+    ///
+    /// Read-only on purpose: [`Self::store`] and [`Self::ensure_material`]
+    /// create the material on first use, and a status command must not leave a
+    /// different profile behind than the one it inspected. `None` therefore
+    /// means "this store has never been written by either engine", not "the
+    /// material is broken".
+    pub fn key_material(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        let secret = std::fs::read(self.dir.join(SECRET_FILE)).ok()?;
+        let salt = std::fs::read(self.dir.join(SALT_FILE)).ok()?;
+        Some((secret, salt))
     }
 
     /// `CredentialStore.delete()` for the file half: true when a file was
@@ -136,8 +243,8 @@ impl CredentialStore {
     pub fn ensure_material(&self) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         restrict_dir(&self.dir);
-        self.load_or_create(".fallback_secret", SECRET_BYTES)?;
-        self.load_or_create(".fallback_salt", SALT_BYTES)?;
+        self.load_or_create(SECRET_FILE, SECRET_BYTES)?;
+        self.load_or_create(SALT_FILE, SALT_BYTES)?;
         Ok(())
     }
 
@@ -153,8 +260,8 @@ impl CredentialStore {
         })?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         restrict_dir(&self.dir);
-        let secret = self.load_or_create(".fallback_secret", SECRET_BYTES)?;
-        let salt = self.load_or_create(".fallback_salt", SALT_BYTES)?;
+        let secret = self.load_or_create(SECRET_FILE, SECRET_BYTES)?;
+        let salt = self.load_or_create(SALT_FILE, SALT_BYTES)?;
         let derived = derive_key(&secret, &salt)?;
         let token = fernet_encrypt(&derived, value.as_bytes())?;
         write_secret(&path, &token)
@@ -235,17 +342,46 @@ fn derive_key(secret: &[u8], salt: &[u8]) -> Result<[u8; KEY_LEN], String> {
 /// big-endian timestamp, same AES-128-CBC/PKCS7 body and the same HMAC-SHA256
 /// over everything before it.
 fn fernet_encrypt(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let (signing_key, encryption_key) = key.split_at(16);
     let mut iv = [0u8; 16];
     getrandom::fill(&mut iv).map_err(|err| format!("no OS entropy for the IV: {err}"))?;
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
+    fernet_encrypt_with(key, plaintext, &iv, timestamp)
+}
+
+/// [`fernet_encrypt`] with the IV and timestamp supplied.
+///
+/// Exists so the checked-in round-trip fixture can pin the exact bytes the
+/// shipped Python store reads back (`tests/round_trip.rs`, captured by
+/// `xtask/scripts/capture_credential_round_trip.py`). Production writes go
+/// through [`CredentialStore::store`], which draws both from the OS — a
+/// deterministic IV is a fixture tool, never a runtime path.
+#[doc(hidden)]
+pub fn seal_deterministic(
+    secret: &[u8],
+    salt: &[u8],
+    plaintext: &[u8],
+    iv: [u8; 16],
+    timestamp: u64,
+) -> Result<Vec<u8>, String> {
+    let derived = derive_key(secret, salt)?;
+    fernet_encrypt_with(&derived, plaintext, &iv, timestamp)
+}
+
+/// The Fernet body, with the IV and timestamp already chosen.
+fn fernet_encrypt_with(
+    key: &[u8; KEY_LEN],
+    plaintext: &[u8],
+    iv: &[u8; 16],
+    timestamp: u64,
+) -> Result<Vec<u8>, String> {
+    let (signing_key, encryption_key) = key.split_at(16);
 
     let mut buffer = vec![0u8; plaintext.len() + 16];
     buffer[..plaintext.len()].copy_from_slice(plaintext);
-    let written = Aes128CbcEnc::new_from_slices(encryption_key, &iv)
+    let written = Aes128CbcEnc::new_from_slices(encryption_key, iv)
         .map_err(|err| format!("bad AES key/iv: {err}"))?
         .encrypt_padded_mut::<Pkcs7>(&mut buffer, plaintext.len())
         .map_err(|err| format!("padding error: {err}"))?
@@ -255,7 +391,7 @@ fn fernet_encrypt(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, Stri
     let mut signed = Vec::with_capacity(1 + 8 + 16 + buffer.len() + 32);
     signed.push(0x80);
     signed.extend_from_slice(&timestamp.to_be_bytes());
-    signed.extend_from_slice(&iv);
+    signed.extend_from_slice(iv);
     signed.extend_from_slice(&buffer);
 
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(signing_key)
@@ -485,6 +621,68 @@ mod tests {
         assert!(!store.contains("stream_destination:youtube"));
         assert_eq!(store.retrieve("stream_destination:youtube"), None);
         assert!(!store.delete("stream_destination:youtube"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_checked_read_separates_absent_from_unreadable() {
+        let (store, dir) = store_from_fixture("checked");
+        let document = fixture();
+        let key = document["entries"][0]["key"].as_str().unwrap();
+
+        // Present and decryptable.
+        assert_eq!(
+            store.retrieve_checked(key).expect("readable"),
+            document["entries"][0]["value"].as_str().map(str::to_string)
+        );
+        // Absent: no file, so no error.
+        assert_eq!(store.retrieve_checked("never_written"), Ok(None));
+        // A key that could never be a file name is absent, not an error.
+        assert_eq!(
+            store.retrieve_checked("stream_destination:youtube"),
+            Ok(None)
+        );
+
+        // Present but the key material is gone: an error that names the entry.
+        std::fs::remove_file(store.dir().join(SECRET_FILE)).unwrap();
+        match store.retrieve_checked(key) {
+            Err(ReadError::MissingKeyMaterial { path }) => {
+                assert!(path.ends_with(format!("{key}.enc")), "{}", path.display());
+            }
+            other => panic!("expected MissingKeyMaterial, got {other:?}"),
+        }
+        // `retrieve` still folds it into `None`, which is Python's contract.
+        assert_eq!(store.retrieve(key), None);
+        // Reading must not have recreated the material.
+        assert!(!store.dir().join(SECRET_FILE).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrong_secret_is_unreadable_rather_than_absent() {
+        let (store, dir) = store_from_fixture("wrong-secret-checked");
+        std::fs::write(store.dir().join(SECRET_FILE), [7u8; 32]).unwrap();
+        let document = fixture();
+        let key = document["entries"][0]["key"].as_str().unwrap();
+        match store.retrieve_checked(key) {
+            Err(ReadError::Unreadable { detail, .. }) => {
+                assert!(detail.contains("HMAC mismatch"), "{detail}");
+            }
+            other => panic!("expected Unreadable, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn key_material_is_reported_only_when_both_halves_exist() {
+        let (store, dir) = store_from_fixture("material");
+        assert!(store.key_material().is_some());
+        std::fs::remove_file(store.dir().join(SALT_FILE)).unwrap();
+        assert!(
+            store.key_material().is_none(),
+            "half the material is not material"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

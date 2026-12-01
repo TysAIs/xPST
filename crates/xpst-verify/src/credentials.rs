@@ -10,10 +10,11 @@
 //! * config sections are parsed by `xpst-config`, so an invalid instance URL or
 //!   a missing handle is reported with the same message the engine's own
 //!   validation produces — including the next step;
-//! * the credential is **decrypted, not written**. Only the encrypted-file
-//!   backend is consulted (the OS keychain can raise an unlock prompt) and only
-//!   when its key material already exists, because opening the store without a
-//!   passphrase creates that material when it is absent;
+//! * the credential is **decrypted, not written**. The store is
+//!   `xpst_auth::credentials::CredentialStore` — the profile-path store, the
+//!   one whose Fernet format the shipped Python engine writes and reads back —
+//!   and it is only opened when its key material already exists, because
+//!   writing an entry creates that material when it is absent;
 //! * a missing credential is reported, never repaired: this module contains no
 //!   `write`, `create`, `put` or `delete` call against the profile.
 
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde_json::Value as Json;
-use xpst_authflow::storage::{CredentialStore, StoragePolicy, INSTALL_SECRET_FILE, PASSPHRASE_ENV};
+use xpst_auth::credentials::{CredentialStore, ReadError};
 use xpst_config::yaml::Value as Yaml;
 use xpst_config::{
     BlueskyAccount, ConfigDocument, MastodonAccount, BLUESKY_CREDENTIAL_KEY, BLUESKY_SESSION_KEY,
@@ -119,17 +120,47 @@ fn credentials_dir(config_dir: &Path) -> PathBuf {
     config_dir.join("credentials")
 }
 
-/// Read one entry from the encrypted credential store without writing anything.
+/// Read one entry from the profile-path credential store without writing
+/// anything.
+///
+/// The store is `xpst_auth::credentials::CredentialStore`, which is the only
+/// Rust store whose format the shipped Python engine writes and reads back
+/// (`docs/technical/rust-provider-integration-design.md` §2.1). Reading through
+/// it is what makes this smoke work on a real profile; the previous
+/// `xpst-authflow` path could not decrypt a Python-written entry at all.
 ///
 /// Two deliberate limits, both about not changing the user's profile:
 ///
-/// * only the encrypted-file backend is consulted. Probing the OS keychain can
-///   raise an unlock prompt on a desktop session, which a smoke run must not
-///   do; the entry path it looked for is named in the message instead.
-/// * decrypting needs key material that already exists. Opening the store
-///   without a passphrase *creates* `.fallback_secret` when it is missing, so
-///   that case is reported rather than performed.
+/// * the OS keychain is not consulted. `XPST_USE_KEYRING` is opt-in in the
+///   Python engine and off by default, and probing a keychain can raise an
+///   unlock prompt on a desktop session, which a smoke run must not do.
+/// * decrypting needs key material that already exists. `store` creates
+///   `.fallback_secret`/`.fallback_salt` when they are missing, so that case is
+///   reported rather than performed — creating fresh material would silently
+///   make every existing entry undecryptable.
 fn store_get<T: serde::de::DeserializeOwned>(config_dir: &Path, key: &str) -> Stored<T> {
+    match store_text(config_dir, key) {
+        Stored::Found(text) => match serde_json::from_str::<T>(&text) {
+            Ok(value) => Stored::Found(value),
+            Err(error) => Stored::Unreadable(format!(
+                "{} decrypted but is not the expected document: {error}",
+                credentials_dir(config_dir)
+                    .join(format!("{key}.enc"))
+                    .display()
+            )),
+        },
+        Stored::Absent => Stored::Absent,
+        Stored::Unreadable(detail) => Stored::Unreadable(detail),
+    }
+}
+
+/// The decrypted plaintext of one entry, without interpreting it.
+///
+/// The Python engine stores two shapes under these keys — a bare string
+/// (`store(CRED_APP_PASSWORD, app_password)`) and a JSON document
+/// (`store_json(CRED_SESSION, session)`) — so the caller decides how to read
+/// it. Parsing here would make a bare string look like a corrupt entry.
+fn store_text(config_dir: &Path, key: &str) -> Stored<String> {
     let dir = credentials_dir(config_dir);
     if !dir.is_dir() {
         return Stored::Absent;
@@ -138,21 +169,12 @@ fn store_get<T: serde::de::DeserializeOwned>(config_dir: &Path, key: &str) -> St
     if !entry.is_file() {
         return Stored::Absent;
     }
-    let has_install_secret = dir.join(INSTALL_SECRET_FILE).is_file();
-    let has_passphrase = std::env::var_os(PASSPHRASE_ENV).is_some_and(|value| !value.is_empty());
-    if !has_install_secret && !has_passphrase {
-        return Stored::Unreadable(format!(
-            "{} exists but the key material that decrypts it ({INSTALL_SECRET_FILE} or \
-             {PASSPHRASE_ENV}) is missing, and this smoke will not create it",
-            entry.display()
-        ));
+    let store = CredentialStore::new(config_dir);
+    if store.key_material().is_none() {
+        return Stored::Unreadable(ReadError::MissingKeyMaterial { path: entry }.to_string());
     }
-    let mut store = match CredentialStore::open(&dir, StoragePolicy::EncryptedFileOnly) {
-        Ok(store) => store,
-        Err(error) => return Stored::Unreadable(error.to_string()),
-    };
-    match store.get::<T>(key) {
-        Ok(Some(value)) => Stored::Found(value),
+    match store.retrieve_checked(key) {
+        Ok(Some(text)) => Stored::Found(text),
         Ok(None) => Stored::Absent,
         Err(error) => Stored::Unreadable(error.to_string()),
     }
@@ -160,15 +182,55 @@ fn store_get<T: serde::de::DeserializeOwned>(config_dir: &Path, key: &str) -> St
 
 /// The credential for a section, mapped onto [`Stored`] so a missing entry, an
 /// unreadable entry and a decryption failure stay distinguishable.
-fn stored_credential(
-    config_dir: &Path,
-    key: &str,
-) -> Result<Option<xpst_authflow::Credential>, String> {
-    match store_get::<xpst_authflow::Credential>(config_dir, key) {
-        Stored::Found(credential) => Ok(Some(credential)),
+///
+/// The stored document is the Python engine's own shape for these keys: a bare
+/// string for `bluesky_app_password` (`cred_store.store(CRED_APP_PASSWORD,
+/// app_password)`), a JSON object for `bluesky_session`
+/// (`store_json(CRED_SESSION, session)`). A bare string is accepted as the
+/// access token so a credential written by either engine reads the same way.
+fn stored_credential(config_dir: &Path, key: &str) -> Result<Option<Credential>, String> {
+    match store_text(config_dir, key) {
+        Stored::Found(text) => {
+            // A bare string is the Python engine's shape for a static secret.
+            let token = match serde_json::from_str::<Json>(&text) {
+                Ok(Json::String(token)) => token,
+                Ok(document) => match document.get("access_token").and_then(Json::as_str) {
+                    Some(token) => token.to_string(),
+                    None => {
+                        return Err(format!(
+                            "the credential stored under {key} carries no access_token"
+                        ))
+                    }
+                },
+                // Not JSON at all: the plaintext IS the secret.
+                Err(_) => text,
+            };
+            Ok(Some(Credential {
+                access_token: Secret::new(token),
+            }))
+        }
         Stored::Absent => Ok(None),
         Stored::Unreadable(detail) => Err(detail),
     }
+}
+
+/// The cached Bluesky session, when one is stored.
+///
+/// `bluesky_session` is a JSON document (`store_json(CRED_SESSION, session)`),
+/// so it is parsed here rather than through [`stored_credential`], which would
+/// look for an `access_token` field the session does not carry.
+fn stored_session(config_dir: &Path, key: &str) -> Stored<Json> {
+    store_get::<Json>(config_dir, key)
+}
+
+/// The one field of a stored credential this smoke needs.
+///
+/// Deliberately not `xpst_authflow::Credential`: that type is the auth-flow
+/// crate's own envelope (`platform`, `auth_mode`, `scopes`, …), and the Python
+/// engine never writes it. Reading a Python-written entry through it would
+/// require inventing the missing fields.
+struct Credential {
+    access_token: Secret,
 }
 
 fn no_credential(platform: Platform, detail: impl Into<String>) -> Plan {
@@ -231,7 +293,7 @@ fn bluesky(raw: &Yaml, config_dir: &Path) -> Plan {
     };
 
     // A cached session is the cheaper probe: it is a bearer token already.
-    match store_get::<Json>(config_dir, BLUESKY_SESSION_KEY) {
+    match stored_session(config_dir, BLUESKY_SESSION_KEY) {
         Stored::Found(session) => {
             if let Some(access) = session
                 .get("accessJwt")
