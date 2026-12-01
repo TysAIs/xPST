@@ -355,6 +355,61 @@ const ENV_RULES: &[EnvRule] = &[
     },
 ];
 
+/// One `XPST_*` override of a top-level section field (`notifications.enabled`).
+///
+/// `path` is the field's path inside the section, so a nested block
+/// (`notifications.discord.webhook_url`) is addressed the same way the file
+/// addresses it. `_apply_env_vars` applies these after the file merge, so an
+/// exported variable wins over `config.yaml` — which is what makes
+/// `XPST_NOTIFICATIONS_ENABLED` observable in `health`'s text mode.
+struct SectionEnvRule {
+    var: &'static str,
+    section: &'static str,
+    path: &'static [&'static str],
+    kind: Kind,
+}
+
+const SECTION_ENV_RULES: &[SectionEnvRule] = &[
+    // Monitoring
+    SectionEnvRule {
+        var: "XPST_LOG_LEVEL",
+        section: "monitoring",
+        path: &["log_level"],
+        kind: Kind::Text,
+    },
+    SectionEnvRule {
+        var: "XPST_LOG_FILE",
+        section: "monitoring",
+        path: &["log_file"],
+        kind: Kind::Text,
+    },
+    // Notifications
+    SectionEnvRule {
+        var: "XPST_NOTIFICATIONS_ENABLED",
+        section: "notifications",
+        path: &["enabled"],
+        kind: Kind::Bool,
+    },
+    SectionEnvRule {
+        var: "XPST_DISCORD_WEBHOOK_URL",
+        section: "notifications",
+        path: &["discord", "webhook_url"],
+        kind: Kind::Text,
+    },
+    SectionEnvRule {
+        var: "XPST_TELEGRAM_BOT_TOKEN",
+        section: "notifications",
+        path: &["telegram", "bot_token"],
+        kind: Kind::Text,
+    },
+    SectionEnvRule {
+        var: "XPST_TELEGRAM_CHAT_ID",
+        section: "notifications",
+        path: &["telegram", "chat_id"],
+        kind: Kind::Text,
+    },
+];
+
 /// The credential paths `_rebase_credential_paths` moves onto the profile.
 const REBASABLE: &[(&str, &str)] = &[
     ("youtube", "client_secrets"),
@@ -500,6 +555,23 @@ impl ConfigView {
                     let Some(field) = field.as_str() else {
                         continue;
                     };
+                    // A nested block (`notifications.discord`) is merged key by
+                    // key over the captured defaults, exactly as `_merge_config`
+                    // reads `notif["discord"].get("webhook_url", ...)`: an
+                    // unknown key is dropped and a missing one keeps the default.
+                    if let (Some(nested), Some(source)) = (
+                        target.get_mut(field).and_then(Value::as_mapping_mut),
+                        value.as_mapping(),
+                    ) {
+                        for (key, item) in source.iter() {
+                            if let Some(key) = key.as_str() {
+                                if nested.contains_key(key) {
+                                    nested.insert(Value::from(key), item.clone());
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if target.contains_key(field) {
                         target.insert(Value::from(field), value.clone());
                     }
@@ -574,6 +646,40 @@ impl ConfigView {
         }
         if let Some(mode) = env("XPST_PROVIDER_MODE").filter(|value| !value.is_empty()) {
             self.provider_mode = mode.to_lowercase();
+        }
+        for rule in SECTION_ENV_RULES {
+            let Some(value) = env(rule.var).filter(|value| !value.is_empty()) else {
+                continue;
+            };
+            let parsed = match rule.kind {
+                Kind::Bool => Value::Bool(is_true(&value)),
+                // Every section override the engine applies is text or bool;
+                // the other kinds are account-field shapes.
+                _ => Value::String(value),
+            };
+            self.set_section(rule.section, rule.path, parsed);
+        }
+    }
+
+    /// Assign one field of a top-level section, creating nothing.
+    fn set_section(&mut self, section: &str, path: &[&str], value: Value) {
+        let Some(target) = self.sections.get_mut(section) else {
+            return;
+        };
+        match path {
+            [field] => {
+                if target.contains_key(field) {
+                    target.insert(Value::from(*field), value);
+                }
+            }
+            [block, field] => {
+                if let Some(nested) = target.get_mut(block).and_then(Value::as_mapping_mut) {
+                    if nested.contains_key(field) {
+                        nested.insert(Value::from(*field), value);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1048,6 +1154,57 @@ mod tests {
         assert_eq!(
             field("youtube", "token_file").as_deref(),
             Some("~/.xpst/credentials/youtube_token.json")
+        );
+    }
+
+    /// `notifications` is a section `health`'s text mode reads: the file's
+    /// nested blocks merge over the captured defaults key by key, an unknown
+    /// key is dropped, and the env overrides win over the file — the order
+    /// `_merge_config` + `_apply_env_vars` apply.
+    #[test]
+    fn the_notifications_section_merges_the_file_and_the_environment() {
+        let env = |name: &str| match name {
+            "XPST_NOTIFICATIONS_ENABLED" => Some("true".to_string()),
+            "XPST_TELEGRAM_BOT_TOKEN" => Some("123:abc".to_string()),
+            _ => None,
+        };
+        let view = ConfigView::load(
+            &document(
+                "notifications:\n  enabled: false\n  discord:\n    webhook_url: https://discord.example/hook\n    unknown_key: dropped\n",
+            ),
+            Path::new("/tmp/profile"),
+            &env,
+        )
+        .expect("defaults");
+        let section = view.section("notifications").expect("notifications");
+        // The environment wins over the file.
+        assert_eq!(section.get("enabled"), Some(&Value::Bool(true)));
+        // The file's nested value lands in the captured block.
+        assert_eq!(
+            section
+                .get("discord")
+                .and_then(|block| block.get("webhook_url"))
+                .and_then(Value::as_str),
+            Some("https://discord.example/hook")
+        );
+        // An unknown key is dropped, exactly as `_merge_config` drops it.
+        assert!(section
+            .get("discord")
+            .and_then(|block| block.get("unknown_key"))
+            .is_none());
+        // A field the file does not mention keeps its default.
+        assert_eq!(
+            section.get("on_success"),
+            Some(&Value::Bool(true)),
+            "on_success keeps the dataclass default"
+        );
+        // The env override reaches the nested block too.
+        assert_eq!(
+            section
+                .get("telegram")
+                .and_then(|block| block.get("bot_token"))
+                .and_then(Value::as_str),
+            Some("123:abc")
         );
     }
 

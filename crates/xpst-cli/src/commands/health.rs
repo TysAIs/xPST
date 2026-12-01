@@ -20,7 +20,7 @@ use std::io::Write;
 use clap::ArgMatches;
 use serde_json::Value;
 
-use crate::commands::config_view;
+use crate::commands::config_view::{self, ConfigView};
 use crate::output::{write_python_json_value, write_text};
 use crate::{exit, flag, GlobalOptions};
 
@@ -43,7 +43,7 @@ pub fn run(
     if json_mode {
         let _ = write_python_json_value(out, &payload);
     } else {
-        let _ = write_text(out, &render_text(&payload));
+        let _ = write_text(out, &render_text(&payload, &view));
     }
     // The verdict is the payload, never the exit status (see the module doc).
     exit::SUCCESS
@@ -53,7 +53,11 @@ pub fn run(
 ///
 /// The `--json` document is the contract; this is the human view, and it says
 /// the same facts in the same order the shipped command does.
-fn render_text(payload: &Value) -> String {
+///
+/// The `Notifications:` block is the one section the payload does not carry:
+/// Python reads it straight off the loaded config (`config.notifications`), so
+/// it is rendered from the same [`ConfigView`] the payload was built from.
+fn render_text(payload: &Value, view: &ConfigView) -> String {
     let mut text = String::from("xPST - Platform Health Check\n\n");
     text.push_str("Testing connectivity to all platforms (no uploads)...\n\n");
 
@@ -290,6 +294,47 @@ fn render_text(payload: &Value) -> String {
         }
     }
 
+    // ── Notifications ──
+    //
+    // `src/xpst/cli.py:2493-2503`: enabled prints the targets it would reach,
+    // disabled prints one dim line. The targets are the two configured
+    // endpoints, in Discord-then-Telegram order, and `no targets` when neither
+    // is set — the shipped sentence, not a guess.
+    let notifications = view.section("notifications");
+    let enabled = notifications
+        .and_then(|section| section.get("enabled"))
+        .and_then(xpst_config::Value::as_bool)
+        .unwrap_or(false);
+    if enabled {
+        let mut targets: Vec<&str> = Vec::new();
+        if notifications
+            .and_then(|section| section.get("discord"))
+            .and_then(xpst_config::Value::as_mapping)
+            .and_then(|block| block.get("webhook_url"))
+            .and_then(xpst_config::Value::as_str)
+            .is_some_and(|url| !url.is_empty())
+        {
+            targets.push("Discord");
+        }
+        if notifications
+            .and_then(|section| section.get("telegram"))
+            .and_then(xpst_config::Value::as_mapping)
+            .and_then(|block| block.get("bot_token"))
+            .and_then(xpst_config::Value::as_str)
+            .is_some_and(|token| !token.is_empty())
+        {
+            targets.push("Telegram");
+        }
+        let targets = if targets.is_empty() {
+            "no targets".to_string()
+        } else {
+            targets.join(", ")
+        };
+        text.push_str(&format!("\nNotifications:\n  ✅ Enabled ({targets})\n"));
+    } else {
+        text.push_str("\nNotifications: disabled\n");
+    }
+
     // ── Summary ──
     text.push('\n');
     if all_ok && any_platform {
@@ -325,6 +370,30 @@ fn title_case(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    /// A view with the given `config.yaml` body, resolved the way `run` does.
+    fn view_for(config: &str) -> (ConfigView, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-health-text-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, config).unwrap();
+        let document = xpst_config::ConfigDocument::read(&path)
+            .expect("config parses")
+            .raw()
+            .clone();
+        let view = ConfigView::load(&document, &dir, &|name| std::env::var(name).ok())
+            .expect("config view");
+        (view, dir)
+    }
 
     #[test]
     fn title_case_matches_pythons_str_title() {
@@ -344,8 +413,80 @@ mod tests {
             "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
             "quotas": {},
         });
-        let text = render_text(&payload);
+        let (view, dir) = view_for("version: 4\n");
+        let text = render_text(&payload, &view);
+        let _ = std::fs::remove_dir_all(&dir);
         assert!(text.contains("⚠️  OFFLINE: offline — nothing"), "{text}");
         assert!(text.contains("⚠️ No platforms configured"), "{text}");
+    }
+
+    /// The `Notifications:` line is a section, not a footnote: Python prints it
+    /// between `API Quotas` and the summary, and a disabled profile says so.
+    #[test]
+    fn text_mode_renders_the_notifications_section_in_pythons_order() {
+        let (view, dir) = view_for("version: 4\n");
+        let payload = serde_json::json!({
+            "network": {"online": true, "detail": "online", "error": null},
+            "sessions": {},
+            "sources": {},
+            "platforms": {},
+            "circuit_breakers": {},
+            "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
+            "quotas": {"youtube": {"remaining": 5, "daily_limit": 5}},
+        });
+        let text = render_text(&payload, &view);
+        let _ = std::fs::remove_dir_all(&dir);
+        let quotas = text.find("API Quotas:").expect("quotas section");
+        let notifications = text.find("Notifications:").expect("notifications section");
+        let summary = text.find("⚠️ No platforms configured").expect("summary");
+        assert!(
+            quotas < notifications && notifications < summary,
+            "Notifications must sit between API Quotas and the summary:\n{text}"
+        );
+        assert!(text.contains("\nNotifications: disabled\n"), "{text}");
+    }
+
+    /// An enabled profile names the endpoints it would reach, in Python's order.
+    #[test]
+    fn text_mode_names_the_enabled_notification_targets() {
+        let (view, dir) = view_for(
+            "version: 4\nnotifications:\n  enabled: true\n  discord:\n    webhook_url: https://discord.example/hook\n  telegram:\n    bot_token: 123:abc\n",
+        );
+        let payload = serde_json::json!({
+            "network": {"online": true, "detail": "online", "error": null},
+            "sessions": {},
+            "sources": {},
+            "platforms": {},
+            "circuit_breakers": {},
+            "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
+            "quotas": {},
+        });
+        let text = render_text(&payload, &view);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            text.contains("\nNotifications:\n  ✅ Enabled (Discord, Telegram)\n"),
+            "{text}"
+        );
+    }
+
+    /// Enabled with no endpoint configured is `no targets`, not an empty pair.
+    #[test]
+    fn text_mode_says_no_targets_when_none_is_configured() {
+        let (view, dir) = view_for("version: 4\nnotifications:\n  enabled: true\n");
+        let payload = serde_json::json!({
+            "network": {"online": true, "detail": "online", "error": null},
+            "sessions": {},
+            "sources": {},
+            "platforms": {},
+            "circuit_breakers": {},
+            "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
+            "quotas": {},
+        });
+        let text = render_text(&payload, &view);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            text.contains("\nNotifications:\n  ✅ Enabled (no targets)\n"),
+            "{text}"
+        );
     }
 }

@@ -282,7 +282,20 @@ pub const DEVIATIONS: &[&str] = &[
      for the same reason `doctor` is: the Rust engine has no live transport yet. The \
      `health_probe_fails` row masks that verdict and compares the rest of the document byte for \
      byte, so the divergence cannot drift into \"the two engines agree\" unnoticed. Text mode renders \
-     plain sections instead of Rich's layout; `--json` is the parity surface.",
+     plain sections instead of Rich's layout; `--json` is the parity surface. Text mode does print \
+     the `Notifications:` section, from the same config view the payload is built from \
+     (`notifications.enabled`, then the Discord and Telegram endpoints in that order, `no targets` \
+     when neither is set) — the section Python reads straight off the loaded config rather than \
+     off the payload.",
+    "`health`'s yt-dlp probe cannot reproduce two Python-specific candidates: the macOS \
+     framework-user directory (it embeds the interpreter's major.minor) and `sys.executable`'s \
+     directory. The Rust resolver probes the interpreter the engine would ask (`XPST_PYTHON`, \
+     else `python3`/`python` on PATH) and then its own binary's directory, which is the closest \
+     analogue; the installer locations, the media dir (`XPST_MEDIA_BIN_DIR`, else \
+     `<config dir>/bin`) and the `PATH` lookup are the shipped order. The fixture pins \
+     `XPST_YTDLP_PATH` so both engines answer from the same binary, and the two candidates the \
+     resolver used to miss are pinned by `the_resolver_reaches_the_interpreters_bin` in \
+     `crates/xpst-surface/src/ytdlp.rs`.",
     "`generate caption` and `generate ideas` always take the deterministic path. Python tries \
      the KB LLM first (`XPST_KB_LLM_ENABLED` plus a base URL) and only falls back to the \
      templates when none is configured; the LLM client is not ported, so a machine with the \
