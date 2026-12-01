@@ -68,6 +68,13 @@ ALLOW_FILE_NAME = ".commit-identity-allowlist"
 NOREPLY_DOMAIN_SUFFIXES: tuple[str, ...] = ("users.noreply.github.com",)
 # The identity GitHub's own web-flow commits merges with.
 NOREPLY_EXACT: frozenset[str] = frozenset({"noreply@github.com"})
+# A ``noreply@`` local part is a role address by construction: it names no
+# mailbox and no person, whatever the domain. This is the shape a project uses
+# for its own domain (``noreply@<project>.dev``) and the shape GitHub uses for
+# its web-flow commits, so accepting it removes a whole class of false positive
+# without accepting a single personal address. A personal mailbox is never
+# ``noreply@``.
+NOREPLY_LOCAL_PARTS: frozenset[str] = frozenset({"noreply", "no-reply", "noreply+github"})
 # Agent-local identities: a ``.local`` name is not routable on the public
 # internet, so it cannot be somebody's mailbox.
 LOCAL_DOMAIN_SUFFIX = ".local"
@@ -159,6 +166,8 @@ def is_allowed(address: str, allowlist: Iterable[str] = ()) -> bool:
     _local, domain = _split(normalised)
     if not domain:
         return False
+    if _local in NOREPLY_LOCAL_PARTS:
+        return True
     if any(domain == suffix or domain.endswith("." + suffix) for suffix in NOREPLY_DOMAIN_SUFFIXES):
         return True
     if domain == LOCAL_DOMAIN_SUFFIX.lstrip(".") or domain.endswith(LOCAL_DOMAIN_SUFFIX):

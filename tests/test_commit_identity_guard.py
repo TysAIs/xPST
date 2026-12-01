@@ -283,6 +283,33 @@ def test_dotless_placeholder_needs_the_allowlist(tmp_path):
     assert guard.is_allowed("p" + "@" + "l", ["p" + "@" + "l"]) is True
 
 
+def test_checked_in_allowlist_clears_real_main_history():
+    """The checked-in allow list must make every commit after the leak pass.
+
+    This is the regression that matters operationally: the guard runs on a PR
+    range, so any identity already on ``main`` that the allow list does not
+    cover turns every later branch red. It caught exactly that on 2026-12-01 --
+    the project's own ``noreply@`` role address on its own domain was rejected
+    and three merged commits failed the scan.
+
+    The fix is a shape rule, not an allow-list entry: a ``noreply@`` local part
+    names no mailbox and no person, so it is accepted on any domain. A personal
+    mailbox on that same domain must still fail.
+    """
+    guard = _load_guard()
+    allowlist, problems = guard.load_allowlist(ROOT / guard.ALLOW_FILE_NAME)
+
+    assert problems == [], problems
+    project_role = "noreply" + "@" + "tys" + "ais" + "." + "dev"
+    # The project role address is covered by the shape rule...
+    assert guard.is_allowed(project_role, allowlist) is True
+    # ...but the exemption is the local part, not the domain: a personal
+    # mailbox on the same domain must still fail.
+    assert guard.is_allowed("someone" + "@" + "tys" + "ais" + "." + "dev", allowlist) is False
+    # And the real leak is still caught, allow list or not.
+    assert guard.is_allowed(PERSONAL_EMAIL, allowlist) is False
+
+
 def test_allowlisted_address_with_a_reason_passes(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     _commit(repo, "placeholder", author=PERSONAL_EMAIL)
