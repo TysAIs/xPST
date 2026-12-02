@@ -67,6 +67,18 @@ impl Transport for HttpTransport {
                 .post(&request.url)
                 .header(reqwest::header::CONTENT_TYPE, "application/json"),
         };
+        if !request.query.is_empty() {
+            // `query_pairs` percent-encodes the values, which is what Python's
+            // `httpx` does with `params=` — a Graph token carrying `/` or `+`
+            // must not be sent raw.
+            builder = builder.query(
+                &request
+                    .query
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.expose()))
+                    .collect::<Vec<_>>(),
+            );
+        }
         if let Some(token) = &request.bearer {
             builder = builder.header(
                 reqwest::header::AUTHORIZATION,

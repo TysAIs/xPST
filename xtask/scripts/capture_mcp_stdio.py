@@ -341,6 +341,29 @@ MASK_KEYS_ANY_DEPTH = {
     ],
 }
 
+# Keys masked at any depth for ONE scenario only (`(scenario, tool)`), because
+# the same tool serves a different document on a different profile.
+#
+# `xpst_auth_status` on the `auth_status` scenario: the X cookie-session verdict
+# is Python's twikit probe (which fails closed on a synthetic jar, and on a
+# runner that can reach X answers live) where the Rust engine answers
+# `unsupported` with a sentence. Pinned Rust-side by
+# `a_cookie_session_is_unsupported_not_a_failed_call` in
+# `crates/xpst-verify/src/identity.rs`; the keys stay in the document so a
+# dropped field still fails, and the rest of every row (state, badge, bucket,
+# action, session age) is still compared.
+#
+# `reason` is the watchdog's copy of the same sentence.
+SCENARIO_MASK_KEYS_ANY_DEPTH = {
+    ("auth_status", "xpst_auth_status"): [
+        "error",
+        "badge_reason",
+        "token_state",
+        "posting_error",
+        "reason",
+    ],
+}
+
 # Keys whose STRING value is a clock reading or a random identifier, replaced at
 # any depth. The setup transaction stamps `created_at`/`updated_at` on every
 # write, `started_at`/`completed_at` on every step transition and `verified_at`
@@ -998,6 +1021,38 @@ SCENARIOS = [
         # startup, which is a different document with a different key order.
         "record_config": True,
     },
+    # `xpst_auth_status` on a profile that HOLDS credentials, so the tool's
+    # document is not just the fresh-install one. Two shapes the default
+    # scenario cannot reach:
+    #
+    # * a DISABLED provider whose stored credential is dead — the collector
+    #   probes it read-only and records `details.stored_credential`, which is
+    #   what `credential_health.disabled_but_dead` is built from;
+    # * a browser-session credential (X in `cookies` mode), which the read-only
+    #   identity endpoint cannot use.
+    #
+    # The credential paths are absolute (`<PROFILE>/...`) because the shipped
+    # `_fix_legacy_paths` rewrites a `~/.xpst/` prefix to the config directory,
+    # which is the profile itself here.
+    {
+        "name": "auth_status",
+        "env": {},
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: false\n"
+                "    token_file: <PROFILE>/credentials/youtube_token.json\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    auth_mode: cookies\n"
+                "    cookies_file: <PROFILE>/credentials/x_cookies.json\n"
+            ),
+            "credentials/youtube_token.json": '{"refresh_token": "r"}',
+            "credentials/x_cookies.json": '{"auth_token": "parity", "ct0": "parity"}',
+        },
+    },
 ]
 
 
@@ -1147,6 +1202,18 @@ def requests_for(scenario: str) -> list[dict]:
                     "params": {"name": tool, "arguments": arguments},
                 }
             )
+    elif scenario == "auth_status":
+        # The live authentication report on a profile that HOLDS credentials:
+        # a disabled provider with a dead stored credential, and a browser
+        # cookie session the read-only identity endpoint cannot use.
+        steps.append(
+            {
+                "jsonrpc": "2.0",
+                "id": 500,
+                "method": "tools/call",
+                "params": {"name": "xpst_auth_status", "arguments": {}},
+            }
+        )
     else:
         steps.append(
             {
@@ -1205,9 +1272,14 @@ def run_scenario(python: str, scenario: dict) -> dict:
     for name, body in SEED_FILES.items():
         (profile / name).write_text(body, encoding="utf-8")
     # Scenario-specific seed files (the `mutations` queue). Written verbatim so
-    # the fixture records exactly what both engines start from.
+    # the fixture records exactly what both engines start from; `<PROFILE>` is
+    # the one substitution, for a config that must name an absolute credential
+    # path (the shipped `_fix_legacy_paths` rewrites a `~/.xpst/` prefix to the
+    # config directory, which is the profile itself here).
     for name, body in scenario.get("seed", {}).items():
-        (profile / name).write_text(body, encoding="utf-8")
+        (profile / name).write_text(
+            body.replace("<PROFILE>", str(profile)), encoding="utf-8"
+        )
     # The encrypted store the `writers` scenario disconnects from, written
     # through the shipped `CredentialStore` so the key derivation is the
     # engine's.
@@ -1399,6 +1471,20 @@ def run_scenario(python: str, scenario: dict) -> dict:
                     payload = None
                 if payload is not None:
                     text = json.dumps(mask_any_depth(payload, any_depth), default=str)
+            # A scenario-specific mask, applied after the tool-wide one: the
+            # same tool serves a different document on a different profile.
+            scenario_any_depth = SCENARIO_MASK_KEYS_ANY_DEPTH.get(
+                (scenario["name"], tool), []
+            )
+            if scenario_any_depth:
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    payload = None
+                if payload is not None:
+                    text = json.dumps(
+                        mask_any_depth(payload, scenario_any_depth), default=str
+                    )
             recorded.append(
                 {
                     "id": step["id"],
@@ -1412,6 +1498,7 @@ def run_scenario(python: str, scenario: dict) -> dict:
                     "mask_fields": mask_fields,
                     "mask_keys": mask_keys,
                     "mask_keys_any_depth": any_depth,
+                    "scenario_mask_keys_any_depth": scenario_any_depth,
                     "multiline": multiline,
                     "text": text,
                 }

@@ -540,17 +540,25 @@ pub const DEVIATIONS: &[&str] = &[
     "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
      (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
      browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
-     opens a socket: one identity request per platform, no retries, no token refresh. Three \
+     opens a socket: one identity request per platform, no retries, no token refresh. Four \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
-     the session; the verdict is honest either way, and the fixture masks those two rows. (2) A \
+     the session. The verdict is honest either way, and the branch is pinned Rust-side only \
+     (`a_cookie_session_is_unsupported_not_a_failed_call` in `crates/xpst-verify/src/identity.rs`): \
+     the `auth_status_cookie_session` fixture row seeds a cookie jar and masks the six places the \
+     sentence reaches (the platform entry, its three role rows, `providers`, and the watchdog's \
+     `needs_attention`/`entries`), so the rest of that document is still byte-compared. (2) A \
      provider with no identity endpoint in this slice (Threads, Facebook, Messenger, TikTok's \
      posting half) keeps the `unverified` placeholder rather than a guessed verdict. (3) Rumble is \
      reported by the MCP tool and not by the CLI, exactly as the shipped pair behaves: the CLI \
      iterates a hardcoded list that omits it, the tool iterates `PLATFORM_ORDER` plus whatever the \
-     collector produced. `--refresh` runs the ported bounded refresh job before probing, so the \
-     report is the same document Python produces.",
+     collector produced. (4) The probe contract's `proven live: N of M` is answered by the \
+     per-platform badges the payload already carries (`badge`/`token_state`/`badge_reason` per \
+     provider, plus the watchdog's `ok`/`needs_attention`/`unverifiable`/`disabled_but_dead` \
+     buckets), which is the same shape the shipped document uses — there is no separate counter \
+     line, and inventing one would be a new field. `--refresh` runs the ported bounded refresh job \
+     before probing, so the report is the same document Python produces.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \

@@ -178,7 +178,19 @@ pub fn build(
     // to `config.rate_limits`, so a fresh profile reports the four default rows
     // and `null` for Threads and Facebook. `health` passes the config and does
     // converge; the two commands deliberately disagree here.
+    //
+    // The MCP tool is the exception: `_handle_auth_status` builds
+    // `QuotaManager(config.config_dir)` too, but the Python MCP server has
+    // already materialized the first-run config by then, so its ledger carries
+    // the six `rate_limits` rows and Threads/Facebook answer a number. The
+    // surface therefore decides whether the ledger is converged.
     let mut quotas = Quotas::load(dir);
+    if surface == Surface::Mcp && quotas.apply_config_limits(view) {
+        // The shipped `QuotaManager` writes the converged ledger back; a status
+        // read that skipped the write would report a different document on the
+        // next call.
+        let _ = quotas.save(dir);
+    }
     let quota_now = jiff::ZonedDateTime::now();
     let mut quota_remaining: BTreeMap<String, Value> = BTreeMap::new();
     for platform in Platform::ALL {

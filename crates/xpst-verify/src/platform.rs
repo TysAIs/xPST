@@ -133,6 +133,13 @@ pub struct Request {
     /// The JSON body, when the endpoint takes one. Holds a credential for
     /// `createSession`, so it is a [`Secret`] and never printed.
     pub body: Option<Secret>,
+    /// Query parameters, appended at send time.
+    ///
+    /// The values are [`Secret`]s because Meta's Graph API takes the access
+    /// token as a query parameter (`?fields=id&access_token=…`) rather than in
+    /// a header, and the URL is printed in `Debug`. Keeping them out of
+    /// [`Request::url`] is what stops the token reaching a log line.
+    pub query: Vec<(String, Secret)>,
 }
 
 impl std::fmt::Debug for Request {
@@ -143,6 +150,11 @@ impl std::fmt::Debug for Request {
             .field("url", &self.url)
             .field("bearer", &self.bearer)
             .field("body", &self.body)
+            // Names only: a value here is a credential.
+            .field(
+                "query",
+                &self.query.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -157,6 +169,27 @@ impl Request {
             url: url.into(),
             bearer: Some(token),
             body: None,
+            query: Vec::new(),
+        }
+    }
+
+    /// A GET whose credential rides the query string (Meta's Graph API).
+    #[must_use]
+    pub fn query_get(
+        platform: Platform,
+        url: impl Into<String>,
+        query: Vec<(&str, Secret)>,
+    ) -> Self {
+        Self {
+            platform,
+            method: Method::Get,
+            url: url.into(),
+            bearer: None,
+            body: None,
+            query: query
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
         }
     }
 
@@ -169,6 +202,7 @@ impl Request {
             url: url.into(),
             bearer: None,
             body: Some(body),
+            query: Vec::new(),
         }
     }
 }

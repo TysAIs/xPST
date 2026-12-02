@@ -1,4 +1,4 @@
-//! `xpst auth api-token` — the local branch of the `auth` command.
+//! `xpst auth` — the local branches, plus the live report's dispatch.
 //!
 //! Parity target: `auth()` in `src/xpst/cli.py` (lines 3612-3640) and
 //! `_show_api_token()` (line 3802) → `xpst.dashboard.auth.{ensure_api_token,
@@ -6,8 +6,13 @@
 //!
 //! `auth` is one leaf command with a positional `platform`, so the parity
 //! manifest has one row for it and the ledger cannot say "half implemented".
-//! Two of its branches are local and ported here:
+//! Three of its branches are ported:
 //!
+//! * `auth` / `auth status` — the live authentication report
+//!   (`_show_auth_status` → `collect_live_auth_status`), routed to
+//!   [`crate::commands::auth_status::run_with`]. It is the first command in the
+//!   Rust engine that opens a socket: one identity request per platform, no
+//!   retries, no token refresh;
 //! * `auth api-token [--rotate]` — read or replace the dashboard API token in
 //!   the encrypted credential store (no network, no config write beyond the
 //!   first-run `config.yaml` the loader materializes);
@@ -15,15 +20,12 @@
 //!   pair, printed to stdout even under `--json` (the shipped body uses
 //!   `click.echo`, not `json_output`).
 //!
-//! The remaining branches are the network half and stay stubs: `auth` /
-//! `auth status` (`collect_live_auth_status`, `auth_status.py:642`) and
-//! `auth <platform>` (the OAuth flows, `cli.py:3642-3661`). Because the
-//! command's *default* invocation is the network probe, the ledger row stays
-//! `stub` and this slice is recorded as a deviation rather than a ledger point
-//! — the card that commissioned it allowed exactly that.
+//! The remaining branch is the network half and stays a stub: `auth <platform>`
+//! (the OAuth flows, `cli.py:3642-3661`), which needs a browser or a
+//! device-code exchange.
 //!
-//! [`dispatch_partial`] returns `None` for the network branches so `dispatch`
-//! can answer the ordinary `NOT_IMPLEMENTED` document.
+//! [`dispatch_partial`] returns `None` for that branch so `dispatch` can answer
+//! the ordinary `NOT_IMPLEMENTED` document.
 
 use std::io::Write;
 use std::path::Path;

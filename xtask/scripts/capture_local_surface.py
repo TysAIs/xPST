@@ -1672,12 +1672,18 @@ SCENARIOS = [
     # document with no access token, a credential shape the read-only endpoint
     # cannot use — which makes the payload deterministic and keeps the fixture
     # offline. The rows that DO reach the network are masked and pinned
-    # Rust-side by `crates/xpst-cli/tests/auth_status.rs`.
+    # Rust-side by the unit tests in `crates/xpst-verify/src/identity.rs` and
+    # `crates/xpst-verify/src/live_probe.rs`.
     #
     # `HOME` is pinned to the scratch profile for the same reason `health`'s is:
     # the Python engine refreshes and re-saves the X cookie session while
     # probing, which with the runner's real HOME writes into the operator's live
     # `~/.xpst/credentials`.
+    #
+    # The credential paths are ABSOLUTE (`PROFILE/...`), not `~/.xpst/...`: the
+    # shipped `_fix_legacy_paths` rewrites a `~/.xpst/` prefix to the config
+    # directory, and the config directory here is `<profile>/.xpst`, so a
+    # relative default would point at a file the seed never wrote.
     {
         # A profile with no credentials at all: every provider short-circuits
         # before a socket opens, so the payload is the fresh-install document.
@@ -1766,6 +1772,156 @@ SCENARIOS = [
             "check_age_seconds",
             "generated_at",
             "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # A DISABLED provider that still holds a credential, and that credential
+        # is dead: the token document carries a refresh token but no access
+        # token, so `_get_service_direct` raises the shipped sentence. The
+        # collector probes the stored credential read-only (no request) and
+        # records `details.stored_credential`, which is what
+        # `credential_health.disabled_but_dead` and the `; disabled but holding
+        # a dead credential: …` clause of `summary_line` are built from.
+        #
+        # This is the row that would have caught the branch being dropped: with
+        # it missing, `disabled_but_dead` is structurally always empty.
+        "name": "auth_status_disabled_but_dead",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: false\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": '{"refresh_token": "r"}',
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # A browser-session credential: X in `cookies` mode with a cookie jar on
+        # disk. The read-only identity endpoint (`GET /2/users/me`) needs a
+        # bearer token, so the Rust engine answers `unsupported` with a sentence
+        # and sends nothing; Python probes through twikit, which fails closed on
+        # a synthetic jar.
+        #
+        # The verdict fields are masked (Python's sentence is twikit's, and on a
+        # runner that can reach X it is a live answer) and pinned Rust-side by
+        # `a_cookie_session_is_unsupported_not_a_failed_call` in
+        # `crates/xpst-verify/src/identity.rs`; every other field of the document
+        # — the other providers, quotas, key order, separators — is still
+        # compared byte for byte.
+        #
+        # The sentence reaches the document in six places (the platform entry,
+        # its three role rows, `providers` — the same object twice — and the
+        # watchdog's `needs_attention`/`entries`), so each is named rather than
+        # masking `error` at any depth, which would hide every other provider's
+        # verdict too.
+        "name": "auth_status_cookie_session",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    auth_mode: cookies\n"
+                "    cookies_file: PROFILE/credentials/x_cookies.json\n"
+            ),
+            "credentials/x_cookies.json": '{"auth_token": "parity", "ct0": "parity"}',
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "platforms.x.error",
+            "platforms.x.badge_reason",
+            "platforms.x.token_state",
+            "platforms.x.posting_error",
+            "platforms.x.roles.source.error",
+            "platforms.x.roles.video_destination.error",
+            "platforms.x.roles.analytics.error",
+            "platforms.x.role_status.source.error",
+            "platforms.x.role_status.video_destination.error",
+            "platforms.x.role_status.analytics.error",
+            "providers.x.error",
+            "providers.x.badge_reason",
+            "providers.x.token_state",
+            "providers.x.posting_error",
+            "providers.x.roles.source.error",
+            "providers.x.roles.video_destination.error",
+            "providers.x.roles.analytics.error",
+            "providers.x.role_status.source.error",
+            "providers.x.role_status.video_destination.error",
+            "providers.x.role_status.analytics.error",
+            "credential_health.needs_attention",
+            "credential_health.entries",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # Instagram in `graph_api` mode with a token and NO ig id. Python's
+        # `_graph_api_probe` targets `/me` with the token alone — the ig id is a
+        # *posting* requirement, not a status-probe one — so it reaches the
+        # network and answers `Graph API probe failed: HTTP 400` for a synthetic
+        # token, carrying `details.account_type`/`account_type_source` from
+        # config.
+        #
+        # The verdict fields are masked (Python's HTTP status is the provider's
+        # answer to a fake token) and pinned Rust-side by
+        # `graph_instagram_probes_me_without_an_ig_id` in
+        # `crates/xpst-verify/src/identity.rs`; the rest of the document is
+        # compared byte for byte.
+        "name": "auth_status_graph_without_ig_id",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  instagram:\n"
+                "    enabled: true\n"
+                "    auth_mode: graph_api\n"
+                "    graph_access_token: parity-token\n"
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "platforms.instagram.error",
+            "platforms.instagram.badge_reason",
+            "platforms.instagram.token_state",
         ],
         "compare": "stdout",
     },

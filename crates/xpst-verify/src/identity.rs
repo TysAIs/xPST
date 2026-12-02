@@ -13,8 +13,8 @@
 //! |---|---|---|
 //! | YouTube | `GET /youtube/v3/channels?part=snippet&mine=true` | 1 quota unit |
 //! | X | `GET /2/users/me` (bearer) | free |
-//! | Instagram | `GET /{ig-id}?fields=id,username` (Graph) | free |
-//! | Bluesky | `POST /xrpc/com.atlas.server.createSession` | free |
+//! | Instagram | `GET /me?fields=id` (Graph, token in the query) | free |
+//! | Bluesky | `POST /xrpc/com.atproto.server.createSession` | free |
 //! | Mastodon | `GET /api/v1/accounts/verify_credentials` | free |
 //!
 //! **What is deliberately absent.** X's cookie session and Instagram's
@@ -26,6 +26,14 @@
 //! Graph-token destinations whose identity call is a different endpoint per
 //! account type; they stay offline too.
 //!
+//! **A disabled provider is still probed.** `collect_live_auth_status_async`
+//! reads a switched-off provider's *stored* credential when its credential file
+//! exists and records the result under `details.stored_credential` — that is
+//! what `credential_health.disabled_but_dead` and the `; disabled but holding a
+//! dead credential: …` clause of `summary_line` are built from. A provider that
+//! is off today and whose credential died is the one case where enabling it
+//! later fails on the first post with nothing having warned.
+//!
 //! **Never refresh.** An expired access token is [`Verdict::Expired`] — it
 //! carries the stored expiry and the fact that a refresh token exists — and the
 //! caller decides. Refreshing here would rewrite a credential file the operator
@@ -34,7 +42,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 use xpst_auth::credentials::CredentialStore;
 use xpst_auth::Platform;
 
@@ -46,8 +54,27 @@ use crate::transport::Transport;
 /// The per-platform live-check ceiling (`LIVE_CHECK_TIMEOUT_SECONDS`).
 pub const LIVE_CHECK_TIMEOUT_SECONDS: u64 = 90;
 
-/// The Graph API version the shipped engine pins (`graph_api_url`).
-pub const GRAPH_API_VERSION: &str = "v21.0";
+/// The Graph API version the shipped engine pins
+/// (`src/xpst/utils/graph_api.py::GRAPH_API_VERSION`).
+pub const GRAPH_API_VERSION: &str = "v26.0";
+
+/// The plain Graph host (`GRAPH_API_HOST`).
+pub const GRAPH_API_HOST: &str = "https://graph.facebook.com";
+
+/// `graph_api_base()`: the Graph base URL, honouring `XPST_GRAPH_API_BASE`.
+///
+/// The override is read at call time, exactly as Python reads it, so a test or
+/// an operator can point the whole family at a mock. An empty value is unset.
+#[must_use]
+pub fn graph_api_base() -> String {
+    let override_base = std::env::var("XPST_GRAPH_API_BASE").unwrap_or_default();
+    let trimmed = override_base.trim();
+    if trimmed.is_empty() {
+        format!("{GRAPH_API_HOST}/{GRAPH_API_VERSION}")
+    } else {
+        trimmed.trim_end_matches('/').to_string()
+    }
+}
 
 /// What one platform's identity probe produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,15 +84,19 @@ pub struct IdentityProbe {
     /// The auth mode the probe actually used, when it differs from the
     /// configured one (Instagram's `graph_api` next to a `session` entry).
     pub auth_mode: Option<String>,
-    /// Non-secret facts the payload carries (`channel_name`, `username`, …).
-    pub details: Vec<(String, String)>,
-    /// The probe classification, set ONLY when a request was actually sent.
+    /// Non-secret facts the payload carries (`channel_name`, `username`,
+    /// `stored_credential`, …), in the order the shipped engine writes them.
+    pub details: Vec<(String, Json)>,
+    /// The probe classification, set ONLY when a request was actually sent and
+    /// the shipped path classifies it.
     ///
     /// A decided plan (no credential, disabled, a credential shape the endpoint
     /// cannot use) is not a probe result, so it carries no classification —
     /// which is what the shipped `PlatformHealth.details` says too: `{}` for
     /// every local short-circuit, and `probe_class` only from
-    /// `classify_probe_failure`.
+    /// `classify_probe_failure`. Instagram's Graph branch is the other
+    /// exception: `_graph_api_probe` returns its own details with no
+    /// `probe_class`, so a Graph verdict carries none either.
     pub probe_class: Option<&'static str>,
 }
 
@@ -80,7 +111,13 @@ impl IdentityProbe {
     }
 
     fn with_detail(mut self, key: &str, value: impl Into<String>) -> Self {
-        self.details.push((key.to_string(), value.into()));
+        self.details
+            .push((key.to_string(), Json::String(value.into())));
+        self
+    }
+
+    fn with_json_detail(mut self, key: &str, value: Json) -> Self {
+        self.details.push((key.to_string(), value));
         self
     }
 
@@ -136,6 +173,45 @@ pub struct CredentialInput {
     pub bluesky_identifier: Option<String>,
     /// `accounts.bluesky.service`.
     pub bluesky_service: Option<String>,
+    /// `accounts.instagram.account_type` — the last VERIFIED verdict.
+    pub account_type: String,
+    /// `accounts.instagram.account_type_source`.
+    pub account_type_source: String,
+    /// The Graph base URL ([`graph_api_base`]); empty means the pinned default.
+    pub graph_api_base: String,
+}
+
+impl CredentialInput {
+    /// The Graph base this input resolves to.
+    fn graph_base(&self) -> String {
+        if self.graph_api_base.is_empty() {
+            format!("{GRAPH_API_HOST}/{GRAPH_API_VERSION}")
+        } else {
+            self.graph_api_base.trim_end_matches('/').to_string()
+        }
+    }
+}
+
+/// Which classification a planned call uses.
+#[derive(Debug, Clone)]
+pub enum CallKind {
+    /// The generic identity ladder ([`classify`]).
+    Identity,
+    /// `_graph_api_probe`: `GET /me?fields=id`, then — when the account type is
+    /// unknown or personal and an ig id is configured — one
+    /// `GET /{ig-id}?fields=id,account_type` to learn it.
+    GraphApi {
+        /// `accounts.instagram.account_type`.
+        account_type: String,
+        /// `accounts.instagram.account_type_source`.
+        account_type_source: String,
+        /// `accounts.instagram.graph_ig_user_id`.
+        ig_user_id: Option<String>,
+        /// The access token, for the account-type follow-up.
+        token: String,
+        /// The Graph base the follow-up uses.
+        base: String,
+    },
 }
 
 /// One platform's plan: either already decided, or one request to send.
@@ -151,6 +227,11 @@ pub enum IdentityPlan {
         refreshable: bool,
         /// The auth mode the call uses.
         auth_mode: String,
+        /// How the answer classifies.
+        kind: CallKind,
+        /// The provider is disabled: the verdict stays `disabled` and the
+        /// outcome is recorded under `details.stored_credential`.
+        disabled: bool,
     },
 }
 
@@ -161,7 +242,7 @@ pub enum IdentityPlan {
 /// its key material already exists, so a status read never creates one.
 #[must_use]
 pub fn plan(platform: Platform, input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
-    match platform {
+    let inner = match platform {
         Platform::YouTube => youtube(input),
         Platform::X => x(input),
         Platform::Instagram => instagram(input),
@@ -178,10 +259,70 @@ pub fn plan(platform: Platform, input: &CredentialInput, config_dir: &Path) -> I
                 platform.as_str()
             ),
         })),
+    };
+    if input.enabled {
+        return inner;
+    }
+    // `collect_live_auth_status_async`: a disabled provider still HOLDS a
+    // credential, and that credential can die while nothing is posting there.
+    // Probe the stored one — read-only, no upload — so the health report can
+    // warn instead of reporting "disabled" and nothing else.
+    let mode = effective_mode(platform, input);
+    let holds_a_file = match platform {
+        Platform::YouTube => input.token_file.as_deref().is_some_and(Path::is_file),
+        Platform::X => input.cookies_file.as_deref().is_some_and(Path::is_file),
+        Platform::Instagram => input.session_file.as_deref().is_some_and(Path::is_file),
+        // `_PROBE_UPLOADER_CLASSES` covers exactly these three.
+        _ => false,
+    };
+    if !holds_a_file {
+        return IdentityPlan::Decided(disabled(&mode));
+    }
+    match inner {
+        IdentityPlan::Decided(probe) => IdentityPlan::Decided(disabled_holding(&mode, &probe)),
+        IdentityPlan::Call {
+            request,
+            refreshable,
+            auth_mode,
+            kind,
+            ..
+        } => IdentityPlan::Call {
+            request,
+            refreshable,
+            auth_mode,
+            kind,
+            disabled: true,
+        },
     }
 }
 
-/// Execute a plan, at most one request.
+/// `_auth_mode_for`: the mode the shipped engine reports for a platform.
+fn effective_mode(platform: Platform, input: &CredentialInput) -> String {
+    match platform {
+        Platform::YouTube => "oauth".to_string(),
+        Platform::X => {
+            if input.auth_mode == "api_v2" {
+                "api_v2".to_string()
+            } else {
+                "cookies".to_string()
+            }
+        }
+        Platform::Instagram => {
+            if input.auth_mode == "graph_api" && has_text(&input.graph_access_token) {
+                "graph_api".to_string()
+            } else {
+                "session".to_string()
+            }
+        }
+        Platform::Bluesky => "app_password".to_string(),
+        Platform::TikTok => "source_only".to_string(),
+        Platform::Threads | Platform::Facebook | Platform::Messenger => "oauth".to_string(),
+        Platform::Local => "local".to_string(),
+        Platform::Rumble => "api_key".to_string(),
+    }
+}
+
+/// Execute a plan, at most one request (plus Instagram's account-type follow-up).
 #[must_use]
 pub fn execute(plan: IdentityPlan, transport: &dyn Transport, timeout: Duration) -> IdentityProbe {
     match plan {
@@ -190,27 +331,239 @@ pub fn execute(plan: IdentityPlan, transport: &dyn Transport, timeout: Duration)
             request,
             refreshable,
             auth_mode,
+            kind,
+            disabled,
         } => {
             let attempt = transport.send(&request, timeout);
-            let verdict = classify(&attempt, Context::new(request.platform, refreshable));
-            let class = match &verdict {
-                Verdict::Authenticated { .. } => "ok",
-                Verdict::Expired { .. } | Verdict::Rejected { .. } => "invalid_credentials",
-                // A rate limit, a 5xx, a timeout or a lost connection proves
-                // nothing about the credential: the probe is unverified.
-                Verdict::Network { .. } => "unverified",
-                Verdict::NoCredential { .. } | Verdict::Unsupported { .. } => "unverified",
+            let probe = match kind {
+                CallKind::Identity => identity_outcome(&attempt, &request, refreshable, &auth_mode),
+                CallKind::GraphApi {
+                    account_type,
+                    account_type_source,
+                    ig_user_id,
+                    token,
+                    base,
+                } => graph_outcome(
+                    &attempt,
+                    &auth_mode,
+                    &GraphFacts {
+                        account_type,
+                        account_type_source,
+                        ig_user_id,
+                        token,
+                        base,
+                    },
+                    transport,
+                    timeout,
+                ),
             };
-            let mut probe = IdentityProbe::new(verdict)
-                .with_auth_mode(&auth_mode)
-                .with_probe_class(class);
-            if let Attempt::Status { body, .. } = &attempt {
-                if let Some(label) = request.platform.label_from_body(body) {
-                    probe = probe.with_detail(label_key(request.platform), label);
+            if disabled {
+                disabled_holding(&auth_mode, &probe)
+            } else {
+                probe
+            }
+        }
+    }
+}
+
+/// The generic ladder: one status line, one verdict.
+fn identity_outcome(
+    attempt: &Attempt,
+    request: &Request,
+    refreshable: bool,
+    auth_mode: &str,
+) -> IdentityProbe {
+    let verdict = classify(attempt, Context::new(request.platform, refreshable));
+    let class = match &verdict {
+        Verdict::Authenticated { .. } => "ok",
+        Verdict::Expired { .. } | Verdict::Rejected { .. } => "invalid_credentials",
+        // A rate limit, a 5xx, a timeout or a lost connection proves nothing
+        // about the credential: the probe is unverified.
+        Verdict::Network { .. } => "unverified",
+        Verdict::NoCredential { .. } | Verdict::Unsupported { .. } => "unverified",
+    };
+    let mut probe = IdentityProbe::new(verdict)
+        .with_auth_mode(auth_mode)
+        .with_probe_class(class);
+    if let Attempt::Status { body, .. } = attempt {
+        if let Some(label) = request.platform.label_from_body(body) {
+            probe = probe.with_detail(label_key(request.platform), label);
+        }
+    }
+    probe
+}
+
+/// The facts Instagram's Graph branch needs after the first answer.
+struct GraphFacts {
+    account_type: String,
+    account_type_source: String,
+    ig_user_id: Option<String>,
+    token: String,
+    base: String,
+}
+
+/// `_graph_api_probe` + the account-type follow-up.
+///
+/// The shipped branch carries `details.account_type` / `account_type_source`
+/// from config on EVERY outcome (a failure included), and re-probes the type
+/// when it is missing or `personal` and an ig id is configured.
+fn graph_outcome(
+    attempt: &Attempt,
+    auth_mode: &str,
+    facts: &GraphFacts,
+    transport: &dyn Transport,
+    timeout: Duration,
+) -> IdentityProbe {
+    let mut details: Vec<(String, Json)> = Vec::new();
+    let verdict = match attempt {
+        Attempt::Status { code, body } if (200..=299).contains(code) => {
+            let data: Json = serde_json::from_str(body).unwrap_or(Json::Null);
+            let id = data
+                .get("id")
+                .map(|value| match value {
+                    Json::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            details.push(("graph_user_id".to_string(), Json::String(id)));
+            Verdict::Authenticated { label: None }
+        }
+        Attempt::Status { code, .. } => Verdict::Rejected {
+            detail: format!("Graph API probe failed: HTTP {code}"),
+        },
+        Attempt::Timeout { millis } => Verdict::Rejected {
+            detail: format!("Graph API probe failed: no reply within {millis} ms"),
+        },
+        Attempt::Transport { detail } => Verdict::Rejected {
+            detail: format!("Graph API probe failed: {detail}"),
+        },
+        Attempt::NoCredential { detail } | Attempt::Unsupported { detail } => Verdict::Rejected {
+            detail: format!("Graph API probe failed: {detail}"),
+        },
+    };
+    let mut account_type = facts.account_type.clone();
+    let mut account_type_source = facts.account_type_source.clone();
+    // `details.setdefault(...)`: the stored verdict always rides.
+    if let Some(ig_id) = facts
+        .ig_user_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        if account_type.is_empty() || account_type == "personal" {
+            if let Some(finding) =
+                detect_account_type(&facts.base, ig_id, &facts.token, transport, timeout)
+            {
+                if finding.account_type != "unknown" {
+                    account_type = finding.account_type;
+                    account_type_source = finding.source;
                 }
             }
-            probe
         }
+    }
+    details.push(("account_type".to_string(), Json::String(account_type)));
+    details.push((
+        "account_type_source".to_string(),
+        Json::String(account_type_source),
+    ));
+    IdentityProbe {
+        verdict,
+        auth_mode: Some(auth_mode.to_string()),
+        details,
+        // `_graph_api_probe` returns its own details with no `probe_class`.
+        probe_class: None,
+    }
+}
+
+/// One account-type verdict (`AccountTypeFinding`).
+struct AccountTypeFinding {
+    account_type: String,
+    source: String,
+}
+
+/// `detect_graph_account_type`: one read-only `GET /{ig-id}?fields=id,account_type`.
+///
+/// A transport failure answers `unknown` — never `personal`, which would tell a
+/// healthy account to switch type.
+fn detect_account_type(
+    base: &str,
+    ig_user_id: &str,
+    token: &str,
+    transport: &dyn Transport,
+    timeout: Duration,
+) -> Option<AccountTypeFinding> {
+    if ig_user_id.is_empty() || token.is_empty() {
+        return None;
+    }
+    let request = Request::query_get(
+        crate::platform::Platform::Instagram,
+        format!("{base}/{ig_user_id}"),
+        vec![
+            ("fields", Secret::new("id,account_type")),
+            ("access_token", Secret::new(token)),
+        ],
+    );
+    match transport.send(&request, timeout) {
+        Attempt::Status { body, .. } => {
+            let payload: Json = serde_json::from_str(&body).unwrap_or(Json::Null);
+            Some(classify_graph_payload(&payload))
+        }
+        _ => None,
+    }
+}
+
+/// `classify_graph_payload`: the verdict ladder, in order.
+fn classify_graph_payload(payload: &Json) -> AccountTypeFinding {
+    let raw = payload.get("account_type").and_then(Json::as_str);
+    if let Some(raw) = raw.map(str::trim).filter(|text| !text.is_empty()) {
+        let value = raw.to_uppercase();
+        let account_type = match value.as_str() {
+            "BUSINESS" => "business",
+            "CREATOR" | "MEDIA_CREATOR" => "creator",
+            "PERSONAL" => "personal",
+            _ => {
+                return AccountTypeFinding {
+                    account_type: "unknown".to_string(),
+                    source: "unknown:unrecognised_field_value".to_string(),
+                }
+            }
+        };
+        return AccountTypeFinding {
+            account_type: account_type.to_string(),
+            source: "graph_field".to_string(),
+        };
+    }
+    let message = match payload.get("error") {
+        Some(Json::Object(inner)) => inner
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        Some(Json::String(text)) => text.clone(),
+        _ => String::new(),
+    };
+    let lowered = message.to_lowercase();
+    const PERSONAL_REFUSAL_MARKERS: [&str; 2] = [
+        "account type is not business or creator",
+        "switched to a personal account",
+    ];
+    if PERSONAL_REFUSAL_MARKERS
+        .iter()
+        .any(|marker| lowered.contains(marker))
+    {
+        return AccountTypeFinding {
+            account_type: "personal".to_string(),
+            source: "graph_error".to_string(),
+        };
+    }
+    let reason = if message.is_empty() {
+        "no_account_type_field"
+    } else {
+        "error_payload_without_personal_marker"
+    };
+    AccountTypeFinding {
+        account_type: "unknown".to_string(),
+        source: format!("unknown:{reason}"),
     }
 }
 
@@ -235,9 +588,6 @@ fn label_key(platform: crate::platform::Platform) -> &'static str {
 /// The token document is the credential. A missing or unusable one is decided
 /// locally with the shipped sentence, so an unconfigured profile makes no call.
 fn youtube(input: &CredentialInput) -> IdentityPlan {
-    if !input.enabled {
-        return IdentityPlan::Decided(disabled("oauth"));
-    }
     let Some(path) = input.token_file.as_deref() else {
         return IdentityPlan::Decided(no_credential(
             "oauth",
@@ -284,6 +634,8 @@ fn youtube(input: &CredentialInput) -> IdentityPlan {
         ),
         refreshable,
         auth_mode: "oauth".to_string(),
+        kind: CallKind::Identity,
+        disabled: false,
     }
 }
 
@@ -294,14 +646,7 @@ fn youtube(input: &CredentialInput) -> IdentityPlan {
 /// `XUploader.check_health()`: a bearer token answers `GET /2/users/me`; a
 /// cookie session cannot, so it is `unsupported` rather than a failed call.
 fn x(input: &CredentialInput) -> IdentityPlan {
-    let mode = if input.auth_mode == "api_v2" {
-        "api_v2"
-    } else {
-        "cookies"
-    };
-    if !input.enabled {
-        return IdentityPlan::Decided(disabled(mode));
-    }
+    let mode = effective_mode(Platform::X, input);
     if let Some(token) = input
         .bearer_token
         .as_deref()
@@ -316,6 +661,8 @@ fn x(input: &CredentialInput) -> IdentityPlan {
             ),
             refreshable: false,
             auth_mode: "api_v2".to_string(),
+            kind: CallKind::Identity,
+            disabled: false,
         };
     }
     if input.auth_mode == "api_v2" {
@@ -336,11 +683,11 @@ fn x(input: &CredentialInput) -> IdentityPlan {
                          GET /2/users/me needs a bearer token, so no request was sent"
                     .to_string(),
             })
-            .with_auth_mode("cookies"),
+            .with_auth_mode(&mode),
         );
     }
     IdentityPlan::Decided(no_credential(
-        "cookies",
+        &mode,
         "X cookies not found. Run: xpst auth x",
     ))
 }
@@ -349,51 +696,57 @@ fn x(input: &CredentialInput) -> IdentityPlan {
 // Instagram
 // ---------------------------------------------------------------------------
 
-/// `InstagramUploader.check_health()`: a Graph token answers
-/// `GET /{ig-id}?fields=id,username`; an instagrapi session cannot.
+/// `InstagramUploader.check_health()`: a Graph token answers `GET /me`; an
+/// instagrapi session cannot.
+///
+/// The branch is chosen by the CONFIGURED `auth_mode`, exactly as the shipped
+/// `check_health()` does — `graph_ig_user_id` is a *posting* requirement, not a
+/// status-probe one, so a token that can read `/me` but not the ig node still
+/// gets a real verdict.
 fn instagram(input: &CredentialInput) -> IdentityPlan {
-    let graph_token = input
-        .graph_access_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|token| !token.is_empty());
-    let ig_id = input
-        .graph_ig_user_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
-    // `_auth_mode_for`: graph_api only when the mode is selected AND a token is
-    // actually present; otherwise the session path is what would really be used.
-    let effective = if input.auth_mode == "graph_api" && graph_token.is_some() {
-        "graph_api"
-    } else {
-        "session"
-    };
-    if !input.enabled {
-        return IdentityPlan::Decided(disabled(effective));
-    }
+    let effective = effective_mode(Platform::Instagram, input);
     if input.auth_mode == "graph_api" {
-        return match (graph_token, ig_id) {
-            (Some(token), Some(id)) => IdentityPlan::Call {
-                request: Request::bearer(
-                    crate::platform::Platform::Instagram,
-                    format!(
-                        "https://graph.facebook.com/{GRAPH_API_VERSION}/{id}?fields=id,username"
-                    ),
-                    Secret::new(token),
-                ),
-                refreshable: false,
-                auth_mode: "graph_api".to_string(),
-            },
-            _ => IdentityPlan::Decided(
+        let token = input
+            .graph_access_token
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        if token.is_empty() {
+            // `_auth_mode_for` answers `session` when no token exists, so the
+            // collector does NOT take its `graph_api` branch and falls through
+            // to the uploader — whose Graph path requires BOTH the token and the
+            // ig id, and answers this sentence locally.
+            return IdentityPlan::Decided(
                 no_credential(
-                    effective,
+                    &effective,
                     "IG_GRAPH_API_NOT_CONFIGURED: graph_access_token and graph_ig_user_id are \
                      required",
                 )
                 .with_detail("auth_mode", "graph_api")
                 .with_detail("probe", "graph_api"),
+            );
+        }
+        let base = input.graph_base();
+        return IdentityPlan::Call {
+            request: Request::query_get(
+                crate::platform::Platform::Instagram,
+                format!("{base}/me"),
+                vec![
+                    ("fields", Secret::new("id")),
+                    ("access_token", Secret::new(token.clone())),
+                ],
             ),
+            refreshable: false,
+            auth_mode: "graph_api".to_string(),
+            kind: CallKind::GraphApi {
+                account_type: input.account_type.clone(),
+                account_type_source: input.account_type_source.clone(),
+                ig_user_id: input.graph_ig_user_id.clone(),
+                token,
+                base,
+            },
+            disabled: false,
         };
     }
     if input.session_file.as_deref().is_some_and(Path::exists) {
@@ -403,11 +756,11 @@ fn instagram(input: &CredentialInput) -> IdentityPlan {
                          the read-only Graph identity call cannot use it"
                     .to_string(),
             })
-            .with_auth_mode(effective),
+            .with_auth_mode(&effective),
         );
     }
     IdentityPlan::Decided(no_credential(
-        effective,
+        &effective,
         "Instagram session file not found. Run: xpst auth instagram",
     ))
 }
@@ -419,9 +772,6 @@ fn instagram(input: &CredentialInput) -> IdentityPlan {
 /// `BlueskyUploader.check_health()`: a cached session JWT is a bearer token; an
 /// app password is not, so the identity call is `createSession`.
 fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
-    if !input.enabled {
-        return IdentityPlan::Decided(disabled("app_password"));
-    }
     let Some(identifier) = input
         .bluesky_identifier
         .as_deref()
@@ -458,6 +808,8 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
                 ),
                 refreshable: false,
                 auth_mode: "app_password".to_string(),
+                kind: CallKind::Identity,
+                disabled: false,
             };
         }
     }
@@ -486,6 +838,8 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
         ),
         refreshable: false,
         auth_mode: "app_password".to_string(),
+        kind: CallKind::Identity,
+        disabled: false,
     }
 }
 
@@ -493,11 +847,38 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
 // helpers
 // ---------------------------------------------------------------------------
 
+fn has_text(value: &Option<String>) -> bool {
+    value
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|text| !text.is_empty())
+}
+
 fn disabled(auth_mode: &str) -> IdentityProbe {
     IdentityProbe::new(Verdict::Rejected {
         detail: "disabled".to_string(),
     })
     .with_auth_mode(auth_mode)
+}
+
+/// A disabled provider whose stored credential was probed.
+///
+/// The verdict stays `disabled` — nothing is posting there today — and the
+/// probe's own outcome rides under `details.stored_credential`, which is what
+/// `credential_health` reads to name a provider that is off AND dead.
+fn disabled_holding(auth_mode: &str, probe: &IdentityProbe) -> IdentityProbe {
+    let mut stored = Map::new();
+    stored.insert("checked".to_string(), Json::Bool(true));
+    stored.insert("alive".to_string(), Json::Bool(probe.authenticated()));
+    stored.insert(
+        "error".to_string(),
+        probe.error().map_or(Json::Null, Json::String),
+    );
+    stored.insert(
+        "probe".to_string(),
+        Json::String("check_health".to_string()),
+    );
+    disabled(auth_mode).with_json_detail("stored_credential", Json::Object(stored))
 }
 
 fn no_credential(auth_mode: &str, detail: &str) -> IdentityProbe {
@@ -519,12 +900,54 @@ pub fn method_of(plan: &IdentityPlan) -> Option<Method> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
 
     fn input() -> CredentialInput {
         CredentialInput {
             enabled: true,
             ..CredentialInput::default()
         }
+    }
+
+    /// A transport that answers from a script and records what it was asked.
+    #[derive(Default)]
+    struct Scripted {
+        requests: Mutex<Vec<String>>,
+        script: Mutex<VecDeque<Attempt>>,
+    }
+
+    impl Scripted {
+        fn new(steps: Vec<Attempt>) -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                script: Mutex::new(steps.into()),
+            }
+        }
+
+        fn urls(&self) -> Vec<String> {
+            self.requests.lock().expect("lock").clone()
+        }
+    }
+
+    impl Transport for Scripted {
+        fn send(&self, request: &Request, _timeout: Duration) -> Attempt {
+            self.requests
+                .lock()
+                .expect("lock")
+                .push(request.url.clone());
+            self.script
+                .lock()
+                .expect("lock")
+                .pop_front()
+                .unwrap_or(Attempt::Transport {
+                    detail: "no scripted answer".to_string(),
+                })
+        }
+    }
+
+    fn run(plan: IdentityPlan, transport: &dyn Transport) -> IdentityProbe {
+        execute(plan, transport, Duration::from_secs(1))
     }
 
     #[test]
@@ -566,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_platform_never_plans_a_call() {
+    fn a_disabled_platform_without_a_credential_file_never_plans_a_call() {
         let mut facts = input();
         facts.enabled = false;
         facts.bearer_token = Some("token-value".to_string());
@@ -576,24 +999,193 @@ mod tests {
         ));
     }
 
+    /// The reviewer's blocking 1: a disabled provider holding a dead credential
+    /// must report `details.stored_credential`, not a bare `disabled`.
     #[test]
-    fn graph_instagram_needs_both_the_token_and_the_id() {
-        let mut facts = input();
-        facts.auth_mode = "graph_api".to_string();
-        facts.graph_access_token = Some("token".to_string());
-        assert!(matches!(
-            plan(Platform::Instagram, &facts, Path::new("/nonexistent")),
-            IdentityPlan::Decided(_)
-        ));
-        facts.graph_ig_user_id = Some("17841400000000000".to_string());
+    fn a_disabled_provider_probes_its_stored_credential() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token = dir.path().join("youtube_token.json");
+        std::fs::write(&token, r#"{"refresh_token": "r"}"#).expect("write token");
+        let facts = CredentialInput {
+            enabled: false,
+            token_file: Some(token),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![]);
+        let probe = run(plan(Platform::YouTube, &facts, dir.path()), &transport);
+        assert_eq!(probe.verdict.detail(), "disabled");
+        assert_eq!(probe.auth_mode.as_deref(), Some("oauth"));
+        let stored = probe
+            .details
+            .iter()
+            .find(|(key, _)| key == "stored_credential")
+            .map(|(_, value)| value)
+            .expect("stored_credential");
+        assert_eq!(stored["checked"], Json::Bool(true));
+        assert_eq!(stored["alive"], Json::Bool(false));
         assert_eq!(
-            method_of(&plan(
-                Platform::Instagram,
-                &facts,
-                Path::new("/nonexistent")
-            )),
-            Some(Method::Get)
+            stored["error"],
+            Json::String("YouTube credentials expired or invalid. Run: xpst auth youtube".into())
         );
+        assert_eq!(stored["probe"], Json::String("check_health".into()));
+        // The credential was decided locally: no request.
+        assert!(transport.urls().is_empty());
+    }
+
+    /// A disabled provider whose stored credential is ALIVE reports `alive:
+    /// true` and a null error — the shape `credential_health` reads as "off but
+    /// fine".
+    #[test]
+    fn a_disabled_provider_with_a_live_credential_reports_alive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token = dir.path().join("youtube_token.json");
+        std::fs::write(&token, r#"{"token": "access"}"#).expect("write token");
+        let facts = CredentialInput {
+            enabled: false,
+            token_file: Some(token),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 200,
+            body: r#"{"items":[{"id":"UC1","snippet":{"title":"Channel"}}]}"#.to_string(),
+        }]);
+        let probe = run(plan(Platform::YouTube, &facts, dir.path()), &transport);
+        assert_eq!(probe.verdict.detail(), "disabled");
+        let stored = probe
+            .details
+            .iter()
+            .find(|(key, _)| key == "stored_credential")
+            .map(|(_, value)| value)
+            .expect("stored_credential");
+        assert_eq!(stored["alive"], Json::Bool(true));
+        assert_eq!(stored["error"], Json::Null);
+        assert_eq!(transport.urls().len(), 1);
+    }
+
+    /// The reviewer's blocking 3: a Graph token with no ig id probes `/me` and
+    /// carries the account type, instead of answering NOT_CONFIGURED locally.
+    #[test]
+    fn graph_instagram_probes_me_without_an_ig_id() {
+        let facts = CredentialInput {
+            enabled: true,
+            auth_mode: "graph_api".to_string(),
+            graph_access_token: Some("token".to_string()),
+            graph_api_base: "https://graph.example.test/v26.0".to_string(),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 400,
+            body: r#"{"error":{"message":"bad token"}}"#.to_string(),
+        }]);
+        let probe = run(
+            plan(Platform::Instagram, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        assert_eq!(
+            transport.urls(),
+            vec!["https://graph.example.test/v26.0/me"]
+        );
+        assert_eq!(
+            probe.error().as_deref(),
+            Some("Graph API probe failed: HTTP 400")
+        );
+        assert_eq!(probe.auth_mode.as_deref(), Some("graph_api"));
+        // `_graph_api_probe` carries no probe_class.
+        assert_eq!(probe.probe_class, None);
+        let details: Map<String, Json> = probe.details.iter().cloned().collect();
+        assert_eq!(details["account_type"], Json::String(String::new()));
+        assert_eq!(details["account_type_source"], Json::String(String::new()));
+    }
+
+    /// A 200 answers `graph_user_id` and the stored account type.
+    #[test]
+    fn graph_instagram_reports_the_user_id_and_the_stored_type() {
+        let facts = CredentialInput {
+            enabled: true,
+            auth_mode: "graph_api".to_string(),
+            graph_access_token: Some("token".to_string()),
+            account_type: "creator".to_string(),
+            account_type_source: "graph_field".to_string(),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 200,
+            body: r#"{"id":"17841400000000000"}"#.to_string(),
+        }]);
+        let probe = run(
+            plan(Platform::Instagram, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        assert!(probe.authenticated());
+        let details: Map<String, Json> = probe.details.iter().cloned().collect();
+        assert_eq!(
+            details["graph_user_id"],
+            Json::String("17841400000000000".into())
+        );
+        assert_eq!(details["account_type"], Json::String("creator".into()));
+        assert_eq!(
+            details["account_type_source"],
+            Json::String("graph_field".into())
+        );
+    }
+
+    /// An unknown account type with an ig id configured costs a second request
+    /// and reports what Meta says.
+    #[test]
+    fn graph_instagram_reprobes_the_account_type_when_it_is_unknown() {
+        let facts = CredentialInput {
+            enabled: true,
+            auth_mode: "graph_api".to_string(),
+            graph_access_token: Some("token".to_string()),
+            graph_ig_user_id: Some("17841400000000000".to_string()),
+            graph_api_base: "https://graph.example.test/v26.0".to_string(),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![
+            Attempt::Status {
+                code: 200,
+                body: r#"{"id":"17841400000000000"}"#.to_string(),
+            },
+            Attempt::Status {
+                code: 200,
+                body: r#"{"id":"17841400000000000","account_type":"MEDIA_CREATOR"}"#.to_string(),
+            },
+        ]);
+        let probe = run(
+            plan(Platform::Instagram, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        assert_eq!(
+            transport.urls(),
+            vec![
+                "https://graph.example.test/v26.0/me",
+                "https://graph.example.test/v26.0/17841400000000000",
+            ]
+        );
+        let details: Map<String, Json> = probe.details.iter().cloned().collect();
+        assert_eq!(details["account_type"], Json::String("creator".into()));
+        assert_eq!(
+            details["account_type_source"],
+            Json::String("graph_field".into())
+        );
+    }
+
+    /// A personal account is re-probed too, and Meta's refusal text decides it.
+    #[test]
+    fn a_personal_refusal_classifies_as_personal() {
+        let finding = classify_graph_payload(&serde_json::json!({
+            "error": {"message": "The account type is not business or creator."}
+        }));
+        assert_eq!(finding.account_type, "personal");
+        assert_eq!(finding.source, "graph_error");
+        let unknown = classify_graph_payload(&serde_json::json!({"error": {"message": "nope"}}));
+        assert_eq!(unknown.account_type, "unknown");
+        assert_eq!(
+            unknown.source,
+            "unknown:error_payload_without_personal_marker"
+        );
+        let missing = classify_graph_payload(&serde_json::json!({}));
+        assert_eq!(missing.source, "unknown:no_account_type_field");
     }
 
     #[test]
