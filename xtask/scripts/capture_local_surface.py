@@ -1663,6 +1663,112 @@ SCENARIOS = [
         ],
         "compare": "stdout",
     },
+    # ── the live authentication report (t_8ee50522) ───────────────────────
+    #
+    # `auth status --json` is the first command in the Rust engine that opens a
+    # socket: one identity request per platform, no retries, no token refresh.
+    # Every scenario below is chosen so the PYTHON engine reaches its verdict
+    # WITHOUT a request — a missing credential, a disabled account, a token
+    # document with no access token, a credential shape the read-only endpoint
+    # cannot use — which makes the payload deterministic and keeps the fixture
+    # offline. The rows that DO reach the network are masked and pinned
+    # Rust-side by `crates/xpst-cli/tests/auth_status.rs`.
+    #
+    # `HOME` is pinned to the scratch profile for the same reason `health`'s is:
+    # the Python engine refreshes and re-saves the X cookie session while
+    # probing, which with the runner's real HOME writes into the operator's live
+    # `~/.xpst/credentials`.
+    {
+        # A profile with no credentials at all: every provider short-circuits
+        # before a socket opens, so the payload is the fresh-install document.
+        # `yt-dlp` is pinned because TikTok's source check reports its resolved
+        # path, which is a property of the host otherwise.
+        "name": "auth_status_no_credentials",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": "version: 4\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # One platform configured (X in its official API v2 mode, with no
+        # bearer token) and one disabled (Instagram). The v2 branch answers
+        # `X_API_V2_NOT_CONFIGURED` locally, so no request is made and the
+        # verdict is the shipped sentence.
+        "name": "auth_status_one_platform_configured",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    auth_mode: api_v2\n"
+                "  instagram:\n"
+                "    enabled: false\n"
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # A platform whose probe FAILS: a stored YouTube token document that
+        # carries a refresh token but no access token. The Python engine loads
+        # it, finds it unusable and answers `YouTube credentials expired or
+        # invalid` — locally, with no request — and the badge derives
+        # `expiring` from the refresh token it does hold.
+        "name": "auth_status_probe_fails",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": '{"refresh_token": "r"}',
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
     {
         "name": "kb_course_empty",
         "argv": ["kb", "course", "--json"],

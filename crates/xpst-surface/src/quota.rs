@@ -135,6 +135,14 @@ impl PlatformQuota {
         }
         Some((self.daily_limit - self.used_today).max(0))
     }
+
+    /// `remaining_this_hour()`: `None` when there is no hourly cap.
+    pub fn remaining_this_hour(&mut self, now: &jiff::ZonedDateTime) -> Option<i64> {
+        self.hourly_limit?;
+        self.check_reset(now);
+        self.hourly_limit
+            .map(|limit| (limit - self.used_this_hour).max(0))
+    }
 }
 
 /// `datetime.fromisoformat` for the naive stamps the ledger carries.
@@ -184,6 +192,18 @@ impl Quotas {
     #[must_use]
     pub fn get(&self, platform: &str) -> Option<&PlatformQuota> {
         self.rows.iter().find(|row| row.platform == platform)
+    }
+
+    /// `QuotaManager.get_remaining(platform)`: the daily figure, or `None`.
+    ///
+    /// `None` covers both "no row for this platform" and "no daily cap", which
+    /// is what the shipped `get_remaining(...).get("daily", "N/A")` collapses
+    /// into the payload's `null`.
+    pub fn remaining_today(&mut self, platform: &str, now: &jiff::ZonedDateTime) -> Option<i64> {
+        self.rows
+            .iter_mut()
+            .find(|row| row.platform == platform)
+            .and_then(|row| row.remaining_today(now))
     }
 
     fn get_mut(&mut self, platform: &str) -> Option<&mut PlatformQuota> {

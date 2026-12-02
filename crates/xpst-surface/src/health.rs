@@ -109,10 +109,20 @@ pub fn build_with_ytdlp(
     //    source for its own verdict, and merges the persisted fetch-failure
     //    record so a source whose probe passes but whose pipeline is dead does
     //    not read green (issue #296).
-    payload.insert("sources".to_string(), sources(view, dir, ytdlp_path));
+    payload.insert(
+        "sources".to_string(),
+        sources(view, dir, ytdlp_path.clone()),
+    );
 
     // 2. Platforms: the canonical collector, projected onto the health fields.
-    payload.insert("platforms".to_string(), platforms(view, dir, now));
+    //    The caller's `ytdlp_path` is threaded through: `platforms` used to
+    //    re-resolve it from the process environment, which made the block a
+    //    property of the host even when the caller had pinned one — and raced
+    //    `ytdlp`'s own resolver test, which mutates that environment.
+    payload.insert(
+        "platforms".to_string(),
+        platforms(view, dir, now, ytdlp_path.clone()),
+    );
 
     // 3. Circuit breakers. `CircuitBreakerManager()` is constructed empty and
     //    nothing in a one-shot CLI run records a failure, so the shipped
@@ -347,12 +357,9 @@ fn state_source_health(dir: &Path) -> BTreeMap<String, Value> {
 }
 
 /// The `platforms` block: `platform_health_entries(collect_live_auth_status())`.
-fn platforms(view: &ConfigView, dir: &Path, now: f64) -> Value {
+fn platforms(view: &ConfigView, dir: &Path, now: f64, ytdlp_path: Option<String>) -> Value {
     let facts = provider_facts(view, dir);
-    let probe = OfflineProbe {
-        ytdlp_path: resolve_ytdlp_path(),
-        now,
-    };
+    let probe = OfflineProbe { ytdlp_path, now };
     let mut probes = probe.collect(&facts);
 
     // `collect_live_auth_status_async` copies the credential file's age onto the

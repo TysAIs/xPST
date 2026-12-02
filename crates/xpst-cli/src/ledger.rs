@@ -537,11 +537,20 @@ pub const DEVIATIONS: &[&str] = &[
      exits 1 where Python would fetch a pinned static build. A binary that already resolves is \
      reported and never downloaded in both engines, which is the branch the fixture pins (the \
      missing branch cannot be captured on a host that has ffmpeg, so it is covered by a unit test).",
-    "`auth` stays a `stub` row although two of its branches are ported: `auth api-token` (read or \
-     rotate the dashboard token in the credential store) and the unknown-platform refusal. The \
-     command's default invocation is `auth status`, which probes every platform \
-     (`collect_live_auth_status`), so the row cannot honestly say `implemented`; `dispatch` answers \
-     the local branches and falls through to `NOT_IMPLEMENTED` for the rest.",
+    "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
+     (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
+     browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
+     opens a socket: one identity request per platform, no retries, no token refresh. Three \
+     divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
+     endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
+     `unsupported` with a sentence saying so, where Python probes it through the library that owns \
+     the session; the verdict is honest either way, and the fixture masks those two rows. (2) A \
+     provider with no identity endpoint in this slice (Threads, Facebook, Messenger, TikTok's \
+     posting half) keeps the `unverified` placeholder rather than a guessed verdict. (3) Rumble is \
+     reported by the MCP tool and not by the CLI, exactly as the shipped pair behaves: the CLI \
+     iterates a hardcoded list that omits it, the tool iterates `PLATFORM_ORDER` plus whatever the \
+     collector produced. `--refresh` runs the ported bounded refresh job before probing, so the \
+     report is the same document Python produces.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \

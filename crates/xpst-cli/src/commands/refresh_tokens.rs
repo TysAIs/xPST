@@ -211,7 +211,7 @@ fn write_0600(path: &Path, text: &str) -> std::io::Result<()> {
 /// sentence, so an unconfigured profile produces the same report without a
 /// request. The request itself is a single POST to the documented endpoint; a
 /// non-2xx is the driver's failure, which the caller redacts and retries.
-fn refresh_one(
+pub(crate) fn refresh_one(
     platform: Platform,
     view: &config_view::ConfigView,
     dir: &Path,

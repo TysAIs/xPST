@@ -3955,6 +3955,7 @@ dependencies = [
  "xpst-state",
  "xpst-store",
  "xpst-surface",
+ "xpst-verify",
 ]
 
 [[package]]
@@ -4004,6 +4005,7 @@ dependencies = [
  "xpst-state",
  "xpst-store",
  "xpst-surface",
+ "xpst-verify",
 ]
 
 [[package]]

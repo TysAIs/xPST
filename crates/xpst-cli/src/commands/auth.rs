@@ -56,8 +56,13 @@ pub fn dispatch_partial(
 ) -> Option<i32> {
     let platform = leaf_string(leaf, "arg:platform");
     match platform.as_deref() {
-        // `auth` and `auth status` probe every platform.
-        None | Some("status") => None,
+        // `auth` and `auth status` are the live report (`_show_auth_status`).
+        None | Some("status") => {
+            let refresh = leaf.is_some_and(|m| flag(m, "opt:refresh"));
+            Some(super::auth_status::run_with(
+                global, leaf, refresh, out, err,
+            ))
+        }
         Some("api-token") | Some("api_token") => {
             let rotate = leaf.is_some_and(|m| flag(m, "opt:rotate"));
             Some(show_api_token(global, leaf, rotate, out, err))

@@ -33,6 +33,7 @@
 pub mod auth_path_risk;
 pub mod badges;
 pub mod canonical;
+pub mod credential_health;
 pub mod credentials;
 mod facts;
 pub mod probe;
@@ -53,6 +54,9 @@ pub use badges::{
 pub use canonical::{
     build_canonical_status, posting_truth, with_posting_truth, PostingTruth, ProviderFacts,
     ProviderProbe,
+};
+pub use credential_health::{
+    build_credential_health, build_credential_health_with, ATTENTION_HORIZON_DAYS,
 };
 #[doc(hidden)]
 pub use credentials::seal_deterministic;

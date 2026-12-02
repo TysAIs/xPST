@@ -48,6 +48,10 @@ xpst-provider = { version = "1.3.0", path = "../xpst-provider", features = ["liv
 # crate owns the transport and the async runtime, so the CLI stays synchronous.
 xpst-mcp = { version = "1.3.0", path = "../xpst-mcp" }
 xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
+# `auth status` is the first command that opens a socket: the identity requests
+# and their classifier are `xpst-verify`'s (one request, no retry, no refresh),
+# and the live `ProbeSource` that feeds the canonical table lives there too.
+xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
 xpst-state.workspace = true
 xpst-store = { version = "1.3.0", path = "../xpst-store" }
 

@@ -10,6 +10,7 @@
 pub mod activity;
 pub mod analytics;
 pub mod auth_start;
+pub mod auth_status;
 pub mod best_time;
 pub mod bio;
 pub mod byo_app;

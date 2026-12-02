@@ -318,8 +318,15 @@ mod tests {
     /// it; this pins the two candidates that were missing.
     #[test]
     fn the_resolver_reaches_the_interpreters_bin() {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        // The resolver reads the PROCESS environment, so this test mutates it —
+        // and any other test in this binary that resolves `yt-dlp` (or asks an
+        // interpreter) races it. The lock is therefore the crate-wide one, not
+        // a private one: a per-test mutex serialises this test against itself
+        // and nothing else, which is how it came to fail roughly once in twenty
+        // full runs while passing in isolation.
+        let _guard = crate::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let dir = std::env::temp_dir().join(format!("xpst-ytdlp-bin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("empty-path")).unwrap();
@@ -389,9 +396,12 @@ mod tests {
     fn the_media_bin_dir_follows_the_config_dir() {
         // `set_var` is unsafe in edition 2024; this crate is edition 2021, so
         // the process environment can be driven directly. The lock keeps a
-        // sibling test from observing the half-set state.
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+        // sibling test from observing the half-set state — and it is the
+        // crate-wide one, because `the_resolver_reaches_the_interpreters_bin`
+        // writes the same variables.
+        let _guard = crate::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let saved_media = std::env::var_os("XPST_MEDIA_BIN_DIR");
         let saved_config = std::env::var_os("XPST_CONFIG_DIR");
         std::env::remove_var("XPST_MEDIA_BIN_DIR");
