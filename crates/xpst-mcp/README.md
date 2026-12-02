@@ -69,7 +69,7 @@ safe).
 | `messenger_set_rules` | writes `config.yaml` | `_handle_messenger_set_rules`: `rules or {}` (truthiness, so a truthy non-object is Python's `'<type>' object has no attribute 'items'`), `bool(args.get("auto_reply", True))`, `str()` on both sides of the map, then `config.save()` — the whole-file rewrite in `xpst_surface::config_save`, byte-compared against the shipped engine over nine profiles and 70 `XPST_*` overrides. |
 | `xpst_disconnect` | credential store, `credentials/`, `sessions/`, `config.yaml` | `disconnect_platform()`: the platform's encrypted-store keys, its library-native plaintext file and its `sessions/*<platform>*` artifacts are removed, `accounts.<platform>.enabled` flips to false and the config is saved. An unknown platform returns the failure document before anything is touched. No platform-side revoke — Python does not call one either. |
 
-Thirty-four ported, twelve stubbed. Nothing is half-implemented: a tool is
+Thirty-six ported, ten stubbed. Nothing is half-implemented: a tool is
 either answering from a real local store or saying `not_implemented` with the
 reason.
 

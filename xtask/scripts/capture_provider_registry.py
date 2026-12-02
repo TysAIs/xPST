@@ -129,7 +129,22 @@ SECTION_FIELDS: dict[str, tuple[str, ...]] = {
         "dashboard_password_hash",
         "health_check_interval",
     ),
+    # `health`'s text mode prints a `Notifications:` line from these three, so
+    # the view has to carry them; the two nested blocks below carry the targets.
+    "notifications": ("enabled", "on_success", "on_failure"),
     "rate_limits": ("youtube", "instagram", "x", "tiktok", "threads", "facebook"),
+}
+
+#: Sections whose FILE shape is nested while the dataclass is flat
+#: (`notifications.discord.webhook_url` → `NotificationConfig.discord_webhook_url`).
+#: Captured in the FILE shape, because that is what `_merge_config` reads and
+#: what the Rust view merges over the defaults; the dataclass attribute each key
+#: maps to is named so the capture cannot silently read the wrong field.
+SECTION_NESTED_FIELDS: dict[str, dict[str, dict[str, str]]] = {
+    "notifications": {
+        "discord": {"webhook_url": "discord_webhook_url"},
+        "telegram": {"bot_token": "telegram_bot_token", "chat_id": "telegram_chat_id"},
+    },
 }
 
 #: The route each destination manifest switches on, and the config that selects
@@ -218,6 +233,11 @@ def _defaults() -> dict:
                     "the Rust config view merges file sections over the dataclass defaults"
                 )
         sections[name] = {field: getattr(effective, field) for field in fields}
+        for block, nested_fields in SECTION_NESTED_FIELDS.get(name, {}).items():
+            sections[name][block] = {
+                key: getattr(effective, attribute)
+                for key, attribute in nested_fields.items()
+            }
 
     return {"provider_mode": base.provider_mode, "accounts": accounts, "sections": sections}
 

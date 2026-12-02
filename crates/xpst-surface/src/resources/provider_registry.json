@@ -221,6 +221,18 @@
     "dashboard_password_hash": "",
     "health_check_interval": 300
    },
+   "notifications": {
+    "enabled": false,
+    "on_success": true,
+    "on_failure": true,
+    "discord": {
+     "webhook_url": ""
+    },
+    "telegram": {
+     "bot_token": "",
+     "chat_id": ""
+    }
+   },
    "rate_limits": {
     "youtube": 5,
     "instagram": 5,

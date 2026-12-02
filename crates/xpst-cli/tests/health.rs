@@ -162,6 +162,42 @@ fn a_credentialed_provider_is_reported_unverified_with_a_named_reason() {
     );
 }
 
+/// The same contract for YouTube, whose credential is an OAuth token document
+/// rather than a cookie jar — the `health_probe_fails` row masks its verdict,
+/// so this is the only place the YouTube branch is pinned.
+#[test]
+fn a_credentialed_youtube_is_reported_unverified_too() {
+    let profile = Profile::new(
+        "unverified-youtube",
+        "version: 4\naccounts:\n  youtube:\n    enabled: true\n    token_file: <PROFILE>/credentials/youtube_token.json\n  x:\n    cookies_file: <PROFILE>/credentials/x_cookies.json\n  instagram:\n    session_file: <PROFILE>/credentials/instagram_session.json\n  tiktok:\n    cookies_file: <PROFILE>/credentials/tiktok_cookies.txt\n",
+        &[(
+            "credentials/youtube_token.json",
+            "{\"token\": \"parity\", \"refresh_token\": \"r\", \"expiry\": \"2027-01-01T00:00:00Z\"}",
+        )],
+    );
+    let payload = profile.build();
+    let youtube = &payload["platforms"]["youtube"];
+    assert_eq!(
+        youtube["probe_class"],
+        Value::from("unverified"),
+        "{youtube}"
+    );
+    assert_eq!(youtube["badge"], Value::from("unknown"), "{youtube}");
+    assert_eq!(youtube["token_state"], Value::from("unknown"), "{youtube}");
+    assert_eq!(youtube["can_post"], Value::from(false), "{youtube}");
+    assert_eq!(youtube["authenticated"], Value::from(false), "{youtube}");
+    let reason = youtube["probe_error"].as_str().expect("a named reason");
+    assert!(
+        reason.contains("no live transport") || reason.contains("not available in the Rust engine"),
+        "the reason must name the gap, got {reason:?}"
+    );
+    let badge_reason = youtube["badge_reason"].as_str().expect("badge reason");
+    assert!(
+        badge_reason.contains("could not verify"),
+        "a failed probe must not read as a proven expiry: {badge_reason:?}"
+    );
+}
+
 /// A provider with NO credential reports the shipped engine's own sentence.
 #[test]
 fn a_provider_with_no_credential_reports_the_shipped_error() {
