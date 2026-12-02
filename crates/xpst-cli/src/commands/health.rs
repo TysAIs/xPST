@@ -300,19 +300,25 @@ fn render_text(payload: &Value, view: &ConfigView) -> String {
     // disabled prints one dim line. The targets are the two configured
     // endpoints, in Discord-then-Telegram order, and `no targets` when neither
     // is set — the shipped sentence, not a guess.
+    //
+    // Every test here is Python TRUTHINESS, not a type check: the shipped
+    // command reads `config.notifications.enabled` (a dataclass field the file
+    // merge assigns verbatim, so `enabled: "yes"` or `enabled: 1` is truthy)
+    // and then `if config.notifications.discord_webhook_url:` — a non-empty
+    // string, or any non-zero number, names the target. `as_bool`/`as_str`
+    // would answer `disabled` / `no targets` for both, which is a different
+    // sentence from the shipped engine's.
     let notifications = view.section("notifications");
     let enabled = notifications
         .and_then(|section| section.get("enabled"))
-        .and_then(xpst_config::Value::as_bool)
-        .unwrap_or(false);
+        .is_some_and(xpst_surface::config_view::truthy);
     if enabled {
         let mut targets: Vec<&str> = Vec::new();
         if notifications
             .and_then(|section| section.get("discord"))
             .and_then(xpst_config::Value::as_mapping)
             .and_then(|block| block.get("webhook_url"))
-            .and_then(xpst_config::Value::as_str)
-            .is_some_and(|url| !url.is_empty())
+            .is_some_and(xpst_surface::config_view::truthy)
         {
             targets.push("Discord");
         }
@@ -320,8 +326,7 @@ fn render_text(payload: &Value, view: &ConfigView) -> String {
             .and_then(|section| section.get("telegram"))
             .and_then(xpst_config::Value::as_mapping)
             .and_then(|block| block.get("bot_token"))
-            .and_then(xpst_config::Value::as_str)
-            .is_some_and(|token| !token.is_empty())
+            .is_some_and(xpst_surface::config_view::truthy)
         {
             targets.push("Telegram");
         }
@@ -487,6 +492,75 @@ mod tests {
         assert!(
             text.contains("\nNotifications:\n  ✅ Enabled (no targets)\n"),
             "{text}"
+        );
+    }
+
+    /// `enabled` is read for TRUTHINESS, not for `bool`.
+    ///
+    /// `_merge_config` assigns `notif.get("enabled", …)` straight onto the
+    /// dataclass field, so a quoted `"yes"`, a `1` or a `"false"` all reach
+    /// `if config.notifications.enabled:` as themselves. Python answers
+    /// `Enabled` for the first two and `Enabled` for `"false"` as well (a
+    /// non-empty string is truthy) — verified against the shipped engine under
+    /// a TTY. A `as_bool()` read answers `disabled` for every one of them.
+    #[test]
+    fn text_mode_reads_enabled_for_truthiness_like_python() {
+        for (value, expected) in [
+            ("\"yes\"", "Enabled"),
+            ("1", "Enabled"),
+            ("\"false\"", "Enabled"),
+            ("0", "disabled"),
+            ("null", "disabled"),
+        ] {
+            let (view, dir) =
+                view_for(&format!("version: 4\nnotifications:\n  enabled: {value}\n"));
+            let payload = serde_json::json!({
+                "network": {"online": true, "detail": "online", "error": null},
+                "sessions": {},
+                "sources": {},
+                "platforms": {},
+                "circuit_breakers": {},
+                "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
+                "quotas": {},
+            });
+            let text = render_text(&payload, &view);
+            let _ = std::fs::remove_dir_all(&dir);
+            // Enabled is a two-line block (`Notifications:` then the targets);
+            // disabled is the one-line sentence.
+            let rendered = if expected == "Enabled" {
+                text.contains("\nNotifications:\n  ✅ Enabled (no targets)\n")
+            } else {
+                text.contains("\nNotifications: disabled\n")
+            };
+            assert!(
+                rendered,
+                "enabled: {value} must render `{expected}`:\n{text}"
+            );
+        }
+    }
+
+    /// The endpoint tests are truthiness too: a numeric webhook or token is a
+    /// configured target in Python (`if config.notifications.discord_webhook_url:`),
+    /// and an empty string is not.
+    #[test]
+    fn text_mode_reads_the_endpoints_for_truthiness_like_python() {
+        let (view, dir) = view_for(
+            "version: 4\nnotifications:\n  enabled: true\n  discord:\n    webhook_url: 12345\n  telegram:\n    bot_token: 999\n",
+        );
+        let payload = serde_json::json!({
+            "network": {"online": true, "detail": "online", "error": null},
+            "sessions": {},
+            "sources": {},
+            "platforms": {},
+            "circuit_breakers": {},
+            "rate_limit_cooldowns": {"active": [], "cooldowns": {}, "note": "n"},
+            "quotas": {},
+        });
+        let text = render_text(&payload, &view);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            text.contains("\nNotifications:\n  ✅ Enabled (Discord, Telegram)\n"),
+            "a numeric endpoint is a configured target in Python:\n{text}"
         );
     }
 }
