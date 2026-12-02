@@ -55,9 +55,13 @@ concludes `failure` with every job that actually ran green. Measured on `main`
 and `3.12` cancelled at `runner_name: ""` / `steps: []`; run `46609214408` had
 the same shape on one leg; run `46649134064` was 17/17 green.
 
-`.github/workflows/ci-macos-retry.yml` handles that unattended, every 30
-minutes: `scripts/ci_macos_retry.py` re-runs a concluded-`failure` run **only**
-when every non-success job is a `cancelled` macOS leg that never started. A
+`.github/workflows/ci-macos-retry.yml` handles that unattended. Its primary
+trigger is `workflow_run` on `CI` completing, so a capacity cancellation is
+recovered within minutes; a 30-minute `schedule` is the backstop (measured
+2026-12-01/02: `schedule` alone produced zero runs in six ticks, so it cannot be
+the only automatic trigger). `scripts/ci_macos_retry.py` re-runs a
+concluded-`failure` run **only** when every non-success job is a `cancelled`
+macOS leg that never started. A
 genuine failure anywhere — a failed macOS leg, a windows leg, `Licence policy`,
 the Rust engine — is skipped and named in the log, so a real defect is never
 re-run. The bound is GitHub's own `run_attempt` counter (attempt 1 original,
