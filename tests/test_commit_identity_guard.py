@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -738,3 +739,38 @@ def test_step_body_rejects_an_unreachable_head(tmp_path):
     combined = result.stdout + result.stderr
     assert result.returncode == 2, combined
     assert "::error::" in combined
+
+
+# --- The guard's own source must not carry a real address ------------------
+# The card that added this guard requires the script itself to be clean: a
+# personal-domain address in the source is the exact artifact the guard exists
+# to keep out of the repo, and it only stayed green because the checked-in
+# denylist happens not to list that domain. The docstring used to demonstrate
+# masking with a free-mail address the guard itself classifies as personal.
+# Assembled from fragments, like every other planted address in this file, so
+# this assertion does not reintroduce the literal it forbids.
+
+
+def test_guard_source_carries_no_real_address_literal():
+    """Every address-shaped literal in the guard's source must be one it accepts.
+
+    A blanket "no ``local@domain.tld`` anywhere" rule is wrong: the guard has to
+    name ``noreply@github.com`` and the ``users.noreply.github.com`` suffix to
+    classify them. The property that actually matters is that the source never
+    carries an address the guard itself would reject -- that is what the
+    docstring used to do, demonstrating masking with a free-mail address.
+    """
+    guard = _load_guard()
+    source = SCRIPT.read_text(encoding="utf-8")
+
+    literals = re.findall(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+", source)
+    assert literals, "the guard must name the identities it accepts"
+    rejected = [address for address in literals if not guard.is_allowed(address)]
+    assert rejected == [], f"the guard's own source carries personal address(es): {rejected}"
+
+    # ...and specifically not the free-mail domain that leaked.
+    assert "@" + PERSONAL_DOMAIN not in source
+    assert PERSONAL_DOMAIN not in source
+    # The masking example it does carry is a reserved documentation name.
+    assert RESERVED_EMAIL in source
+    assert "s***@e***.test" in source

@@ -138,7 +138,7 @@ def mask_address(address: str) -> str:
     """Mask an address so a public log cannot be scraped for it.
 
     Keeps the first character of the local part and of the domain's first label
-    plus the trailing labels, so ``someone@gmail.com`` becomes ``s***@g***.com``.
+    plus the trailing labels, so ``someone@example.test`` becomes ``s***@e***.test``.
     The full address and the bare domain never survive.
     """
     local, domain = _split(address)
