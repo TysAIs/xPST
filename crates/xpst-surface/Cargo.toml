@@ -25,6 +25,10 @@ xpst-limits = { version = "1.3.0", path = "../xpst-limits" }
 xpst-media = { path = "../xpst-media" }
 xpst-state = { workspace = true }
 xpst-store = { path = "../xpst-store" }
+# The credential facts the identity planner reads are `xpst-verify`'s type, and
+# both surfaces (the CLI and the MCP tool) must build them from ONE place — a
+# second copy is a second opinion about which credential exists.
+xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
 uuid = { workspace = true }
 
 [lints]

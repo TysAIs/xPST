@@ -46,7 +46,7 @@ use serde_json::{json, Value};
 const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 6;
+const EXPECTED_SCENARIOS: usize = 7;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -332,12 +332,19 @@ fn profile(name: &str, scenario: &Value) -> PathBuf {
         std::fs::write(dir.join(name), body).expect("seed file");
     }
     // Scenario-specific seed files (the `mutations` queue, the `analytics`
-    // state, the `writers` config), byte-identical to the capture script's
-    // `seed` block.
+    // state, the `writers` config, the `auth_status` credentials), byte-identical
+    // to the capture script's `seed` block. `<PROFILE>` is the one substitution:
+    // a config that must name an absolute credential path cannot carry this
+    // run's scratch directory.
     if let Some(files) = scenario.get("seed").and_then(Value::as_object) {
         for (name, body) in files {
-            std::fs::write(dir.join(name), body.as_str().unwrap_or_default())
-                .expect("seed scenario file");
+            std::fs::write(
+                dir.join(name),
+                body.as_str()
+                    .unwrap_or_default()
+                    .replace("<PROFILE>", &dir.display().to_string()),
+            )
+            .expect("seed scenario file");
         }
     }
     // The encrypted store the `writers` scenario disconnects from, written
@@ -729,6 +736,16 @@ fn the_rust_server_speaks_the_python_wire() {
                         .unwrap_or_default();
                     if !any_depth.is_empty() {
                         text = mask_keys(&text, &any_depth);
+                    }
+                    // A scenario-specific mask, applied after the tool-wide one
+                    // (the same tool serves a different document on a different
+                    // profile).
+                    let scenario_any_depth: Vec<&str> = step["scenario_mask_keys_any_depth"]
+                        .as_array()
+                        .map(|keys| keys.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    if !scenario_any_depth.is_empty() {
+                        text = mask_keys(&text, &scenario_any_depth);
                     }
                     assert_eq!(
                         text,

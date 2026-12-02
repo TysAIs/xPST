@@ -34,6 +34,9 @@ reqwest = { version = "0.13", default-features = false, features = [
     "rustls",
     "charset",
     "blocking",
+    # `RequestBuilder::query` — Meta's Graph API takes the access token as a
+    # query parameter, so the identity probe needs it.
+    "query",
 ] }
 # RFC 3339 parsing for the stored token expiry, so the report can quote it.
 jiff = { workspace = true }

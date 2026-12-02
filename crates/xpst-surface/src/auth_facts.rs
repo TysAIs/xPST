@@ -140,6 +140,68 @@ pub fn tiktok_browser_jar_exists(view: &ConfigView, dir: &Path) -> bool {
     jar.exists()
 }
 
+/// The credential facts the identity planner reads, per platform.
+///
+/// One builder for both surfaces: the CLI's `auth status` and the
+/// `xpst_auth_status` tool must not disagree about which credential exists, and
+/// a second copy is exactly how they would.
+///
+/// `token_file` falls back to the profile's own `credentials/youtube_token.json`
+/// because `accounts.youtube.token_file` defaults to that path, so a profile
+/// that never wrote the field still resolves the file the shipped engine reads.
+#[must_use]
+pub fn credential_inputs(
+    view: &ConfigView,
+    dir: &Path,
+) -> BTreeMap<Platform, xpst_verify::identity::CredentialInput> {
+    let mut inputs = BTreeMap::new();
+    for platform in Platform::ALL {
+        let name = platform.as_str();
+        let path = |field: &str| {
+            let value = view.text_or_empty(name, field);
+            if value.is_empty() {
+                None
+            } else {
+                Some(expand_home_path(&value))
+            }
+        };
+        let text = |field: &str| {
+            let value = view.text_or_empty(name, field).trim().to_string();
+            if value.is_empty() {
+                None
+            } else {
+                Some(value)
+            }
+        };
+        inputs.insert(
+            platform,
+            xpst_verify::identity::CredentialInput {
+                enabled: if platform == Platform::Local {
+                    true
+                } else {
+                    view.truthy(name, "enabled")
+                },
+                auth_mode: view.python_text(name, "auth_mode"),
+                token_file: path("token_file").or_else(|| {
+                    (platform == Platform::YouTube)
+                        .then(|| dir.join("credentials").join("youtube_token.json"))
+                }),
+                cookies_file: path("cookies_file"),
+                session_file: path("session_file"),
+                bearer_token: text("bearer_token"),
+                graph_access_token: text("graph_access_token"),
+                graph_ig_user_id: text("graph_ig_user_id"),
+                bluesky_identifier: text("identifier"),
+                bluesky_service: text("service"),
+                account_type: view.text_or_empty("instagram", "account_type"),
+                account_type_source: view.text_or_empty("instagram", "account_type_source"),
+                graph_api_base: xpst_verify::identity::graph_api_base(),
+            },
+        );
+    }
+    inputs
+}
+
 /// `parse_expiry()`: a Google-style RFC3339 expiry string → epoch seconds.
 #[must_use]
 pub fn parse_expiry(text: &str) -> Option<f64> {

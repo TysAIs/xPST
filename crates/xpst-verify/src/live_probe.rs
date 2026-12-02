@@ -89,7 +89,7 @@ impl LiveProbe<'_> {
     fn result(&self, probe: IdentityProbe) -> ProbeResult {
         let mut details = Map::new();
         for (key, value) in &probe.details {
-            details.insert(key.clone(), Value::String(value.clone()));
+            details.insert(key.clone(), value.clone());
         }
         let (authenticated, error) = match &probe.verdict {
             Verdict::Authenticated { .. } => (true, None),

@@ -22,6 +22,7 @@ questions and refuses everything else with
 | `xpst status` | The statistics payload the Python engine prints, field for field, from a read-only state load. Creates the first-run `config.yaml` the way Python does when the profile is new. |
 | `xpst schedule list` | The queue with each entry's local rendering, plus the pause marker and any `schedule.json.paused-*` snapshots, so an empty list cannot read as "paused and emptied". |
 | `xpst failures list` | The dead-letter queue: status (`open`/`resolved`), age, count and the platform's error. |
+| `xpst auth status` | The live authentication report: the credential store's keys, the canonical per-provider table with its truthful badge, quota remaining and the forward-looking credential watchdog. The verdicts come from one read-only identity request per platform (no retries, no token refresh); a disabled provider that still holds a credential is probed read-only and reported in the watchdog's `disabled_but_dead` bucket. |
 
 Everything else — 16 of the 88 leaf commands — parses its arguments exactly as the
 Python CLI does and then exits `1` with the message above. Argument errors (missing
