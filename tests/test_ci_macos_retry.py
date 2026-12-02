@@ -205,12 +205,143 @@ def test_cli_reruns_a_capacity_cancellation_and_nothing_else(monkeypatch, capsys
 
     monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: runs)
     monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: jobs_by_id[run.id])
+    monkeypatch.setattr(retry, "reread_run", lambda repo, run_id: capacity[0])
     monkeypatch.setattr(retry, "rerun_failed", lambda repo, run_id: rerun_calls.append(run_id))
 
     assert retry.main(["--repo", "owner/name"]) == 0
     assert rerun_calls == [capacity[0].id], "only the capacity-cancelled run may be re-run"
     out = capsys.readouterr().out
     assert f"re-ran {capacity[0].id}" in out
+
+
+# --- The re-read: the in-script guard against a second tick ----------------
+#
+# The workflow's `concurrency` group serialises ticks, but the script must not
+# depend on it: the docstring promises the run is re-read and re-classified
+# immediately before the re-run is issued. These pin that promise.
+
+
+def _instrument(monkeypatch, runs, jobs_by_id, fresh_by_id, rerun_calls) -> list[str]:
+    """Stub the API and record the order of the calls the script makes."""
+    order: list[str] = []
+
+    def list_runs(*a, **k):
+        order.append("list")
+        return runs
+
+    def fetch(repo, run):
+        order.append(f"jobs:{run.id}")
+        return jobs_by_id[run.id]
+
+    def reread(repo, run_id):
+        order.append(f"reread:{run_id}")
+        return fresh_by_id[run_id]
+
+    def rerun(repo, run_id):
+        order.append(f"rerun:{run_id}")
+        rerun_calls.append(run_id)
+
+    monkeypatch.setattr(retry, "list_failed_runs", list_runs)
+    monkeypatch.setattr(retry, "fetch_jobs", fetch)
+    monkeypatch.setattr(retry, "reread_run", reread)
+    monkeypatch.setattr(retry, "rerun_failed", rerun)
+    return order
+
+
+def test_the_run_is_re_read_immediately_before_the_re_run(monkeypatch) -> None:
+    """The re-read must sit between the classification and the re-run, not before it."""
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    rerun_calls: list[int] = []
+    order = _instrument(
+        monkeypatch,
+        [capacity[0]],
+        {capacity[0].id: capacity[1]},
+        {capacity[0].id: capacity[0]},
+        rerun_calls,
+    )
+
+    assert retry.main(["--repo", "owner/name"]) == 0
+    assert rerun_calls == [capacity[0].id]
+    assert order == ["list", f"jobs:{capacity[0].id}", f"reread:{capacity[0].id}", f"rerun:{capacity[0].id}"]
+
+
+def test_a_run_another_tick_already_re_ran_is_not_re_run_again(monkeypatch, capsys) -> None:
+    """The list said attempt 1; the fresh read says attempt 2 -- the budget refuses it."""
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    stale = capacity[0]
+    fresh = retry.Run(
+        id=stale.id,
+        conclusion=stale.conclusion,
+        event=stale.event,
+        head_branch=stale.head_branch,
+        run_attempt=2,
+        head_sha=stale.head_sha,
+    )
+    rerun_calls: list[int] = []
+    _instrument(monkeypatch, [stale], {stale.id: capacity[1]}, {stale.id: fresh}, rerun_calls)
+
+    assert retry.main(["--repo", "owner/name"]) == 0
+    assert rerun_calls == [], "a second tick must not fire on an attempt that already moved"
+    captured = capsys.readouterr()
+    assert "skipped" in captured.err and "attempt budget spent (2 of 2)" in captured.err
+    # The verdict must report the fresh attempt, not the stale one from the list.
+    assert "SKIP -- attempt budget spent (2 of 2)" in captured.out
+
+
+def test_a_run_that_went_green_between_the_list_and_the_re_run_is_not_re_run(monkeypatch, capsys) -> None:
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    stale = capacity[0]
+    fresh = retry.Run(
+        id=stale.id,
+        conclusion="success",
+        event=stale.event,
+        head_branch=stale.head_branch,
+        run_attempt=stale.run_attempt,
+        head_sha=stale.head_sha,
+    )
+    rerun_calls: list[int] = []
+    _instrument(monkeypatch, [stale], {stale.id: capacity[1]}, {stale.id: fresh}, rerun_calls)
+
+    assert retry.main(["--repo", "owner/name"]) == 0
+    assert rerun_calls == []
+    assert "conclusion is success" in capsys.readouterr().err
+
+
+def test_a_failed_re_read_skips_the_re_run_instead_of_firing_blind(monkeypatch, capsys) -> None:
+    """If the API cannot be read, do nothing: the run stays red and the next tick retries."""
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    rerun_calls: list[int] = []
+    monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: [capacity[0]])
+    monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: capacity[1])
+
+    def boom(repo: str, run_id: int) -> retry.Run:
+        raise RuntimeError("gh api repos/owner/name/actions/runs/1 failed: HTTP 502")
+
+    monkeypatch.setattr(retry, "reread_run", boom)
+    monkeypatch.setattr(retry, "rerun_failed", lambda repo, run_id: rerun_calls.append(run_id))
+
+    assert retry.main(["--repo", "owner/name"]) == 0
+    assert rerun_calls == []
+    captured = capsys.readouterr()
+    assert "could not re-read run" in captured.err
+    assert "re-read before re-run failed" in captured.out
+
+
+def test_dry_run_does_not_re_read(monkeypatch) -> None:
+    """`--dry-run` classifies only; it must not spend an API call on a re-read."""
+    capacity = _load("capacity-cancelled-one-macos-leg")
+    rerun_calls: list[int] = []
+    order = _instrument(
+        monkeypatch,
+        [capacity[0]],
+        {capacity[0].id: capacity[1]},
+        {capacity[0].id: capacity[0]},
+        rerun_calls,
+    )
+
+    assert retry.main(["--repo", "owner/name", "--dry-run"]) == 0
+    assert rerun_calls == []
+    assert order == ["list", f"jobs:{capacity[0].id}"]
 
 
 def test_cli_dry_run_never_calls_gh(monkeypatch) -> None:
@@ -228,6 +359,7 @@ def test_cli_reports_a_failed_rerun_as_an_error(monkeypatch) -> None:
     capacity = _load("capacity-cancelled-one-macos-leg")
     monkeypatch.setattr(retry, "list_failed_runs", lambda *a, **k: [capacity[0]])
     monkeypatch.setattr(retry, "fetch_jobs", lambda repo, run: capacity[1])
+    monkeypatch.setattr(retry, "reread_run", lambda repo, run_id: capacity[0])
 
     def boom(repo: str, run_id: int) -> None:
         raise RuntimeError("gh run rerun failed: HTTP 403")
@@ -339,6 +471,19 @@ def test_workflow_has_the_actions_write_permission_gh_rerun_needs() -> None:
 def test_workflow_serialises_its_own_ticks() -> None:
     concurrency = _workflow()["concurrency"]
     assert concurrency["cancel-in-progress"] is False
+
+
+def test_the_schedule_trigger_is_documented_as_unobserved() -> None:
+    """`schedule` has never fired here; the file must not call it a working backstop.
+
+    Measured 2026-12-02: `event=schedule` total_count is 0 repo-wide and this is
+    the only scheduled workflow, so a comment claiming it catches dropped events
+    would be a claim nothing observed. `workflow_run` is the proven trigger.
+    """
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "DECLARED BUT NEVER OBSERVED" in text
+    flat = " ".join(text.split())
+    assert "`workflow_run` is the only # trigger proven to fire" in flat
 
 
 def test_workflow_never_uses_continue_on_error() -> None:

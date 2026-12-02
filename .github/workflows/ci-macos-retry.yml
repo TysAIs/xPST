@@ -27,8 +27,13 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
-  # Backstop: catches a run whose `workflow_run` event was dropped, and any
-  # capacity cancellation that lands while the default branch is quiet.
+  # Backstop, DECLARED BUT NEVER OBSERVED: `schedule` has produced zero runs in
+  # this repo (`event=schedule` total_count 0 as of 2026-12-02, six 30-minute
+  # ticks after the lane merged, while GitHub's scheduler was healthy for other
+  # public repos). It is kept because it costs nothing and would catch a run
+  # whose `workflow_run` event was dropped -- but `workflow_run` is the only
+  # trigger proven to fire, so if that event stops arriving nothing recovers
+  # automatically until a human dispatches.
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
@@ -51,8 +56,10 @@ on:
         default: "20"
 
 # One tick at a time. Two overlapping ticks would both read attempt 1 and both
-# try to re-run; the script re-reads the attempt before firing, but serialising
-# here removes the race entirely.
+# try to re-run; the script re-reads the run (attempt and conclusion) and
+# re-classifies it immediately before firing, but serialising here removes the
+# race entirely. The re-read is the guard that survives if this block is ever
+# removed, so keep both.
 concurrency:
   group: ci-macos-capacity-retry
   cancel-in-progress: false

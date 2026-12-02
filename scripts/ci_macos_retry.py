@@ -42,8 +42,24 @@ a re-run of a re-run is attempt 3 and therefore refused. Two further guards:
 
 * a re-run flips the run's conclusion away from ``failure``, so the next tick
   does not even see it;
-* the attempt is re-read immediately before the re-run is issued, so two
-  overlapping ticks cannot both fire on the same attempt.
+* the run is re-read (``GET /actions/runs/{id}``: attempt *and* conclusion)
+  immediately before the re-run is issued, and re-classified. If another tick
+  already re-ran it, ``run_attempt`` has moved and the budget refuses it; if it
+  went green, the conclusion refuses it. A failed re-read skips the re-run
+  rather than firing blind -- the run stays ``failure`` and the next tick
+  classifies it again.
+
+Serialisation is belt-and-braces. The workflow's ``concurrency`` group
+(``ci-macos-capacity-retry``, ``cancel-in-progress: false``) keeps two ticks
+from overlapping at all; the re-read above is the in-script guard that still
+holds if someone removes that block.
+
+Scope of one tick
+-----------------
+``--limit`` (default 20) bounds how many recent ``main`` runs are inspected, so
+a capacity cancellation older than the last 20 runs is never revisited. With
+``workflow_run`` firing on every CI completion that is fine in practice; a
+backlog older than that needs a manual ``workflow_dispatch --limit N``.
 
 Exit codes
 ----------
@@ -302,6 +318,17 @@ def fetch_jobs(repo: str, run: Run) -> tuple[Job, ...]:
     return parse_jobs(jobs)
 
 
+def reread_run(repo: str, run_id: int) -> Run:
+    """The run's *current* state -- attempt and conclusion -- read fresh.
+
+    Called immediately before a re-run is issued. If another tick already
+    re-ran the run, ``run_attempt`` has moved and the re-classification refuses
+    it on the attempt budget instead of firing a second re-run.
+    """
+    raw = _gh("api", f"repos/{repo}/actions/runs/{run_id}")
+    return parse_run(json.loads(raw))
+
+
 def rerun_failed(repo: str, run_id: int) -> None:
     """``gh run rerun <id> --failed`` -- re-queues only the non-success jobs."""
     _gh("run", "rerun", str(run_id), "--repo", repo, "--failed")
@@ -373,13 +400,43 @@ def main(argv: Sequence[str] | None = None) -> int:
             verdicts.append(verdict)
             if not verdict.should_rerun or args.dry_run:
                 continue
+            # Re-read the run immediately before firing: another tick may have
+            # re-run it (attempt moved) or it may have gone green. Re-classify
+            # on the fresh state so the bound is enforced against what the API
+            # says *now*, not against the list we read minutes ago.
+            try:
+                fresh = reread_run(args.repo, run.id)
+            except RuntimeError as exc:
+                print(
+                    f"::warning:: could not re-read run {run.id} before re-running it: {exc}",
+                    file=sys.stderr,
+                )
+                verdicts[-1] = Verdict(
+                    run_id=run.id,
+                    action=SKIP,
+                    reason=f"re-read before re-run failed: {exc}",
+                    cancelled_jobs=verdict.cancelled_jobs,
+                    failed_jobs=verdict.failed_jobs,
+                    run_attempt=verdict.run_attempt,
+                )
+                continue
+            fresh_verdict = classify(
+                fresh, jobs, max_attempts=args.max_attempts, macos_prefix=args.macos_prefix
+            )
+            verdicts[-1] = fresh_verdict
+            if not fresh_verdict.should_rerun:
+                print(
+                    f"skipped {run.id} on re-read: {fresh_verdict.reason}",
+                    file=sys.stderr,
+                )
+                continue
             try:
                 rerun_failed(args.repo, run.id)
             except RuntimeError as exc:
                 print(f"::error::re-run of {run.id} failed: {exc}", file=sys.stderr)
                 failures += 1
                 continue
-            print(f"re-ran {run.id} (attempt {run.run_attempt} -> {run.run_attempt + 1})")
+            print(f"re-ran {run.id} (attempt {fresh.run_attempt} -> {fresh.run_attempt + 1})")
 
     if args.json:
         print(json.dumps([v.to_dict() for v in verdicts], indent=2, sort_keys=True))
