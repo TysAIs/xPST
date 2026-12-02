@@ -92,8 +92,22 @@ def _isolated_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+def _gz(payload: bytes) -> bytes:
+    """Deterministic gzip bytes.
+
+    ``gzip.compress`` stamps the current time into the header, so two calls in
+    the same second agree and two calls straddling a second boundary do not.
+    ``_serve`` compresses the payload twice -- once for the pinned digest, once
+    for the bytes the fake server serves -- so a test that happened to cross a
+    second boundary failed with a checksum mismatch that had nothing to do with
+    the code under test (measured on ubuntu-latest / Python 3.11, 2026-12-02).
+    ``mtime=0`` makes the bytes a pure function of the payload.
+    """
+    return gzip.compress(payload, mtime=0)
+
+
 def _source(kind: str, payload: bytes, *, url: str, binary: str = "ffmpeg") -> binaries.MediaSource:
-    blob = gzip.compress(payload) if kind == "gz" else payload
+    blob = _gz(payload) if kind == "gz" else payload
     return binaries.MediaSource(binary=binary, url=url, sha256=hashlib.sha256(blob).hexdigest(), kind=kind)
 
 
@@ -101,7 +115,7 @@ def _serve(
     payload: bytes, kind: str, *, url: str | None = None, **kwargs
 ) -> tuple[binaries.MediaSource, FakeServer]:
     source = _source(kind, payload, url=url or f"https://example.invalid/ffmpeg.{kind}")
-    blob = gzip.compress(payload) if kind == "gz" else payload
+    blob = _gz(payload) if kind == "gz" else payload
     return source, FakeServer(blob, **kwargs)
 
 
@@ -200,7 +214,7 @@ def test_checksum_mismatch_is_rejected_and_next_source_wins(tmp_path: Path) -> N
         "ffmpeg", dest_dir=tmp_path / "bin", sources=[bad, good],
         opener=lambda url, headers, timeout: good_server(
             url, headers, timeout
-        ) if url == good.url else FakeResponse(gzip.compress(REAL_BINARY)),
+        ) if url == good.url else FakeResponse(_gz(REAL_BINARY)),
         smoke=False,
     )
 
