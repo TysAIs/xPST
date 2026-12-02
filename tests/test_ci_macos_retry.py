@@ -290,6 +290,48 @@ def test_workflow_is_scheduled_and_dispatchable() -> None:
     assert "workflow_dispatch" in triggers
 
 
+def test_workflow_fires_on_ci_completion() -> None:
+    """`schedule` alone produced zero runs in six ticks; `workflow_run` is the trigger.
+
+    Measured 2026-12-01/02: after this lane merged at 22:11Z, six 30-minute cron
+    ticks elapsed with no `event: "schedule"` run anywhere in the repo, while
+    GitHub's scheduler was demonstrably healthy for other public repos. Both
+    runs that ever executed were human `workflow_dispatch`. So the automatic
+    trigger has to be the CI run's own completion event.
+    """
+    triggers = _workflow()[True]
+    assert triggers["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]}
+
+
+def test_workflow_run_trigger_is_restricted_to_main() -> None:
+    """A `pull_request` CI run must not spend a runner classifying itself."""
+    job = _workflow()["jobs"]["retry"]
+    condition = " ".join(str(job["if"]).split())
+    assert "github.event_name != 'workflow_run'" in condition
+    assert "github.event.workflow_run.head_branch == 'main'" in condition
+
+
+def test_workflow_self_check_runs_before_the_live_classify_step() -> None:
+    """A regressed classifier must fail the lane before it can fire a re-run."""
+    steps = _workflow()["jobs"]["retry"]["steps"]
+    names = [str(step.get("name", "")) for step in steps]
+    self_check = names.index("Classifier self-check against captured runs")
+    live = names.index("Classify and re-run")
+    assert self_check < live, names
+
+
+def test_the_probe_harness_is_not_on_the_default_branch() -> None:
+    """The probe was a push-triggered harness armed on `main`; the fixtures are the evidence.
+
+    `.github/probe-mode` was committed as `genuine-2` and `ci-macos-probe.yml`
+    triggered on `push: paths: [".github/probe-mode"]`, so any later commit
+    touching that file -- including the cleanup that deletes it -- started a run,
+    and setting it to `genuine` re-armed a deliberately red probe on `main`.
+    """
+    assert not (ROOT / ".github" / "probe-mode").exists()
+    assert not (ROOT / ".github" / "workflows" / "ci-macos-probe.yml").exists()
+
+
 def test_workflow_has_the_actions_write_permission_gh_rerun_needs() -> None:
     assert _workflow()["permissions"]["actions"] == "write"
 
@@ -323,7 +365,7 @@ def test_workflow_runs_the_classifier_against_main() -> None:
     inputs = triggers["workflow_dispatch"]["inputs"]
     assert inputs["branch"]["default"] == "main"
     assert inputs["workflow"]["default"] == "ci.yml"
-    env = next(step for step in steps if "ci_macos_retry.py" in str(step.get("run", "")))["env"]
+    env = next(step for step in steps if step.get("name") == "Classify and re-run")["env"]
     assert env["BRANCH"] == "${{ inputs.branch || 'main' }}"
     assert env["WORKFLOW_FILE"] == "${{ inputs.workflow || 'ci.yml' }}"
     assert '--branch "$BRANCH"' in run_text

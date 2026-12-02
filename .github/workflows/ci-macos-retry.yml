@@ -11,17 +11,25 @@ name: CI macOS capacity retry
 #
 # The decision lives in scripts/ci_macos_retry.py, which is unit-tested against
 # captured payloads from those runs (tests/test_ci_macos_retry.py). This file
-# only schedules it and hands it a token.
+# only triggers it and hands it a token.
 #
 # Deliberately NOT `continue-on-error` on the macOS legs: that would hide a real
 # macOS test failure, which is the opposite of the goal. A run with any genuine
 # `failure` job is never re-run -- the script skips it and says which job.
 
 on:
+  # PRIMARY trigger: fire the moment a CI run concludes, so a capacity
+  # cancellation is recovered within minutes instead of waiting for a tick.
+  # `schedule` alone was measured to produce ZERO runs in six 30-minute ticks
+  # after this lane merged (both runs that ever executed were human
+  # `workflow_dispatch`), so it cannot be the only automatic trigger.
+  # `publish-updater.yml` already uses this same pattern.
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  # Backstop: catches a run whose `workflow_run` event was dropped, and any
+  # capacity cancellation that lands while the default branch is quiet.
   schedule:
-    # Every 30 minutes. A capacity cancellation is usually visible within a few
-    # minutes of the run concluding, and the re-run itself takes 30-45 min on a
-    # macOS leg, so a tighter cadence would only queue behind its own work.
     - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
@@ -57,6 +65,15 @@ permissions:
 jobs:
   retry:
     name: Re-run capacity-cancelled macOS legs
+    # `workflow_run` fires for every CI run, including pull_request runs on
+    # feature branches. Those are out of scope (the card is about `main`), so
+    # skip them here rather than spending a runner to classify them. The
+    # conclusion is deliberately NOT part of this guard: a green main run still
+    # runs the classifier, which reports "conclusion is success, not failure"
+    # and re-runs nothing -- that is the cheap, visible proof the trigger works.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -65,6 +82,21 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+
+      # The decision table is cheap and pure, so it runs FIRST: if the
+      # classifier regresses, the lane fails here instead of firing a live
+      # re-run on a shape it no longer understands.
+      - name: Classifier self-check against captured runs
+        run: |
+          set -euo pipefail
+          python scripts/ci_macos_retry.py \
+            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-one-macos-leg.json \
+            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-two-macos-legs.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-macos-failure.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-windows-failure.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-four-windows-failures.json \
+            --fixture tests/fixtures/ci_macos_retry/genuine-licence-and-rust-failures.json \
+            --fixture tests/fixtures/ci_macos_retry/all-green.json
 
       # The script is stdlib-only on purpose: a scheduled lane that needs a
       # dependency install is a lane that fails when PyPI is slow.
@@ -83,17 +115,3 @@ jobs:
             args+=(--dry-run)
           fi
           python scripts/ci_macos_retry.py "${args[@]}"
-
-      # The decision table is cheap and pure; running it here means a change to
-      # the classifier cannot land without its own evidence executing.
-      - name: Classifier self-check against captured runs
-        run: |
-          set -euo pipefail
-          python scripts/ci_macos_retry.py \
-            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-one-macos-leg.json \
-            --fixture tests/fixtures/ci_macos_retry/capacity-cancelled-two-macos-legs.json \
-            --fixture tests/fixtures/ci_macos_retry/genuine-macos-failure.json \
-            --fixture tests/fixtures/ci_macos_retry/genuine-windows-failure.json \
-            --fixture tests/fixtures/ci_macos_retry/genuine-four-windows-failures.json \
-            --fixture tests/fixtures/ci_macos_retry/genuine-licence-and-rust-failures.json \
-            --fixture tests/fixtures/ci_macos_retry/all-green.json
