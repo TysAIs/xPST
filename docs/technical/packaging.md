@@ -38,11 +38,11 @@ it was taken on for the same reason.
 
 | D-4 metric | Target | Measured | Verdict |
 |---|---|---|---|
-| Engine payload, one binary | ≤ 25 MiB | **6,154,856 B = 5.87 MiB** (`xpst`, 23.5 % of target) | met, 19.1 MiB spare |
-| Second shipped binary | n/a (not a D-4 row) | 4,115,944 B = 3.92 MiB (`xpst-mcp`) | — |
-| Install without media tools | ≤ 30 MiB | **10.27 MB across both binaries** (formal installer not built yet) | met on binaries alone |
+| Engine payload, one binary | ≤ 25 MiB | **9,590,888 B = 9.15 MiB** (`xpst`, 36.6 % of target) | met, 15.9 MiB spare |
+| Second shipped binary | n/a (not a D-4 row) | 4,236,008 B = 4.04 MiB (`xpst-mcp`) | — |
+| Install without media tools | ≤ 30 MiB | **13.19 MB across both binaries** (formal installer not built yet) | met on binaries alone |
 | Install with media tools | ≤ 120 MiB | not measurable by us — see §6, FFmpeg is not ours to ship | — |
-| Cold boot to usable | ≤ 1 s median | **226 ms median** for the engine process, cache dropped, on a host at load average 16 of 16 cores; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
+| Cold boot to usable | ≤ 1 s median | **326 ms median** for the engine process, cache dropped, on a host at load average 6.4 of 16 cores (2026-12-01); 288 ms for the same tree without the HTTP stack, so the delta is the larger binary's page-in, not a regression; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
 | Install path | one binary, no interpreter | `xpst` + its data dir only | met |
 
 Commands that produced those numbers, verbatim:
@@ -57,13 +57,13 @@ python3 scripts/measure_rust_boot.py --binary target/release/xpst --runs 20
 Output of the size gate:
 
 ```
-generated: 2026-11-25T11:47:28+00:00
-xpst: 6154856 bytes (5.87 MiB)
-  budget 8388608 bytes (8.00 MiB)  -> 73.4% used, 2233752 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 23.48% of it
-xpst-mcp: 4115944 bytes (3.92 MiB)
-  budget 6291456 bytes (6.00 MiB)  -> 65.4% used, 2175512 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 15.7% of it
+generated: 2026-12-01T16:02:47+00:00
+xpst: 9590888 bytes (9.15 MiB)
+  budget 10485760 bytes (10.00 MiB)  -> 91.5% used, 894872 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 36.59% of it
+xpst-mcp: 4236008 bytes (4.04 MiB)
+  budget 6291456 bytes (6.00 MiB)  -> 67.3% used, 2055448 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 16.16% of it
 size budget: PASS
 ```
 
@@ -192,7 +192,7 @@ Code by owning crate (symbol bytes, so it sums to slightly more than `.text`):
 The YAML parser is no longer a meaningful share: `granit_parser` 62,855 B plus
 `xpst_config` 61,557 B, against the 73,697 B the `unsafe_libyaml` + `serde_yaml`
 binding it replaced cost. That swap bought removal of the last unmaintained
-C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 5.87 MiB
+C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 9.15 MiB
 binary.
 
 The parity manifest is no longer the largest object: `crates/xpst-cli/src/parity/cli_parity.json`
@@ -222,9 +222,10 @@ reads the platform's `zoneinfo` database instead and only embeds one where the
 platform has none (Windows), which is why the Linux build lost 1,356,096 B and
 the Windows build gains a smaller bundle rather than inheriting a frozen table.
 
-`xpst` is at 73 % of its budget and `xpst-mcp` at 65 %, so neither is urgent. It
-is written down so that the *next* dependency decision has a baseline to be
-measured against.
+`xpst` is at 91.5 % of its budget and `xpst-mcp` at 67.3 %, so the CLI is the
+tight one: 894,872 bytes of headroom. It is written down so that the *next*
+dependency decision has a baseline to be measured against — and so that the next
+one is a deliberate raise with a measurement, not a surprise red lane.
 
 ## 5. The size gate, and how to change it
 
@@ -237,18 +238,29 @@ Budgets and their derivation:
 
 | Binary | Measured | Budget | Multiple | Share of the 25 MiB target |
 |---|---|---|---|---|
-| `xpst` | 6,154,856 B | 8,388,608 B (8 MiB) | 1.36× | 32 % |
-| `xpst-mcp` | 4,115,944 B | 6,291,456 B (6 MiB) | 1.53× | 24 % |
+| `xpst` | 9,590,888 B | 10,485,760 B (10 MiB) | 1.09× | 37 % |
+| `xpst-mcp` | 4,236,008 B | 6,291,456 B (6 MiB) | 1.49× | 16 % |
 
 The rule is "double the measured number, round up to a whole MiB", and it is what
-`xpst-mcp`'s 6 MiB still is. `xpst`'s 8 MiB is the one deliberate departure:
-doubling 5.87 MiB would be 12 MiB, which is 46 % of the D-4 target and would stop
-being a regression detector, so the ceiling is the measurement rounded up to the
-next whole MiB plus 2 MiB of headroom (1.36×). Both are tight enough that one
-dependency which doubles the binary fails the PR it arrives in, and loose enough
-that the remaining parity tranches can land without the gate becoming noise. It
-also means the D-4 target cannot be missed quietly: the larger budget fires at
-32 % of 25 MiB, seventeen MiB before the target does.
+`xpst-mcp`'s 6 MiB still is. `xpst`'s ceiling has departed from it twice, both
+times for a dependency rather than for CLI code. The 8 MiB ceiling set on
+2026-11-25 covered the MCP-in-CLI move (rmcp + tokio + the stdio transport, 1.36×
+the 5.87 MiB measurement). On 2026-12-01 `refresh-tokens` — the first CLI command
+that makes a live request — linked the workspace's one HTTP stack
+(`xpst-provider` with `live-http`: reqwest + rustls + h2), which cost 2.46 MiB and
+took the binary to 9.15 MiB, past the old ceiling. The new ceiling is the
+measurement rounded up to the next whole MiB (1.09×): tight enough that one
+dependency which doubles the binary still fails the PR it arrives in, and inside
+the 4×-of-measured rule `tests/test_rust_binary_size_gate.py` enforces. It also
+means the D-4 target cannot be missed quietly: the budget fires at 37 % of
+25 MiB, sixteen MiB before the target does.
+
+**Two raises in a week is the signal, not the noise.** Both were dependency
+arrivals, and the remaining parity tranches (tranches 3–13 in
+`docs/technical/rust-provider-integration-design.md` §5) add more adapters, not
+more CLI code. If a third raise arrives, the cheaper answer is the MCP-server
+split (card `t_796d144e`), which returns the CLI to ~1.3 MiB by moving rmcp and
+tokio out of it.
 
 CI wiring is `.github/workflows/rust-binary-size.yml` — the same shape as the
 existing `Engine bundle size budget` lane: path-scoped to the inputs that can move

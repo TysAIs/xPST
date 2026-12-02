@@ -1,0 +1,353 @@
+{
+  "captured_from": "src/xpst/token_refresh.py",
+  "captured_with": "python xtask/scripts/capture_refresh_tokens.py",
+  "constants": {
+    "CREDENTIAL_PATTERNS": [
+      "ya29\\.[A-Za-z0-9._\\-]+",
+      "IGQV[A-Za-z0-9._\\-]+",
+      "EAA[A-Za-z0-9._\\-]{10,}",
+      "(?i)(access_token|refresh_token|client_secret|page_access_token)=([^&\\s]+)",
+      "1/[A-Za-z0-9_\\-]{20,}",
+      "TH[A-Za-z0-9_\\-]{6,}"
+    ],
+    "DEFAULT_BASE_DELAY_SECONDS": 1.0,
+    "DEFAULT_DEADLINE_SECONDS": 30.0,
+    "DEFAULT_MAX_ATTEMPTS": 3,
+    "DEFAULT_REFRESH_LEAD_SECONDS": 900,
+    "REFRESH_DRIVERS": [
+      "threads",
+      "tiktok",
+      "youtube"
+    ],
+    "REPORT_FILENAME": "token_refresh.json",
+    "SENSITIVE_KEYWORDS": [
+      "token",
+      "secret",
+      "password",
+      "authorization",
+      "credential"
+    ]
+  },
+  "due_rows": [
+    {
+      "due": [],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "empty_profile"
+    },
+    {
+      "due": [],
+      "force": true,
+      "lead_seconds": 900.0,
+      "name": "empty_profile_forced"
+    },
+    {
+      "due": [],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_no_token_document"
+    },
+    {
+      "due": [],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_token_no_refresh_token"
+    },
+    {
+      "due": [
+        "youtube"
+      ],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_expired_with_refresh"
+    },
+    {
+      "due": [
+        "youtube"
+      ],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_expiring_inside_lead"
+    },
+    {
+      "due": [],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_expiring_outside_lead"
+    },
+    {
+      "due": [
+        "youtube"
+      ],
+      "force": true,
+      "lead_seconds": 900.0,
+      "name": "youtube_forced_with_refresh"
+    },
+    {
+      "due": [],
+      "force": false,
+      "lead_seconds": 900.0,
+      "name": "youtube_disabled_account"
+    },
+    {
+      "due": [
+        "youtube"
+      ],
+      "force": false,
+      "lead_seconds": 0.0,
+      "name": "zero_lead_expired"
+    }
+  ],
+  "redact_rows": [
+    {
+      "input": "plain failure",
+      "output": "plain failure",
+      "output_limit_20": "plain failure"
+    },
+    {
+      "input": "HTTP 401 from https://oauth2.googleapis.com/token",
+      "output": "HTTP 401 from https://oauth2.googleapis.com/token",
+      "output_limit_20": "HTTP 401 from https:"
+    },
+    {
+      "input": "access_token=ya29.a0AfH6SMBxxxxxxxx&expires_in=3599",
+      "output": "access_token=[redacted]&expires_in=3599",
+      "output_limit_20": "access_token=[redact"
+    },
+    {
+      "input": "refresh_token=1//0gABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "output": "refresh_token=[redacted]",
+      "output_limit_20": "refresh_token=[redac"
+    },
+    {
+      "input": "client_secret=GOCSPX-abcdefghijklmnop",
+      "output": "client_secret=[redacted]",
+      "output_limit_20": "client_secret=[redac"
+    },
+    {
+      "input": "Authorization: Bearer ya29.a0AfH6SMBxxxxxxxx",
+      "output": "Authorization: Bearer [redacted]",
+      "output_limit_20": "Authorization: Beare"
+    },
+    {
+      "input": "IGQVJXc2VjcmV0VG9rZW5WYWx1ZQ",
+      "output": "[redacted]",
+      "output_limit_20": "[redacted]"
+    },
+    {
+      "input": "EAAJZC9ZBZBZBZBZBZBZBZBZBZBZBZBZBZBZBZ",
+      "output": "[redacted]",
+      "output_limit_20": "[redacted]"
+    },
+    {
+      "input": "THabcdefghijklmnop",
+      "output": "[redacted]",
+      "output_limit_20": "[redacted]"
+    },
+    {
+      "input": "page_access_token=EAAJZC9ZBZBZBZBZBZBZBZBZBZBZBZBZBZBZBZ",
+      "output": "page_access_token=[redacted]",
+      "output_limit_20": "page_access_token=[r"
+    },
+    {
+      "input": "line one\nline two",
+      "output": "line one line two",
+      "output_limit_20": "line one line two"
+    },
+    {
+      "input": "  padded  ",
+      "output": "padded",
+      "output_limit_20": "padded"
+    },
+    {
+      "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "output_limit_20": "xxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "input": "token=abc&secret=def&password=ghi",
+      "output": "token=abc&secret=def&password=ghi",
+      "output_limit_20": "token=abc&secret=def"
+    },
+    {
+      "input": "no credentials here at all",
+      "output": "no credentials here at all",
+      "output_limit_20": "no credentials here "
+    },
+    {
+      "input": "",
+      "output": "",
+      "output_limit_20": ""
+    }
+  ],
+  "run_rows": [
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 3,
+      "name": "nothing_due",
+      "persisted": null,
+      "persisted_mode": null,
+      "report": {}
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 3,
+      "name": "one_success",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 1,\n    \"error\": null,\n    \"ok\": true,\n    \"platform\": \"youtube\",\n    \"reason\": \"refreshed on attempt 1\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 1,
+          "error": null,
+          "ok": true,
+          "platform": "youtube",
+          "reason": "refreshed on attempt 1",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [
+        1.0,
+        2.0
+      ],
+      "max_attempts": 3,
+      "name": "retry_then_success",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 3,\n    \"error\": null,\n    \"ok\": true,\n    \"platform\": \"youtube\",\n    \"reason\": \"refreshed on attempt 3\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 3,
+          "error": null,
+          "ok": true,
+          "platform": "youtube",
+          "reason": "refreshed on attempt 3",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [
+        1.0,
+        2.0
+      ],
+      "max_attempts": 3,
+      "name": "exhausted_attempts",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 3,\n    \"error\": \"RuntimeError: boom\",\n    \"ok\": false,\n    \"platform\": \"youtube\",\n    \"reason\": \"refresh failed after 3 attempt(s)\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 3,
+          "error": "RuntimeError: boom",
+          "ok": false,
+          "platform": "youtube",
+          "reason": "refresh failed after 3 attempt(s)",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 2.0,
+      "delays": [
+        1.0
+      ],
+      "max_attempts": 10,
+      "name": "deadline_exhausted",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 2,\n    \"error\": \"RuntimeError: boom (retry budget exhausted)\",\n    \"ok\": false,\n    \"platform\": \"youtube\",\n    \"reason\": \"refresh failed after 2 attempt(s)\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 2,
+          "error": "RuntimeError: boom (retry budget exhausted)",
+          "ok": false,
+          "platform": "youtube",
+          "reason": "refresh failed after 2 attempt(s)",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 1,
+      "name": "single_attempt",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 1,\n    \"error\": \"RuntimeError: boom\",\n    \"ok\": false,\n    \"platform\": \"youtube\",\n    \"reason\": \"refresh failed after 1 attempt(s)\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 1,
+          "error": "RuntimeError: boom",
+          "ok": false,
+          "platform": "youtube",
+          "reason": "refresh failed after 1 attempt(s)",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 3,
+      "name": "explicit_platform_not_due",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 1,\n    \"error\": null,\n    \"ok\": true,\n    \"platform\": \"youtube\",\n    \"reason\": \"refreshed on attempt 1\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 1,
+          "error": null,
+          "ok": true,
+          "platform": "youtube",
+          "reason": "refreshed on attempt 1",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 3,
+      "name": "explicit_platform_without_driver",
+      "persisted": null,
+      "persisted_mode": null,
+      "report": {}
+    },
+    {
+      "base_delay": 1.0,
+      "deadline": 30.0,
+      "delays": [],
+      "max_attempts": 3,
+      "name": "forced",
+      "persisted": "{\n  \"youtube\": {\n    \"attempted\": true,\n    \"attempts\": 1,\n    \"error\": null,\n    \"ok\": true,\n    \"platform\": \"youtube\",\n    \"reason\": \"refreshed on attempt 1\",\n    \"refreshed_at\": 1800000000.0\n  }\n}",
+      "persisted_mode": "0o600",
+      "report": {
+        "youtube": {
+          "attempted": true,
+          "attempts": 1,
+          "error": null,
+          "ok": true,
+          "platform": "youtube",
+          "reason": "refreshed on attempt 1",
+          "refreshed_at": 1800000000.0
+        }
+      }
+    }
+  ]
+}

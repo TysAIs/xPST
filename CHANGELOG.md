@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`refresh-tokens` in the Rust engine (71 of 88 leaf commands).** The first CLI
+  command that makes a live request, and the design's tranche 9. The decision
+  half lives in `xpst-auth::refresh` — which platforms are due (a known expiry
+  inside the 15-minute lead window, or a live badge of `expiring`), the
+  exponential backoff with its wall-clock deadline, the credential redactor and
+  the 0600 `token_refresh.json` report — and is held to a capture of the shipped
+  `src/xpst/token_refresh.py` (`xtask/scripts/capture_refresh_tokens.py`): 16
+  redactor rows, 10 due-selection rows and 9 full-run rows, byte-compared,
+  including the persisted report bytes and its file mode. The three drivers are
+  the shipped endpoints (Google token, Threads long-lived exchange, TikTok
+  Content Posting refresh); an unconfigured profile produces the shipped
+  `ValueError` sentence without a request. Nothing happens when nothing is due,
+  and a failed refresh is a row in the payload rather than a non-zero exit, so
+  the command stays safe to run from cron. Text mode renders plain lines instead
+  of Rich markup (`--json` is the parity surface). Linking the workspace's HTTP
+  stack (`xpst-provider` with `live-http`) cost 2.46 MiB, so `xpst`'s size
+  ceiling moves 8 MiB → 10 MiB with a fresh measurement and a rationale in
+  `perf/rust-binary-budget.json`; `docs/technical/packaging.md` carries the new
+  numbers and the note that a third raise should be answered by the MCP-server
+  split instead.
 - **A CI guard against personal author/committer emails on new commits.**
   `scripts/check_commit_identities.py` reads a commit range and fails on any
   author or committer address that is not a GitHub noreply address
