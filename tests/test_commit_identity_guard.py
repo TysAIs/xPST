@@ -1007,6 +1007,18 @@ def test_checked_in_allowlist_covers_every_trailer_on_main():
     allowlist, problems = guard.load_allowlist(ROOT / guard.ALLOW_FILE_NAME)
     assert problems == [], problems
 
+    shallow = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if shallow == "true":
+        # ci.yml checks out with the default depth, so a shallow clone sees one
+        # commit and this walk would pass while proving nothing. Say so instead
+        # of reporting a green check over a single commit.
+        pytest.skip("shallow clone: the full history is not present to walk")
+
     raw = subprocess.run(
         ["git", "-C", str(ROOT), "log", "-z", "--format=%H%x1f%B", "HEAD"],
         capture_output=True,
