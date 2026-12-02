@@ -39,6 +39,11 @@ xpst-core = { version = "1.3.0", path = "../xpst-core" }
 # `doctor`, `health` and the MCP tool render one document.
 xpst-limits = { version = "1.3.0", path = "../xpst-limits" }
 xpst-media.workspace = true
+# `refresh-tokens` is the first CLI command that makes a live request, so the
+# CLI links the workspace's one HTTP stack (reqwest + rustls, already in the
+# graph through the provider crates) rather than adding a second client. The
+# `live-http` feature is what turns `xpst-provider`'s reqwest dependency on.
+xpst-provider = { version = "1.3.0", path = "../xpst-provider", features = ["live-http"] }
 # `mcp start` serves the agent surface in-process: one binary, one server. The
 # crate owns the transport and the async runtime, so the CLI stays synchronous.
 xpst-mcp = { version = "1.3.0", path = "../xpst-mcp" }

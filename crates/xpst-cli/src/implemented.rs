@@ -124,6 +124,12 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         doctor,
     ),
     implemented(
+        "refresh-tokens",
+        "xpst-auth",
+        "The bounded refresh job (`token_refresh`): which platforms are due (expiry inside the 15-minute lead window, or a live badge of `expiring`), the exponential backoff with its wall-clock deadline, the credential redactor, and the 0600 `token_refresh.json` report — all byte-compared against a capture of the shipped module (`xtask/scripts/capture_refresh_tokens.py`). The three drivers are the shipped endpoints (Google token, Threads long-lived exchange, TikTok Content Posting refresh); an unconfigured profile produces the shipped `ValueError` sentence without a request. Text mode renders plain lines instead of Rich markup (`--json` is the parity surface), and `refreshed_at` is stamped from the injected clock so a test can pin it.",
+        refresh_tokens,
+    ),
+    implemented(
         "health",
         "xpst-surface",
         "The connectivity report: sources, the canonical auth table, circuit breakers, state statistics, quotas, stored-session ages, the persisted cooldown view and the network probe; payload byte-compared with the Python CLI over a no-credential, a one-platform and a failing-probe profile. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet, and inventing a verdict is the bug this surface exists to prevent.",
@@ -617,6 +623,17 @@ fn doctor(
     let mut out_ref: &mut dyn Write = out;
     let mut err_ref: &mut dyn Write = err;
     commands::doctor::run(global, leaf, &mut out_ref, &mut err_ref)
+}
+
+fn refresh_tokens(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let mut out_ref: &mut dyn Write = out;
+    let mut err_ref: &mut dyn Write = err;
+    commands::refresh_tokens::run(global, leaf, &mut out_ref, &mut err_ref)
 }
 
 fn health(

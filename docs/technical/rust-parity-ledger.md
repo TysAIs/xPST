@@ -4,7 +4,7 @@
 
 One row per leaf command of the shipped CLI. `status` is `implemented` when the Rust engine runs the command and `stub` when it answers `not implemented in the Rust engine yet`. The two columns either side are the questions a reader actually has: which crate owns the behaviour, and whether the Python implementation they are comparing against makes an outbound network call.
 
-**70 of 88 leaf commands are implemented.** The rest parse their arguments exactly as the Python CLI does and exit 1 (`NOT_IMPLEMENTED`, documented as `EXIT_GENERAL`). The 14 group commands (`analytics`, `byo`, `chat`, `config`, `failures`, `generate`, `kb`, `mcp`, `media`, `messenger`, `plugins`, `schedule`, `state`, `stream`) are containers: a bare invocation prints help in both engines, which `crates/xpst-cli/tests/parity.rs` covers.
+**71 of 88 leaf commands are implemented.** The rest parse their arguments exactly as the Python CLI does and exit 1 (`NOT_IMPLEMENTED`, documented as `EXIT_GENERAL`). The 14 group commands (`analytics`, `byo`, `chat`, `config`, `failures`, `generate`, `kb`, `mcp`, `media`, `messenger`, `plugins`, `schedule`, `state`, `stream`) are containers: a bare invocation prints help in both engines, which `crates/xpst-cli/tests/parity.rs` covers.
 
 ## Columns
 
@@ -71,7 +71,7 @@ One row per leaf command of the shipped CLI. `status` is `implemented` when the 
 | `providers` | implemented | xpst-provider | none |
 | `quota` | implemented | xpst-state | none |
 | `readiness` | implemented | xpst-cli | none |
-| `refresh-tokens` | stub | xpst-auth | yes |
+| `refresh-tokens` | implemented | xpst-auth | yes |
 | `run` | stub | xpst-core | yes |
 | `schedule add` | implemented | xpst-state | none |
 | `schedule install` | implemented | xpst-state | none |
@@ -123,6 +123,7 @@ One row per leaf command of the shipped CLI. `status` is `implemented` when the 
 | `messenger status` | xpst-provider | Config + credential-presence payload (masked token preview, reply-rule count, comment platforms) read from the encrypted store with the config fallback, including the `XPST_MESSENGER_REPLY_RULES`/`XPST_MESSENGER_COMMENT_PLATFORMS` overrides and the raw `page_id`/`webhook_path`/`comment_platforms` values `config set` writes as numbers; payload byte-compared with the Python CLI. |
 | `providers` | xpst-provider | Captured registry manifests plus the ported canonical role catalog and per-destination `provider_mode`/`visible`, with Python's legacy `.crosspstr` path fix, config-directory rebase and `str()` coercion of numeric `provider_mode`/`auth_mode`; payload byte-compared with the Python CLI on pristine, configured, community-mode, legacy-path, `--config` and `config set`-shaped profiles. |
 | `doctor` | xpst-cli | Local-only diagnostics; live probes are P1 (the report says so), so the payload differs from Python's live report by design (see the deviations). |
+| `refresh-tokens` | xpst-auth | The bounded refresh job (`token_refresh`): which platforms are due (expiry inside the 15-minute lead window, or a live badge of `expiring`), the exponential backoff with its wall-clock deadline, the credential redactor, and the 0600 `token_refresh.json` report — all byte-compared against a capture of the shipped module (`xtask/scripts/capture_refresh_tokens.py`). The three drivers are the shipped endpoints (Google token, Threads long-lived exchange, TikTok Content Posting refresh); an unconfigured profile produces the shipped `ValueError` sentence without a request. Text mode renders plain lines instead of Rich markup (`--json` is the parity surface), and `refreshed_at` is stamped from the injected clock so a test can pin it. |
 | `health` | xpst-surface | The connectivity report: sources, the canonical auth table, circuit breakers, state statistics, quotas, stored-session ages, the persisted cooldown view and the network probe; payload byte-compared with the Python CLI over a no-credential, a one-platform and a failing-probe profile. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet, and inventing a verdict is the bug this surface exists to prevent. |
 | `version` | xpst-cli | Rust engine identity (`version`, `engine`, `phase`, `commit`); `--version` matches Click's shape. Python's dependency list has no Rust equivalent, so the payload differs by design (see the deviations). |
 | `status` | xpst-state | Statistics payload byte-compared with `get_statistics()` on captured fixtures — Python's `json.dumps` separators and insertion order, including the state file's own platform order. |

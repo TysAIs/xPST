@@ -12,7 +12,7 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > sends the signal and compares the startup text, the readiness line and the exit code —
 > eighteen scenarios, including a port outside 0-65535, `--port 0` and the declared
 > `XPST_DASHBOARD_PORT` variable.
-> The ledger now reads **70 of 88**, and the three `Python network` corrections this
+> The ledger now reads **71 of 88**, and the three `Python network` corrections this
 > document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
 > map below is left as the snapshot it is; the generated ledger is the current count.
 >
