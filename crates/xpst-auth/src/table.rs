@@ -212,9 +212,12 @@ pub(crate) fn configured(input: &PlatformInput, role: Role) -> bool {
         Platform::Bluesky => facts.identifier,
         Platform::Messenger => facts.page_access_token,
         Platform::Facebook => facts.page_id && facts.page_access_token,
-        // No configuration path is defined for Rumble's API key, so nothing
-        // can be "configured" for it yet.
-        Platform::Rumble => false,
+        // Rumble's API key IS a configuration path (`accounts.rumble.api_key`),
+        // so a profile that wrote one is configured. The shipped
+        // `_configured()` has no Rumble branch and falls through to `False`,
+        // which is why the Python engine reports a keyed Rumble as
+        // `unconfigured` — a divergence recorded in the ledger, not reproduced.
+        Platform::Rumble => facts.api_key,
     }
 }
 

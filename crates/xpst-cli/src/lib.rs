@@ -136,16 +136,13 @@ fn dispatch<W: Write, E: Write>(
             return (command.handler)(global, leaf, out, err);
         }
     }
-    if let Some(command) = implemented::lookup(&key) {
-        let mut out_ref: &mut dyn Write = out;
-        let mut err_ref: &mut dyn Write = err;
-        return (command.handler)(global, leaf, &mut out_ref, &mut err_ref);
-    }
-    // `auth` is one leaf command whose default invocation is the network probe,
-    // so its ledger row stays `stub` while two of its branches are local
-    // (`api-token`, an unknown platform). The partial handler answers those and
-    // returns `None` for the rest, which then falls through to the ordinary
-    // `NOT_IMPLEMENTED` document.
+    // `auth` is ONE leaf command with a positional `platform`, so the parity
+    // manifest has one row for it and the ledger cannot say "half implemented".
+    // Its branches are answered here, before the implemented table: `auth` and
+    // `auth status` are the live report, `auth api-token` reads or rotates the
+    // dashboard token, an unknown platform is the shipped refusal, and a known
+    // platform's OAuth flow is still `NOT_IMPLEMENTED`. The table's `auth` row
+    // is the report, which is the command's default invocation.
     if key == "auth" {
         let mut out_ref: &mut dyn Write = out;
         let mut err_ref: &mut dyn Write = err;
@@ -154,6 +151,11 @@ fn dispatch<W: Write, E: Write>(
         {
             return code;
         }
+    }
+    if let Some(command) = implemented::lookup(&key) {
+        let mut out_ref: &mut dyn Write = out;
+        let mut err_ref: &mut dyn Write = err;
+        return (command.handler)(global, leaf, &mut out_ref, &mut err_ref);
     }
     not_implemented(&key, global, leaf, out, err)
 }

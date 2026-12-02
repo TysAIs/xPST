@@ -107,6 +107,12 @@ READ_ONLY_CALLS = [
     # provider short-circuits before a socket opens and the payload is
     # deterministic apart from the probe's own `checked_at` stamps.
     ("xpst_health", {}),
+    # `xpst_auth_status` is the live authentication report: the same collector
+    # the CLI uses, with the tool's own platform order, Messenger's `auto_reply`
+    # and Rumble present. The scenario's profile has no credentials, so every
+    # provider short-circuits before a socket opens and the payload is
+    # deterministic apart from the probe's own clock stamps.
+    ("xpst_auth_status", {}),
     ("xpst_best_time", {}),
     ("xpst_followers", {}),
     # `xpst_cross_post_analytics` reads the local ledger only. The three seeded
@@ -321,7 +327,19 @@ MASK_FIELDS = {"xpst_chat": ["checked_at"]}
 # stamps `checked_at`/`checked_at_iso`/`check_age_seconds` on every provider
 # entry, so two runs never agree on them; the keys stay in the document (a
 # dropped field still fails) and the rest is byte-compared.
-MASK_KEYS_ANY_DEPTH = {"xpst_health": ["checked_at", "checked_at_iso", "check_age_seconds"]}
+MASK_KEYS_ANY_DEPTH = {
+    "xpst_health": ["checked_at", "checked_at_iso", "check_age_seconds"],
+    # `xpst_auth_status` stamps the same three on every provider entry and on the
+    # credential watchdog's `generated_at`; the keys stay in the document (a
+    # dropped field still fails) and the rest is byte-compared.
+    "xpst_auth_status": [
+        "checked_at",
+        "checked_at_iso",
+        "check_age_seconds",
+        "generated_at",
+        "generated_at_iso",
+    ],
+}
 
 # Keys whose STRING value is a clock reading or a random identifier, replaced at
 # any depth. The setup transaction stamps `created_at`/`updated_at` on every

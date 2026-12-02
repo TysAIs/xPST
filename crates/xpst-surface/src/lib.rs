@@ -15,8 +15,19 @@
 //! `kb add` and the MCP server both need it, and `xpst-mcp` cannot be depended
 //! on by the CLI.
 
+/// Serialises the tests that mutate the process environment.
+///
+/// `ytdlp`'s resolver and `health`'s source rows both read `XPST_YTDLP_PATH`,
+/// `PATH` and `XPST_PYTHON` from the process, and a test that pins them has to
+/// write them. A per-test mutex only serialises a test against itself; this one
+/// is shared by every test in the crate that touches those variables, so a
+/// parallel run cannot observe another test's temporary environment.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub mod analytics;
 pub mod auth_facts;
+pub mod auth_status;
 pub mod best_time;
 pub mod bio;
 pub mod bootstrap;

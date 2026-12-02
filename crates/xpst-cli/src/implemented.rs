@@ -130,6 +130,12 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         refresh_tokens,
     ),
     implemented(
+        "auth",
+        "xpst-auth",
+        "The live authentication report (`_show_auth_status` → `collect_live_auth_status`): the credential store's keys, the canonical per-provider table with its truthful badge, the quota remaining, the forward-looking credential watchdog and the `--refresh` half. The verdicts come from a live `ProbeSource` over `xpst-verify`'s identity requests — one request per platform, no retries, no token refresh — so a credentialed provider is proven rather than assumed; a credential shape the read-only endpoint cannot use (a browser cookie session) is `unsupported`, and a provider with no identity endpoint keeps the honest `unverified` placeholder. Payload byte-compared with the Python CLI over a no-credential, a one-platform and a failing-probe profile. Text mode renders plain lines instead of Rich's table (`--json` is the parity surface).",
+        auth_status,
+    ),
+    implemented(
         "health",
         "xpst-surface",
         "The connectivity report: sources, the canonical auth table, circuit breakers, state statistics, quotas, stored-session ages, the persisted cooldown view and the network probe; payload byte-compared with the Python CLI over a no-credential, a one-platform and a failing-probe profile. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet, and inventing a verdict is the bug this surface exists to prevent.",
@@ -634,6 +640,17 @@ fn refresh_tokens(
     let mut out_ref: &mut dyn Write = out;
     let mut err_ref: &mut dyn Write = err;
     commands::refresh_tokens::run(global, leaf, &mut out_ref, &mut err_ref)
+}
+
+fn auth_status(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let mut out_ref: &mut dyn Write = out;
+    let mut err_ref: &mut dyn Write = err;
+    commands::auth_status::run(global, leaf, &mut out_ref, &mut err_ref)
 }
 
 fn health(

@@ -10,6 +10,7 @@
 pub mod analytics;
 pub mod app;
 pub mod auth;
+pub mod auth_status;
 pub mod best_time;
 pub mod bio;
 pub mod bootstrap;

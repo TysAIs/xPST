@@ -102,6 +102,26 @@ impl TokenState {
             Self::Unknown => Badge::Unknown,
         }
     }
+
+    /// Parse a wire name back into a state (`None` for an unrecognised one).
+    ///
+    /// The inverse of [`Self::as_str`], used by the credential watchdog, which
+    /// reads the state out of a rendered entry rather than carrying the enum.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [
+            Self::Valid,
+            Self::Expiring,
+            Self::ExpiredRefreshable,
+            Self::ExpiredUnrefreshable,
+            Self::Unconfigured,
+            Self::SourceOnly,
+            Self::Disabled,
+            Self::Unknown,
+        ]
+        .into_iter()
+        .find(|state| state.as_str() == text)
+    }
 }
 
 /// The rendered badge (`xpst.token_state.BADGE_*`). Only [`Self::Connected`]
@@ -195,6 +215,9 @@ impl std::fmt::Display for Platform {
 
 impl Platform {
     /// Every provider, in the order the Python catalog reports them.
+    /// `provider_truth.SUPPORTED_PROVIDERS` order, which is the order every
+    /// canonical payload renders in — Messenger before Facebook, Rumble before
+    /// the local source.
     pub const ALL: [Self; 10] = [
         Self::YouTube,
         Self::X,

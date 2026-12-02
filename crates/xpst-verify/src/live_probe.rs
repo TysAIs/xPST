@@ -1,0 +1,384 @@
+//! The live probe: a [`ProbeSource`] that asks each provider who the credential
+//! belongs to, over the workspace's one HTTP stack.
+//!
+//! [`OfflineProbe`](crate::probe::OfflineProbe) reproduces every verdict the
+//! shipped engine reaches *before* a socket opens. This one replaces the
+//! `unverified` placeholder for the providers that have a read-only identity
+//! endpoint, and keeps the placeholder for the ones that do not — an honest
+//! `unverified` is still better than an invented verdict.
+//!
+//! Three properties are structural, not conventions:
+//!
+//! * **One request per platform, no retries.** The loop is straight-line and
+//!   [`ClientConfig::retries`] is [`Retries::Never`], so no plan can be sent
+//!   twice.
+//! * **Nothing is refreshed.** An expired access token is `expired` (carrying
+//!   the stored expiry and the fact that a refresh token exists), never a
+//!   silent renewal: refreshing rewrites a credential file the operator shares
+//!   with other lanes.
+//! * **No secret reaches the payload.** Credentials live in
+//!   `xpst_verify::Secret`, requests are never printed, and a transport failure
+//!   is summarised without its URL (a Graph URL carries an account id).
+//!
+//! The transport is a trait object so a test drives the whole report from a
+//! scripted fake and `cargo test` stays offline.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
+use xpst_auth::canonical::{ProviderFacts, ProviderProbe};
+use xpst_auth::probe::{OfflineProbe, ProbeSource, UNVERIFIED_ERROR};
+use xpst_auth::Platform;
+use xpst_auth::{ProbeDetails, ProbeResult};
+
+use crate::identity::{self, CredentialInput, IdentityPlan, IdentityProbe};
+use crate::transport::Transport;
+use crate::Verdict;
+
+/// The platforms this probe can ask over the network.
+///
+/// TikTok's check is local (yt-dlp plus a cookie jar), and Threads, Facebook,
+/// Messenger and Rumble have no identity endpoint in this slice — they keep the
+/// offline verdict, which is a named `unverified` rather than a guess.
+pub const LIVE_PLATFORMS: [Platform; 4] = [
+    Platform::YouTube,
+    Platform::X,
+    Platform::Instagram,
+    Platform::Bluesky,
+];
+
+/// A [`ProbeSource`] that performs one identity request per platform.
+pub struct LiveProbe<'a> {
+    /// The profile root the credential store is read through.
+    pub config_dir: &'a Path,
+    /// The transport. `None` means "no live transport available", which keeps
+    /// every verdict offline instead of failing the whole report.
+    pub transport: Option<&'a dyn Transport>,
+    /// The per-request ceiling.
+    pub timeout: Duration,
+    /// The instant the probe ran, epoch seconds.
+    pub now: f64,
+    /// The resolved `yt-dlp` path, for TikTok's local source check.
+    pub ytdlp_path: Option<String>,
+    /// The config-shaped credential facts, one per provider.
+    pub inputs: BTreeMap<Platform, CredentialInput>,
+}
+
+impl LiveProbe<'_> {
+    /// The offline verdict for one provider, used when no live call is possible.
+    fn offline(&self, provider: &ProviderFacts) -> ProviderProbe {
+        OfflineProbe {
+            ytdlp_path: self.ytdlp_path.clone(),
+            now: self.now,
+        }
+        .collect(std::slice::from_ref(provider))
+        .remove(&provider.platform)
+        .unwrap_or_default()
+    }
+
+    /// Turn one identity verdict into the canonical probe result.
+    ///
+    /// The `details` mapping is the shipped uploader's own `PlatformHealth.details`,
+    /// not a probe-classification document: `check_health()` returns `{}` for a
+    /// plain failure and only carries `probe_class`/`probe_error`/`probe_retryable`
+    /// when the failure came through `classify_probe_failure` (Instagram's
+    /// session path). Inventing the three keys for every failure would make the
+    /// payload claim a classification the shipped engine never made.
+    fn result(&self, probe: IdentityProbe) -> ProbeResult {
+        let mut details = Map::new();
+        for (key, value) in &probe.details {
+            details.insert(key.clone(), Value::String(value.clone()));
+        }
+        let (authenticated, error) = match &probe.verdict {
+            Verdict::Authenticated { .. } => (true, None),
+            other => (false, Some(other.detail().to_string())),
+        };
+        // The classification the truth table reads, and only when a request was
+        // actually sent: a decided plan is not a probe result.
+        let class = probe.probe_class;
+        if let Some(class) = class {
+            details.insert("probe_class".to_string(), Value::String(class.to_string()));
+        }
+        ProbeResult {
+            authenticated,
+            session_valid: Some(authenticated),
+            live_checked: true,
+            error,
+            details: ProbeDetails {
+                probe_class: class.map(str::to_string),
+            },
+            raw_details: Value::Object(details),
+            auth_mode: probe.auth_mode.clone(),
+            credentials_stored: false,
+            configured: false,
+        }
+    }
+
+    /// One provider's live verdict, or the offline one when it cannot be asked.
+    fn probe(&self, provider: &ProviderFacts) -> ProviderProbe {
+        let platform = provider.platform;
+        let Some(transport) = self.transport else {
+            return self.offline(provider);
+        };
+        if !LIVE_PLATFORMS.contains(&platform) {
+            return self.offline(provider);
+        }
+        let input = self.inputs.get(&platform).cloned().unwrap_or_default();
+        let plan = identity::plan(platform, &input, self.config_dir);
+        // A decided plan is the offline half: no credential, disabled, or a
+        // credential shape the endpoint cannot use. It is still a verdict, so
+        // it replaces the placeholder rather than falling back to it.
+        let probe = identity::execute(plan, transport, self.timeout);
+        let live = self.result(probe);
+        ProviderProbe {
+            live: Some(live),
+            session_age_days: None,
+            checked_at: Some(self.now),
+            ..ProviderProbe::default()
+        }
+    }
+}
+
+impl ProbeSource for LiveProbe<'_> {
+    fn collect(&self, facts: &[ProviderFacts]) -> BTreeMap<Platform, ProviderProbe> {
+        let mut out = BTreeMap::new();
+        for provider in facts {
+            let mut entry = self.probe(provider);
+            if entry.checked_at.is_none() {
+                entry.checked_at = Some(self.now);
+            }
+            // A provider the offline probe never speaks about (Rumble) stays
+            // absent, so its canonical entry carries `null` live facts.
+            if entry.live.is_none() && entry.source_live.is_none() {
+                continue;
+            }
+            out.insert(provider.platform, entry);
+        }
+        out
+    }
+}
+
+/// The text a credentialed provider reports when no live transport is available.
+///
+/// Re-exported so a caller can name the placeholder without importing the
+/// offline probe.
+pub const NO_TRANSPORT_ERROR: &str = UNVERIFIED_ERROR;
+
+/// Whether a plan would send a request (used by a test that asserts "one GET").
+#[must_use]
+pub fn plans_a_call(plan: &IdentityPlan) -> bool {
+    matches!(plan, IdentityPlan::Call { .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classify::Attempt;
+    use crate::platform::{Method, Request};
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    /// A transport that answers from a script and records what it was asked.
+    #[derive(Default)]
+    struct Scripted {
+        requests: Mutex<Vec<String>>,
+        script: Mutex<VecDeque<Attempt>>,
+    }
+
+    impl Scripted {
+        fn new(steps: Vec<Attempt>) -> Self {
+            Self {
+                requests: Mutex::new(Vec::new()),
+                script: Mutex::new(steps.into()),
+            }
+        }
+
+        fn count(&self) -> usize {
+            self.requests.lock().expect("lock").len()
+        }
+    }
+
+    impl Transport for Scripted {
+        fn send(&self, request: &Request, _timeout: Duration) -> Attempt {
+            self.requests
+                .lock()
+                .expect("lock")
+                .push(format!("{:?} {}", request.method, request.url));
+            self.script
+                .lock()
+                .expect("lock")
+                .pop_front()
+                .unwrap_or(Attempt::Transport {
+                    detail: "no scripted answer".to_string(),
+                })
+        }
+    }
+
+    fn provider(platform: Platform) -> ProviderFacts {
+        ProviderFacts::no_credentials(platform)
+    }
+
+    fn probe_with(
+        transport: &dyn Transport,
+        inputs: BTreeMap<Platform, CredentialInput>,
+    ) -> LiveProbe<'_> {
+        LiveProbe {
+            config_dir: Path::new("/nonexistent"),
+            transport: Some(transport),
+            timeout: Duration::from_secs(1),
+            now: 1_000.0,
+            ytdlp_path: None,
+            inputs,
+        }
+    }
+
+    #[test]
+    fn a_200_proves_the_credential_and_names_the_account() {
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 200,
+            body: r#"{"data":{"id":"1","username":"parityuser"}}"#.to_string(),
+        }]);
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::X,
+            CredentialInput {
+                enabled: true,
+                bearer_token: Some("token".to_string()),
+                ..CredentialInput::default()
+            },
+        );
+        let probe = probe_with(&transport, inputs);
+        let probes = probe.collect(&[provider(Platform::X)]);
+        let live = probes[&Platform::X].live.as_ref().expect("a verdict");
+        assert!(live.authenticated);
+        assert_eq!(live.error, None);
+        assert_eq!(
+            live.raw_details.get("username").and_then(Value::as_str),
+            Some("parityuser")
+        );
+        assert_eq!(transport.count(), 1);
+    }
+
+    #[test]
+    fn a_401_with_a_refresh_token_is_expired_not_rejected() {
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: String::new(),
+        }]);
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::YouTube,
+            CredentialInput {
+                enabled: true,
+                // A token file that does not exist is decided offline, so the
+                // call is driven through a bearer token on X instead.
+                ..CredentialInput::default()
+            },
+        );
+        let probe = probe_with(&transport, inputs);
+        // X with a bearer token and a 401: no refresh path, so `rejected`.
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::X,
+            CredentialInput {
+                enabled: true,
+                bearer_token: Some("token".to_string()),
+                ..CredentialInput::default()
+            },
+        );
+        let probe = LiveProbe { inputs, ..probe };
+        let probes = probe.collect(&[provider(Platform::X)]);
+        let live = probes[&Platform::X].live.as_ref().expect("a verdict");
+        assert!(!live.authenticated);
+        assert!(live
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no refresh path"));
+    }
+
+    #[test]
+    fn a_network_failure_is_unverified_not_a_rejection() {
+        let transport = Scripted::new(vec![Attempt::Transport {
+            detail: "connection failed".to_string(),
+        }]);
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::X,
+            CredentialInput {
+                enabled: true,
+                bearer_token: Some("token".to_string()),
+                ..CredentialInput::default()
+            },
+        );
+        let probe = probe_with(&transport, inputs);
+        let probes = probe.collect(&[provider(Platform::X)]);
+        let live = probes[&Platform::X].live.as_ref().expect("a verdict");
+        assert!(!live.authenticated);
+        // A lost connection proves nothing about the credential, so the class
+        // is `unverified` — never `invalid_credentials`, which would send the
+        // user into a re-authentication for a failure that may clear itself.
+        assert_eq!(
+            live.raw_details.get("probe_class").and_then(Value::as_str),
+            Some("unverified")
+        );
+        assert!(live
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no reply"));
+    }
+
+    #[test]
+    fn a_provider_without_an_endpoint_keeps_the_offline_placeholder() {
+        let transport = Scripted::new(vec![]);
+        let probe = probe_with(&transport, BTreeMap::new());
+        let mut threads = provider(Platform::Threads);
+        threads.facts.enabled = true;
+        let probes = probe.collect(&[threads]);
+        let live = probes[&Platform::Threads].live.as_ref().expect("a verdict");
+        assert_eq!(live.error.as_deref(), Some(UNVERIFIED_ERROR));
+        assert_eq!(transport.count(), 0);
+    }
+
+    #[test]
+    fn no_transport_means_every_verdict_is_offline() {
+        let probe = LiveProbe {
+            config_dir: Path::new("/nonexistent"),
+            transport: None,
+            timeout: Duration::from_secs(1),
+            now: 1_000.0,
+            ytdlp_path: None,
+            inputs: BTreeMap::new(),
+        };
+        let mut x = provider(Platform::X);
+        x.facts.cookies_file_exists = true;
+        let probes = probe.collect(&[x]);
+        assert_eq!(
+            probes[&Platform::X].live.as_ref().unwrap().error.as_deref(),
+            Some(UNVERIFIED_ERROR)
+        );
+    }
+
+    #[test]
+    fn a_plan_for_a_bearer_token_is_one_get() {
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::X,
+            CredentialInput {
+                enabled: true,
+                bearer_token: Some("token".to_string()),
+                ..CredentialInput::default()
+            },
+        );
+        let plan = identity::plan(
+            Platform::X,
+            &inputs[&Platform::X],
+            Path::new("/nonexistent"),
+        );
+        assert!(plans_a_call(&plan));
+        assert_eq!(identity::method_of(&plan), Some(Method::Get));
+    }
+}

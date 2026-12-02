@@ -318,8 +318,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_auth_status",
         Consent::ReadOnly,
-        Implementation::Stub {
-            reason: "probes platform credentials, which needs the network",
+        Implementation::Ported {
+            handler: crate::tools::auth_status::run,
+            render: Render::Pretty,
         },
     ),
     (

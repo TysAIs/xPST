@@ -39,6 +39,8 @@
 
 mod classify;
 mod credentials;
+pub mod identity;
+pub mod live_probe;
 mod plan;
 mod platform;
 mod report;
@@ -49,6 +51,10 @@ use std::time::Duration;
 
 pub use classify::{classify, Attempt, Context, Verdict};
 pub use credentials::{plans, PlanError};
+pub use identity::{
+    execute, plan, CredentialInput, IdentityPlan, IdentityProbe, LIVE_CHECK_TIMEOUT_SECONDS,
+};
+pub use live_probe::{LiveProbe, LIVE_PLATFORMS};
 pub use plan::{Action, Plan};
 pub use platform::{Method, Platform, Request};
 pub use report::{plan_lines, PlatformReport, Report};

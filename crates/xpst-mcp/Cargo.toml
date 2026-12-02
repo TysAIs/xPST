@@ -40,6 +40,10 @@ xpst-limits = { version = "1.3.0", path = "../xpst-limits" }
 xpst-core = { path = "../xpst-core" }
 xpst-state = { workspace = true }
 xpst-surface = { path = "../xpst-surface" }
+# `xpst_auth_status` is the first tool that opens a socket: the identity requests
+# and their classifier are `xpst-verify`'s, and the live `ProbeSource` that feeds
+# the canonical table lives there too.
+xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
 
 [dev-dependencies]
 # The follower tests seed the ledger through the shipped store, so the schema is

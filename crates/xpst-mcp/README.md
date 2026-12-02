@@ -57,6 +57,7 @@ safe).
 | `xpst_stream` | captured stream registry, credential store, `config.yaml` | `stream_report()`: every platform's ingest class, `key_present`, and whether xPST could fetch a key itself. An unknown `platform` is the payload with `code: unknown_platform` and `isError: true`. `include_live: true` answers `not_implemented`. |
 | `xpst_preflight` | `config.yaml`, credential store, quota ledger, ffprobe | The composite: `resolve_targets`, `content_verdict`, `PostPreflightService.plan` and `build_route_plan` in one document. Never uploads, never touches the network. |
 | `xpst_auth_start` | captured provider registry | The human-only auth plan: `platform`, `status: human_action_required`, `browser_opened: false`, the `xpst connect <platform>` command and the provider's docs URL. Never opens a browser, never accepts a secret. Compact render, as Python's handler does. |
+| `xpst_auth_status` | credential store, `config.yaml`, one identity request per platform | `_handle_auth_status()`: the same live collector the CLI uses, so an agent asking "is this account usable?" gets the honest badge plus the timestamp it was derived from. The verdicts come from `xpst_verify::LiveProbe` — one request per platform, no retries, no token refresh — so a credentialed provider is proven rather than assumed; a credential shape the read-only endpoint cannot use (a browser cookie session) is `unsupported`, and a provider with no identity endpoint keeps the honest `unverified` placeholder. The document is NOT the CLI's: platforms are ordered by `token_state.PLATFORM_ORDER`, Messenger carries `auto_reply`, and Rumble is present here and absent from the CLI. |
 | `xpst_setup_start` | `setup_transaction.json` | `SetupTransactionService.start_json()`: the shared resumable onboarding transaction, created from `selected_role_capabilities` (defaults to the five built-in role-capabilities) or returned as-is when one is already active. `indent=2, sort_keys=True`, as Python's handler does. |
 | `xpst_setup_status` | `setup_transaction.json` | `status_json()`: the active transaction and its pending human actions, or `transaction: null` when there is none. Never creates one. |
 | `xpst_setup_resume` | `setup_transaction.json` | `resume_json()`: step state, `step_updates`, caller-verified `readiness`, `finish_later` and an allowlisted `error` code. Completion is derived from readiness, never trusted from disk. |
@@ -86,7 +87,6 @@ ledger), or it writes through an engine service that does not exist in Rust yet.
 | `xpst_post` | publishes through provider adapters, which are not ported |
 | `xpst_failures_retry` | re-uploads through provider adapters, which are not ported |
 | `xpst_backfill` | re-posts through provider adapters, which are not ported |
-| `xpst_auth_status` | probes platform credentials, which needs the network |
 | `xpst_delete` | deletes posts on the platform, which needs provider adapters |
 | `messenger_send` | sends through the Meta Graph API |
 | `xpst_messenger_check_comments` | reads and replies on the Meta Graph API |

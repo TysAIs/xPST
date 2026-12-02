@@ -289,6 +289,7 @@ fn the_ported_surface_is_exactly_the_read_only_network_free_set() {
             "xpst_activity",
             "xpst_analytics",
             "xpst_auth_start",
+            "xpst_auth_status",
             "xpst_best_time",
             "xpst_bio_get",
             "xpst_byo_app",
