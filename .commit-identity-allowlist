@@ -17,3 +17,10 @@
 # Agent placeholder identity used by the 2026-11-24 parity stack. The domain has
 # no dot, so it is not a routable public mailbox and cannot identify a person.
 p@l  agent placeholder from the 2026-11-24 parity stack; domain is not routable
+
+# Dependabot's own sign-off trailer (`Signed-off-by: dependabot[bot]
+# <support@github.com>`), present on six dependency-bump commits. It is GitHub's
+# bot support mailbox -- a role address that names no person -- and it is not a
+# `noreply@` local part, so it needs an entry rather than a shape rule. Scoped to
+# the exact address: a personal mailbox on github.com still fails.
+support@github.com  dependabot[bot] sign-off trailer; GitHub's bot support role address, names no person
