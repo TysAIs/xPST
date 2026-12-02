@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a commit in a range carries a personal author or committer email.
+"""Fail when a commit in a range carries a personal email in its identity or trailers.
 
 Why this exists
 ---------------
@@ -8,6 +8,19 @@ commit metadata, so a commit whose author and committer were a personal mailbox
 shipped to the public ``main`` branch and stayed there: ``git log`` hands the
 address to anyone who clones, and it is harvestable forever. This guard closes
 that hole for every *new* commit.
+
+Commit metadata is more than ``%ae``/``%ce``
+-------------------------------------------
+A commit message can name a mailbox in a ``Co-authored-by:`` trailer (or
+``Signed-off-by:``, ``Reviewed-by:``, ``Acked-by:``, ``Reported-by:`` -- any
+``*-by:`` key), and ``git log`` publishes the message exactly as it publishes
+the author. A commit whose author *and* committer are both the GitHub noreply
+identity can therefore still hand a scraper a personal address through its
+body, and every other gate in the repo is blind to it: the file scanners walk
+trees and blobs, never commit messages. So the guard reads the full message
+(``%B``) and runs every address in a ``*-by:`` trailer through the same
+classification as the identity fields. A folded continuation line belongs to
+the trailer above it and is scanned with it.
 
 Scope is deliberately a range, never the whole history
 -----------------------------------------------------
@@ -35,10 +48,11 @@ Everything else fails the run.
 
 Privacy of the output
 ---------------------
-Findings never echo the address. A finding carries the commit sha, which side
-of the commit it was (author or committer) and a masked form such as
-``t***@g***.com`` -- enough for the author to find and fix the commit, useless
-to a scraper reading a public CI log.
+Findings never echo the address. A finding carries the commit sha, which field
+of the commit it was (``author``, ``committer``, or the trailer key such as
+``co-authored-by``) and a masked form such as ``t***@g***.com`` -- enough for
+the author to find and fix the commit, useless to a scraper reading a public CI
+log.
 
 Exit codes
 ----------
@@ -58,6 +72,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -92,10 +107,24 @@ LOCAL_DOMAIN_SUFFIX = ".local"
 RESERVED_TLDS: frozenset[str] = frozenset({"test", "invalid", "example", "localhost"})
 RESERVED_DOMAINS: frozenset[str] = frozenset({"example.com", "example.org", "example.net"})
 
-# Field and record separators for ``git log``: neither can occur in an email
-# address, and a subject line cannot contain them either.
+# Field separator for ``git log``: it cannot occur in an email address, and a
+# subject line cannot contain it either. ``-z`` terminates each record with NUL
+# instead of a newline, so a message body that contains the old record separator
+# cannot split a commit in two.
 _FIELD_SEP = "\x1f"
-_RECORD_SEP = "\x1e"
+
+# A trailer key is ``<word>-by:`` at the start of a line (``Co-authored-by:``,
+# ``Signed-off-by:``, ``Reviewed-by:``, ``Acked-by:``, ``Reported-by:`` ...).
+# Git's own trailer syntax allows any ``<token>-by`` key, so matching the shape
+# rather than a fixed list means a new trailer convention is covered the day it
+# is used, not the day somebody remembers to add it here.
+_TRAILER_KEY_RE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9-]*-by)[ \t]*:[ \t]*(?P<value>.*)$", re.IGNORECASE)
+# An address inside a trailer value. Deliberately permissive about the local
+# part (``+``, ``.``, ``_``, ``%``, ``-``) and about the domain, because the
+# classifier -- not the regex -- decides what is personal.
+_ADDRESS_RE = re.compile(r"[^\s<>()\[\],;:\"']+@[^\s<>()\[\],;:\"']+")
+# A folded continuation line: indented, and not itself a new trailer key.
+_CONTINUATION_RE = re.compile(r"^[ \t]+\S")
 
 
 class RangeError(RuntimeError):
@@ -110,14 +139,17 @@ class CommitIdentity:
     author_email: str
     committer_email: str
     subject: str
+    # ``(trailer_key, address)`` for every address in a ``*-by:`` trailer of the
+    # full message. Empty for the overwhelming majority of commits.
+    trailer_addresses: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class Finding:
-    """A personal identity on one side of one commit. Never carries the address."""
+    """A personal address in one field of one commit. Never carries the address."""
 
     sha: str
-    role: str  # "author" or "committer"
+    role: str  # "author", "committer", or a trailer key such as "co-authored-by"
     masked: str
     subject: str
 
@@ -214,6 +246,45 @@ def load_allowlist(path: Path) -> tuple[dict[str, str], list[str]]:
     return entries, problems
 
 
+# --- Trailers --------------------------------------------------------------
+
+
+def extract_trailer_addresses(message: str) -> tuple[tuple[str, str], ...]:
+    """Return ``(key, address)`` for every address in a ``*-by:`` trailer.
+
+    Only trailer lines are read, not the whole body: a bare address in prose is
+    a different (and much rarer) leak, and scanning prose would flag quoted
+    output and documentation examples that are not identities at all. A trailer
+    is the field git itself treats as an identity, so it is the field that has
+    to be held to the identity rule.
+
+    A folded continuation line (indented, not a new key) belongs to the trailer
+    above it, so an address wrapped onto the next line is still caught. Keys are
+    lower-cased for the finding, and duplicates are collapsed so one trailer
+    repeated in a message is one finding.
+    """
+    found: list[tuple[str, str]] = []
+    current_key: str | None = None
+    for line in message.splitlines():
+        match = _TRAILER_KEY_RE.match(line)
+        if match:
+            current_key = match.group("key").lower()
+            value = match.group("value")
+        elif current_key is not None and _CONTINUATION_RE.match(line):
+            value = line
+        else:
+            # A blank line or ordinary prose ends the trailer block.
+            current_key = None
+            continue
+        key = current_key
+        if key is None:  # pragma: no cover - unreachable, keeps the type honest
+            continue
+        for address in _ADDRESS_RE.findall(value):
+            found.append((key, address.strip().rstrip(".")))
+    # Preserve order, drop exact duplicates.
+    return tuple(dict.fromkeys(found))
+
+
 # --- Git -------------------------------------------------------------------
 
 
@@ -257,24 +328,33 @@ def resolve_range(repo: Path, rev_range: str) -> str:
 
 
 def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
-    """Read every commit in ``rev_range``, oldest first."""
-    fmt = _FIELD_SEP.join(["%H", "%ae", "%ce", "%s"]) + _RECORD_SEP
-    raw = _git(repo, "log", "--reverse", f"--format={fmt}", rev_range)
+    """Read every commit in ``rev_range``, oldest first.
+
+    ``%B`` is the raw message: subject, body and trailers. It is read because a
+    ``Co-authored-by:`` trailer publishes an address exactly as the author field
+    does, and nothing else in the repo looks at commit messages. ``-z`` ends
+    each record with NUL rather than a newline, so a body containing the record
+    separator cannot split one commit into two.
+    """
+    fmt = _FIELD_SEP.join(["%H", "%ae", "%ce", "%s", "%B"])
+    raw = _git(repo, "log", "-z", "--reverse", f"--format={fmt}", rev_range)
     commits: list[CommitIdentity] = []
-    for record in raw.split(_RECORD_SEP):
+    for record in raw.split("\0"):
         record = record.strip("\n")
         if not record:
             continue
         fields = record.split(_FIELD_SEP)
-        if len(fields) < 4:
+        if len(fields) < 5:
             continue
-        sha, author_email, committer_email, subject = fields[0], fields[1], fields[2], _FIELD_SEP.join(fields[3:])
+        sha, author_email, committer_email, subject = fields[0], fields[1], fields[2], fields[3]
+        message = _FIELD_SEP.join(fields[4:])
         commits.append(
             CommitIdentity(
                 sha=sha.strip(),
                 author_email=author_email.strip(),
                 committer_email=committer_email.strip(),
                 subject=subject.strip(),
+                trailer_addresses=extract_trailer_addresses(message),
             )
         )
     return commits
@@ -284,11 +364,16 @@ def find_personal_identities(
     commits: Sequence[CommitIdentity],
     allowlist: Iterable[str] = (),
 ) -> list[Finding]:
-    """Return one finding per personal author/committer address."""
+    """Return one finding per personal address in an identity field or a trailer."""
     allowed = list(allowlist)
     findings: list[Finding] = []
     for commit in commits:
-        for role, address in (("author", commit.author_email), ("committer", commit.committer_email)):
+        fields: list[tuple[str, str]] = [
+            ("author", commit.author_email),
+            ("committer", commit.committer_email),
+            *commit.trailer_addresses,
+        ]
+        for role, address in fields:
             if is_allowed(address, allowed):
                 continue
             findings.append(
@@ -374,11 +459,12 @@ def main(argv: list[str] | None = None) -> int:
         if findings:
             offenders = len({finding.sha for finding in findings})
             print(
-                f"{len(findings)} personal identity finding(s) across {offenders} commit(s). "
-                "Set `git config user.email` to your GitHub noreply address and amend."
+                f"{len(findings)} personal address finding(s) across {offenders} commit(s). "
+                "Set `git config user.email` to your GitHub noreply address and amend; "
+                "for a trailer, rewrite the message (`git commit --amend`) to use a noreply address."
             )
         else:
-            print(f"OK: {len(commits)} commit(s), no personal author/committer email.")
+            print(f"OK: {len(commits)} commit(s), no personal email in any identity or trailer.")
 
     if args.no_fail:
         return 0

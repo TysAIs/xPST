@@ -48,6 +48,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `main`, so a full-history walk would fail forever and block every PR. Removing
   that commit is a human history-rewrite decision. `CONTRIBUTING.md` states the
   rule for contributors.
+- **The commit-identity guard reads commit messages too, not just `%ae`/`%ce`.**
+  A `Co-authored-by:` (or any `*-by:`) trailer publishes an address exactly as
+  the author field does — `git log` hands the message out to anyone who clones —
+  and every other gate was blind to it: the file scanners walk trees and blobs,
+  never commit messages. So a commit whose author *and* committer were both the
+  GitHub noreply identity could still leak a personal mailbox in its body.
+  `scripts/check_commit_identities.py` now reads the full message (`%B`, with
+  `-z` record termination so a body cannot forge a record break), extracts every
+  address from a `*-by:` trailer — including a folded continuation line — and
+  runs it through the same `is_allowed()`/`mask_address()` path as the identity
+  fields, reporting the trailer key as the finding's role. Only trailers are
+  scanned, not prose: a bare address in a body is a different leak class and
+  scanning prose would flag quoted output and documentation examples. The one
+  real trailer address in `main`'s history, dependabot's
+  `Signed-off-by: dependabot[bot] <support@github.com>`, is a GitHub bot role
+  address and is covered by an allow-list entry with a reason (scoped to the
+  exact address, so a personal mailbox on `github.com` still fails). Zero
+  `Co-authored-by` trailers exist on `main` today, so nothing turned red
+  retroactively.
 - **TikTok publishing through a rented aggregator (Zernio), as a route on `tiktok`.**
   TikTok's Content Posting API forces unaudited clients to private posts and
   TikTok's audit rules reject a tool that uploads to accounts its operator
