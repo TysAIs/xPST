@@ -169,6 +169,138 @@ fn the_reported_count_matches_the_table() {
     );
 }
 
+/// The `mcp start` note is the ledger's only prose claim about the MCP surface:
+/// it states how many of the tools are ported and names them, in registry
+/// order. Nothing else pins it — `crates/xpst-mcp/tests/parity.rs` pins the
+/// registry against Python, not this sentence — so it silently under-reported
+/// the surface for two tranches (`xpst_health`, `xpst_auth_status`) while every
+/// gate stayed green. These tests hold the sentence to the registry.
+mod mcp_surface_note {
+    use super::*;
+
+    const PATH: &str = "mcp start";
+
+    fn note() -> &'static str {
+        implemented::lookup(PATH)
+            .unwrap_or_else(|| panic!("`{PATH}` is implemented but has no table row"))
+            .note
+    }
+
+    /// `(stated ported count, stated total, names in the order written)`.
+    ///
+    /// The sentence is `… <count> of the <total> tools are ported (`a`, `b`); …`.
+    /// A shape change panics here rather than passing vacuously: this guard is
+    /// only worth having if it fails when it can no longer read the claim.
+    fn parse(note: &str) -> (usize, usize, Vec<String>) {
+        let marker = " tools are ported (";
+        let start = note.find(marker).unwrap_or_else(|| {
+            panic!("the `{PATH}` note no longer reads `N of the M tools are ported (…)`; update this guard with the new shape")
+        });
+        // The sentence reads `<count> of the <total> tools are ported (…)`, so
+        // walking backwards gives total, "the", "of", count.
+        let mut words = note[..start].split_whitespace().rev();
+        let total: usize = words
+            .next()
+            .and_then(|word| word.parse().ok())
+            .unwrap_or_else(|| panic!("the `{PATH}` note's total is not a number"));
+        assert_eq!(
+            (words.next(), words.next()),
+            (Some("the"), Some("of")),
+            "the `{PATH}` note no longer reads `N of the M tools are ported`"
+        );
+        let count: usize = words
+            .next()
+            .and_then(|word| word.parse().ok())
+            .unwrap_or_else(|| panic!("the `{PATH}` note's count is not a number"));
+
+        let list_start = start + marker.len();
+        let list_end = note[list_start..]
+            .find(");")
+            .map(|offset| list_start + offset)
+            .unwrap_or_else(|| panic!("the `{PATH}` note's ported list is not closed with `);`"));
+        let names: Vec<String> = note[list_start..list_end]
+            .split(", ")
+            .map(|item| {
+                item.strip_prefix('`')
+                    .and_then(|item| item.strip_suffix('`'))
+                    .unwrap_or_else(|| {
+                        panic!("the `{PATH}` note lists `{item}`, which is not backticked")
+                    })
+                    .to_string()
+            })
+            .collect();
+        (count, total, names)
+    }
+
+    #[test]
+    fn the_stated_count_is_the_registrys_ported_count() {
+        let registry = xpst_mcp::registry();
+        let (count, total, names) = parse(note());
+        assert_eq!(
+            total,
+            registry.len(),
+            "the `{PATH}` note says the surface has {total} tools; the registry has {}",
+            registry.len()
+        );
+        assert_eq!(
+            count,
+            registry.ported_count(),
+            "the `{PATH}` note says {count} tools are ported; the registry has {}",
+            registry.ported_count()
+        );
+        assert_eq!(
+            names.len(),
+            count,
+            "the `{PATH}` note states {count} ported tools but lists {}",
+            names.len()
+        );
+        // The other number in the same sentence ("the 46-tool surface") is a
+        // separate literal and rots the same way.
+        let surface = format!("the {}-tool surface", registry.len());
+        assert!(
+            note().contains(&surface),
+            "the `{PATH}` note no longer says `{surface}`"
+        );
+    }
+
+    #[test]
+    fn the_named_set_is_the_registrys_ported_set_in_registry_order() {
+        let registry = xpst_mcp::registry();
+        let (_, _, names) = parse(note());
+        let ported: Vec<&str> = registry
+            .entries()
+            .iter()
+            .filter(|entry| entry.is_ported())
+            .map(|entry| entry.name)
+            .collect();
+
+        // Both directions, with a message that names the offender: a ported
+        // tool missing from the list under-reports the surface, and a listed
+        // tool that is a stub over-reports it.
+        let missing: Vec<&&str> = ported
+            .iter()
+            .filter(|name| !names.iter().any(|listed| listed == *name))
+            .collect();
+        let extra: Vec<&String> = names
+            .iter()
+            .filter(|listed| !ported.contains(&listed.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "the `{PATH}` note's ported list drifted from the registry: \
+             ported but unlisted {missing:?}, listed but not ported {extra:?}"
+        );
+
+        // Order is part of the claim: the list is a reader's map of the
+        // surface, so it follows `ENTRIES`, not the order names were added.
+        let listed: Vec<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(
+            listed, ported,
+            "the `{PATH}` note lists the ported tools out of registry order"
+        );
+    }
+}
+
 #[test]
 fn dispatch_still_refuses_an_unimplemented_command() {
     // The other half of the contract: a stub must not silently print nothing
