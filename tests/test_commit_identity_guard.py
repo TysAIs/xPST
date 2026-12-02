@@ -741,6 +741,302 @@ def test_step_body_rejects_an_unreachable_head(tmp_path):
     assert "::error::" in combined
 
 
+# --- Trailers: a personal address in the message body is the same leak ------
+# The guard read ``%ae``/``%ce`` only, so a commit whose author *and* committer
+# were both the GitHub noreply identity could still publish a personal mailbox
+# in a ``Co-authored-by:`` trailer -- and ``git log`` hands the message out
+# exactly as it hands out the author. ``scan_public_safety.py --history`` walks
+# trees and blobs, never commit messages, so no other gate covered it. These
+# tests pin the field the guard was blind to.
+#
+# The planted address is a fictional free-mail-shaped domain assembled from
+# fragments, like every other address in this file, so the tree scanner finds
+# no contiguous literal here.
+
+TRAILER_DOMAIN = "fictional" + "-" + "mailbox" + "." + "dev"
+TRAILER_EMAIL = "some" + "one" + "@" + TRAILER_DOMAIN
+# Dependabot's own sign-off trailer, which is real and must not turn main red.
+DEPENDABOT_EMAIL = "support" + "@" + "github" + "." + "com"
+
+
+def _commit_with_body(repo: Path, message: str, *, author: str = NOREPLY_EMAIL) -> str:
+    """Commit a message whose body carries trailers, author/committer both clean.
+
+    This is the reviewer's fixture shape: nothing in ``%ae``/``%ce`` is personal,
+    so only a guard that reads the message can see the leak.
+    """
+    env = _git_env(repo)
+    env["GIT_AUTHOR_EMAIL"] = author
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text(message + "\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", message, env=env)
+    return _run(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_personal_co_author_trailer_fails_with_a_clean_identity(tmp_path):
+    """The reviewer's fixture: noreply author and committer, personal co-author.
+
+    Before this guard read ``%B`` the run exited 0 while ``git log --format=%b``
+    handed the address to anyone who cloned.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    sha = _commit_with_body(repo, f"feat: thing\n\nbody text\n\nCo-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert sha[:12] in result.stdout
+    assert "co-authored-by" in result.stdout
+    # Masked, and the literal never reaches the log.
+    assert "***@" in result.stdout
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+    assert TRAILER_EMAIL not in result.stdout + result.stderr
+
+
+def test_personal_co_author_trailer_json_is_masked(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCo-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD", "--json")
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert [finding["role"] for finding in payload["findings"]] == ["co-authored-by"]
+    assert TRAILER_DOMAIN not in result.stdout
+    assert TRAILER_EMAIL not in result.stdout
+
+
+def test_noreply_co_author_trailer_passes(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCo-authored-by: Someone <{NOREPLY_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OK: 1 commit(s)" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "address",
+    [NOREPLY_EMAIL, GITHUB_MERGE_EMAIL, AGENT_EMAIL, RESERVED_EMAIL],
+    ids=["github-noreply", "github-web-flow", "agent-local", "reserved-test-tld"],
+)
+def test_accepted_co_author_trailer_identities_pass(tmp_path, address):
+    """A trailer is held to the same rule as the identity fields, both ways."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCo-authored-by: Someone <{address}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_personal_signed_off_by_trailer_fails(tmp_path):
+    """Any ``*-by:`` key is an identity trailer, not just ``Co-authored-by``."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nSigned-off-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "signed-off-by" in result.stdout
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+
+
+def test_dependabot_sign_off_trailer_passes(tmp_path):
+    """The real trailer on six main commits must not turn the gate red.
+
+    ``Signed-off-by: dependabot[bot] <support@github.com>`` is GitHub's bot
+    support role address. It is not a ``noreply@`` local part, so it is covered
+    by an allow-list entry with a reason -- and a personal mailbox on the same
+    domain must still fail.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"deps: bump\n\nSigned-off-by: dependabot[bot] <{DEPENDABOT_EMAIL}>\n")
+
+    # The fixture repo has no allow list of its own; use the checked-in one,
+    # which is what CI runs with.
+    result = _guard(repo, "--range", "HEAD~1..HEAD", "--allow-file", str(ROOT / ".commit-identity-allowlist"))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # The exemption is the address, not the domain.
+    guard = _load_guard()
+    allowlist, problems = guard.load_allowlist(ROOT / guard.ALLOW_FILE_NAME)
+    assert problems == [], problems
+    assert guard.is_allowed(DEPENDABOT_EMAIL, allowlist) is True
+    assert guard.is_allowed("someone" + "@" + "github" + "." + "com", allowlist) is False
+
+
+def test_folded_co_author_trailer_is_still_caught(tmp_path):
+    """An address wrapped onto a continuation line belongs to the trailer above."""
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCo-authored-by: Someone\n <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+
+
+def test_uppercase_trailer_key_is_caught(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCO-AUTHORED-BY: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "co-authored-by" in result.stdout
+
+
+def test_one_personal_trailer_among_clean_ones_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(
+        repo,
+        f"feat: thing\n\nCo-authored-by: A <{NOREPLY_EMAIL}>\nCo-authored-by: B <{TRAILER_EMAIL}>\n",
+    )
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    payload = json.loads(_guard(repo, "--range", "HEAD~1..HEAD", "--json").stdout)
+    assert len(payload["findings"]) == 1
+    assert payload["findings"][0]["role"] == "co-authored-by"
+
+
+def test_allowlisted_trailer_address_passes(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nCo-authored-by: Someone <{TRAILER_EMAIL}>\n")
+    (repo / ".commit-identity-allowlist").write_text(
+        f"# test fixture\n{TRAILER_EMAIL}  fictional placeholder for this test\n",
+        encoding="utf-8",
+    )
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_body_containing_the_record_separator_does_not_split_the_commit(tmp_path):
+    """``-z`` terminates records with NUL, so a body cannot forge a record break.
+
+    With the old newline-terminated ``%x1e`` format a body carrying the record
+    separator split one commit into two records, and the second half -- the part
+    holding the trailer -- was dropped as a short record.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nweird \x1e body\n\nCo-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "co-authored-by" in result.stdout
+
+
+def test_address_in_prose_is_out_of_scope(tmp_path):
+    """Only trailers are identity fields; a bare address in prose is not scanned.
+
+    Pinned deliberately: scanning prose would flag quoted output and
+    documentation examples, and the card's scope is the trailer field.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\nContact {TRAILER_EMAIL} for details.\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (f"Co-authored-by: A <{TRAILER_EMAIL}>", (("co-authored-by", TRAILER_EMAIL),)),
+        (f"co-authored-by:A <{TRAILER_EMAIL}>", (("co-authored-by", TRAILER_EMAIL),)),
+        (f"Co-authored-by : A <{TRAILER_EMAIL}>", (("co-authored-by", TRAILER_EMAIL),)),
+        (f"Signed-off-by: A <{TRAILER_EMAIL}>", (("signed-off-by", TRAILER_EMAIL),)),
+        (f"Reviewed-by: A <{TRAILER_EMAIL}>", (("reviewed-by", TRAILER_EMAIL),)),
+        (f"Co-authored-by: A\n <{TRAILER_EMAIL}>", (("co-authored-by", TRAILER_EMAIL),)),
+        (
+            f"Co-authored-by: A <{TRAILER_EMAIL}>\nCo-authored-by: A <{TRAILER_EMAIL}>",
+            (("co-authored-by", TRAILER_EMAIL),),
+        ),
+        (f"Co-authored-by: A <{TRAILER_EMAIL}>.", (("co-authored-by", TRAILER_EMAIL),)),
+        (
+            f"Co-authored-by: A <{NOREPLY_EMAIL}>\nCo-authored-by: B <{TRAILER_EMAIL}>",
+            (("co-authored-by", NOREPLY_EMAIL), ("co-authored-by", TRAILER_EMAIL)),
+        ),
+        # Not trailers: prose, a non-`-by` key, and a bare address.
+        (f"Contact {TRAILER_EMAIL} for details.", ()),
+        (f"Fixes: {TRAILER_EMAIL}", ()),
+        ("Co-authored-by: Someone", ()),
+        ("", ()),
+    ],
+    ids=[
+        "canonical",
+        "no-space-after-colon",
+        "space-before-colon",
+        "signed-off-by",
+        "reviewed-by",
+        "folded",
+        "duplicate-collapsed",
+        "trailing-period",
+        "two-addresses",
+        "prose",
+        "non-by-key",
+        "no-address",
+        "empty",
+    ],
+)
+def test_extract_trailer_addresses(message, expected):
+    guard = _load_guard()
+
+    assert guard.extract_trailer_addresses(message) == expected
+
+
+def test_checked_in_allowlist_covers_every_trailer_on_main():
+    """No trailer address in main's history may be personal, or every PR goes red.
+
+    The guard runs on a PR range, so an address already on ``main`` that it
+    rejects turns every later branch red. This walks the real history and
+    asserts the allow list covers every trailer address it finds -- the same
+    regression ``test_checked_in_allowlist_clears_real_main_history`` pins for
+    the identity fields.
+    """
+    guard = _load_guard()
+    allowlist, problems = guard.load_allowlist(ROOT / guard.ALLOW_FILE_NAME)
+    assert problems == [], problems
+
+    shallow = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if shallow == "true":
+        # ci.yml checks out with the default depth, so a shallow clone sees one
+        # commit and this walk would pass while proving nothing. Say so instead
+        # of reporting a green check over a single commit.
+        pytest.skip("shallow clone: the full history is not present to walk")
+
+    raw = subprocess.run(
+        ["git", "-C", str(ROOT), "log", "-z", "--format=%H%x1f%B", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    personal: list[tuple[str, str]] = []
+    for record in raw.split("\0"):
+        record = record.strip("\n")
+        if not record:
+            continue
+        sha, _, message = record.partition("\x1f")
+        for key, address in guard.extract_trailer_addresses(message):
+            if not guard.is_allowed(address, allowlist):
+                personal.append((sha[:12], key))
+    assert personal == [], f"trailer address(es) on main are not covered by the allow list: {personal}"
+
+
 # --- The guard's own source must not carry a real address ------------------
 # The card that added this guard requires the script itself to be clean: a
 # personal-domain address in the source is the exact artifact the guard exists

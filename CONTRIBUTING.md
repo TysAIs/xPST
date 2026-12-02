@@ -89,6 +89,15 @@ fix it with `git commit --amend --reset-author` (or an interactive rebase) befor
 you push. If an address is genuinely not personal, add it to
 `.commit-identity-allowlist` with a reason.
 
+The same rule applies to the **message**, not just the identity fields: every
+address in a `Co-authored-by:` (or `Signed-off-by:`, `Reviewed-by:` — any
+`*-by:`) trailer is checked too, because `git log` publishes the message exactly
+as it publishes the author. A `Co-authored-by: Someone <you@personal.example>`
+turns the job red even when your author and committer are both noreply. Fix it
+by amending the message (`git commit --amend`) to use a noreply address; a
+trailer address that is genuinely not personal goes in the allow list with a
+reason, like any other.
+
 Recommended local checks:
 
 ```bash
