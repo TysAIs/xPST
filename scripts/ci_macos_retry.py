@@ -80,7 +80,7 @@ import argparse
 import json
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -266,14 +266,22 @@ def _gh(*args: str) -> str:
 
 
 def list_failed_runs(repo: str, branch: str, workflow: str, limit: int) -> list[Run]:
-    """Recent concluded-``failure`` runs on ``branch`` for ``workflow``."""
+    """Recent concluded-``failure`` runs on ``branch`` for ``workflow``.
+
+    The branch is filtered **client-side**, not with ``gh run list --branch``.
+    GitHub's server-side branch filter is an index that lags: measured
+    2026-12-02, ``--branch main --workflow ci.yml`` still answered ``ccaab42``
+    as the newest main run 1h20m after ``c9ec0fe`` had concluded ``failure``,
+    while the same query without ``--branch`` returned ``c9ec0fe`` first. A
+    capacity-cancelled run is exactly the one that needs re-running, so a stale
+    index means the lane silently never sees it -- the failure mode this
+    function exists to prevent. Fetch unfiltered and filter here.
+    """
     raw = _gh(
         "run",
         "list",
         "--repo",
         repo,
-        "--branch",
-        branch,
         "--workflow",
         workflow,
         "--limit",
@@ -284,6 +292,8 @@ def list_failed_runs(repo: str, branch: str, workflow: str, limit: int) -> list[
     runs: list[Run] = []
     for entry in json.loads(raw):
         if entry.get("conclusion") != "failure":
+            continue
+        if str(entry.get("headBranch") or "") != branch:
             continue
         runs.append(
             Run(
@@ -381,9 +391,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             except (OSError, KeyError, ValueError) as exc:
                 print(f"::error::cannot read fixture {path}: {exc}", file=sys.stderr)
                 return 2
-            verdicts.append(
-                classify(run, jobs, max_attempts=args.max_attempts, macos_prefix=args.macos_prefix)
-            )
+            verdicts.append(classify(run, jobs, max_attempts=args.max_attempts, macos_prefix=args.macos_prefix))
     else:
         try:
             runs = list_failed_runs(args.repo, args.branch, args.workflow, args.limit)
@@ -420,9 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     run_attempt=verdict.run_attempt,
                 )
                 continue
-            fresh_verdict = classify(
-                fresh, jobs, max_attempts=args.max_attempts, macos_prefix=args.macos_prefix
-            )
+            fresh_verdict = classify(fresh, jobs, max_attempts=args.max_attempts, macos_prefix=args.macos_prefix)
             verdicts[-1] = fresh_verdict
             if not fresh_verdict.should_rerun:
                 print(

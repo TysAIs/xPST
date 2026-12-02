@@ -214,6 +214,75 @@ def test_cli_reruns_a_capacity_cancellation_and_nothing_else(monkeypatch, capsys
     assert f"re-ran {capacity[0].id}" in out
 
 
+# --- The run list: the branch filter must not be server-side --------------
+# GitHub's `--branch` filter is a lagging index. Measured 2026-12-02: the newest
+# main run (`c9ec0fe`, concluded `failure`) was still missing from
+# `gh run list --branch main --workflow ci.yml` 1h20m after it concluded, while
+# the same query without `--branch` returned it first. A capacity-cancelled run
+# is exactly the one this lane must re-run, so a stale index makes the lane
+# silently do nothing -- the failure it exists to prevent.
+
+
+def test_list_failed_runs_filters_the_branch_client_side(monkeypatch) -> None:
+    """The newest main run must be found even when the server index omits it.
+
+    The stub answers the way GitHub did: the unfiltered list carries the newest
+    main run, and a server-side `--branch` filter would have dropped it. The
+    script must not pass `--branch` at all, and must still return only main.
+    """
+    calls: list[tuple[str, ...]] = []
+    payload = [
+        {
+            "databaseId": 3,
+            "conclusion": "failure",
+            "event": "push",
+            "headBranch": "main",
+            "headSha": "c" * 40,
+            "attempt": 1,
+        },
+        {
+            "databaseId": 2,
+            "conclusion": "failure",
+            "event": "push",
+            "headBranch": "feature",
+            "headSha": "b" * 40,
+            "attempt": 1,
+        },
+        {
+            "databaseId": 1,
+            "conclusion": "success",
+            "event": "push",
+            "headBranch": "main",
+            "headSha": "a" * 40,
+            "attempt": 1,
+        },
+    ]
+
+    def fake_gh(*args: str) -> str:
+        calls.append(args)
+        return json.dumps(payload)
+
+    monkeypatch.setattr(retry, "_gh", fake_gh)
+
+    runs = retry.list_failed_runs("owner/name", "main", "ci.yml", 20)
+
+    assert [run.id for run in runs] == [3], "only the failed main run is eligible"
+    assert calls, "the script must call gh"
+    assert "--branch" not in calls[0], "a server-side --branch filter lags and hides the newest run; filter client-side"
+    assert "--workflow" in calls[0]
+
+
+def test_list_failed_runs_keeps_the_limit_on_the_unfiltered_query(monkeypatch) -> None:
+    """Dropping `--branch` must not drop the bound: `--limit` still applies."""
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(retry, "_gh", lambda *a: calls.append(a) or "[]")
+
+    retry.list_failed_runs("owner/name", "main", "ci.yml", 7)
+
+    assert "--limit" in calls[0]
+    assert calls[0][calls[0].index("--limit") + 1] == "7"
+
+
 # --- The re-read: the in-script guard against a second tick ----------------
 #
 # The workflow's `concurrency` group serialises ticks, but the script must not
