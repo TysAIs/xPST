@@ -1776,6 +1776,84 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A provider that HOLDS a credential and has NO read-only identity
+        # endpoint in the Rust engine (Threads): the Rust probe answers the
+        # named `unverified` placeholder — `probe_class: unverified`, a
+        # `probe_error` sentence, `probe_retryable: true`, badge `unknown` —
+        # instead of inventing a verdict. Python probes it through the uploader
+        # and answers `THREADS_NOT_CONFIGURED` (the stored token alone is not
+        # enough: `SessionManager.get_threads_token()` needs the user id too).
+        #
+        # The row pins the placeholder's SHAPE and its named reason, and masks
+        # the places the two engines legitimately word differently, so the rest
+        # of the document — the watchdog buckets, the summary line, every other
+        # provider — is still byte-compared. Without this row the placeholder
+        # could silently become a green badge.
+        "name": "auth_status_unverified_placeholder",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  threads:\n"
+                "    enabled: true\n"
+                "  youtube:\n"
+                "    enabled: false\n"
+                "  x:\n"
+                "    enabled: false\n"
+                "  instagram:\n"
+                "    enabled: false\n"
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "credential": {"threads_access_token": "parity-threads-token"},
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "platforms.threads.error",
+            "platforms.threads.badge_reason",
+            "platforms.threads.posting_error",
+            "platforms.threads.probe_class",
+            "platforms.threads.probe_error",
+            "platforms.threads.probe_retryable",
+            "platforms.threads.details",
+            "platforms.threads.roles.video_destination.error",
+            "platforms.threads.roles.video_destination.details",
+            "platforms.threads.roles.analytics.error",
+            "platforms.threads.roles.analytics.details",
+            "platforms.threads.role_status.video_destination.error",
+            "platforms.threads.role_status.video_destination.details",
+            "platforms.threads.role_status.analytics.error",
+            "platforms.threads.role_status.analytics.details",
+            "providers.threads.error",
+            "providers.threads.badge_reason",
+            "providers.threads.posting_error",
+            "providers.threads.probe_class",
+            "providers.threads.probe_error",
+            "providers.threads.probe_retryable",
+            "providers.threads.details",
+            "providers.threads.roles.video_destination.error",
+            "providers.threads.roles.video_destination.details",
+            "providers.threads.roles.analytics.error",
+            "providers.threads.roles.analytics.details",
+            "providers.threads.role_status.video_destination.error",
+            "providers.threads.role_status.video_destination.details",
+            "providers.threads.role_status.analytics.error",
+            "providers.threads.role_status.analytics.details",
+            "credential_health.needs_attention",
+            "credential_health.entries",
+        ],
+        "compare": "stdout",
+    },
+    {
         # A DISABLED provider that still holds a credential, and that credential
         # is dead: the token document carries a refresh token but no access
         # token, so `_get_service_direct` raises the shipped sentence. The
