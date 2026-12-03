@@ -54,6 +54,13 @@ of the commit it was (``author``, ``committer``, or the trailer key such as
 the author to find and fix the commit, useless to a scraper reading a public CI
 log.
 
+The subject is masked too, and that is not decoration. A commit whose *subject*
+is the trailer (``git commit -m "Co-authored-by: A <someone@example.test>"``)
+puts the address in ``%s``, and a finding that echoed the subject verbatim would
+print the literal into the very log this guard exists to keep clean -- the masked
+field beside it would be theatre. Every address-shaped token in the subject is
+masked before it is reported, in both the text and the JSON payload.
+
 Exit codes
 ----------
 ``0`` clean, ``1`` at least one personal identity, ``2`` the range could not be
@@ -118,7 +125,17 @@ _FIELD_SEP = "\x1f"
 # Git's own trailer syntax allows any ``<token>-by`` key, so matching the shape
 # rather than a fixed list means a new trailer convention is covered the day it
 # is used, not the day somebody remembers to add it here.
-_TRAILER_KEY_RE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9-]*-by)[ \t]*:[ \t]*(?P<value>.*)$", re.IGNORECASE)
+#
+# Leading whitespace is allowed on purpose. Git's ``interpret-trailers`` only
+# recognises a trailer in the last block of the message, but a person writing a
+# trailer by hand indents it often enough that a guard which skipped indented
+# lines would be blind to exactly the shape a careless author produces. A
+# quoted trailer (``> Co-authored-by: ...``) is still out of scope: the ``>``
+# is not whitespace, so it does not match.
+_TRAILER_KEY_RE = re.compile(
+    r"^[ \t]*(?P<key>[A-Za-z][A-Za-z0-9-]*-by)[ \t]*:[ \t]*(?P<value>.*)$",
+    re.IGNORECASE,
+)
 # An address inside a trailer value. Deliberately permissive about the local
 # part (``+``, ``.``, ``_``, ``%``, ``-``) and about the domain, because the
 # classifier -- not the regex -- decides what is personal.
@@ -181,6 +198,30 @@ def mask_address(address: str) -> str:
     tail = ".".join(labels[1:])
     masked_domain = f"{head}.{tail}" if tail else head
     return f"{local[:1]}***@{masked_domain}"
+
+
+def mask_addresses_in_text(text: str) -> str:
+    """Mask every address-shaped token in free text, leaving the rest alone.
+
+    A finding carries the commit subject so its author can find the commit, and
+    a subject is free text: ``git commit -m "Co-authored-by: A <someone@example.test>"``
+    makes the *subject* the trailer, so echoing it verbatim would print the
+    literal address into the public CI log the guard exists to keep clean. The
+    masked field beside it would then be decoration.
+
+    Only address-shaped tokens are rewritten -- the subject's words survive, so
+    the finding is still actionable -- and the replacement is
+    :func:`mask_address`, the same masking the identity fields get.
+    """
+
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        # Trailing sentence punctuation is not part of the address.
+        stripped = token.rstrip(".")
+        suffix = token[len(stripped) :]
+        return mask_address(stripped) + suffix
+
+    return _ADDRESS_RE.sub(_replace, text)
 
 
 def _tld(domain: str) -> str:
@@ -381,7 +422,9 @@ def find_personal_identities(
                     sha=commit.sha,
                     role=role,
                     masked=mask_address(address),
-                    subject=commit.subject,
+                    # The subject is free text and may itself be the trailer, so
+                    # it is masked before it reaches the log.
+                    subject=mask_addresses_in_text(commit.subject),
                 )
             )
     return findings

@@ -948,6 +948,99 @@ def test_address_in_prose_is_out_of_scope(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_indented_trailer_is_caught(tmp_path):
+    """A hand-written trailer is often indented; that must not hide it.
+
+    Git's own ``interpret-trailers`` only reads the last block of a message, but
+    a person writing ``Co-authored-by:`` by hand indents it often enough that a
+    guard anchored at column 0 would be blind to the shape a careless author
+    actually produces. Measured on the merged guard before this test: an
+    indented trailer exited 0 while ``git log --format=%b`` printed the address.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\n  Co-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "co-authored-by" in result.stdout
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+
+
+def test_tab_indented_trailer_is_caught(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\n\tCo-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+
+
+def test_quoted_trailer_stays_out_of_scope(tmp_path):
+    """A ``>``-quoted trailer is quoted output, not an identity field.
+
+    The indentation fix must not swallow this: ``>`` is not whitespace, so a
+    quoted trailer still does not match the key shape.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\n> Co-authored-by: Someone <{TRAILER_EMAIL}>\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_trailer_in_the_subject_does_not_leak_the_address(tmp_path):
+    """The subject is echoed in the finding, so it must be masked too.
+
+    ``git commit -m "Co-authored-by: A <a@b.dev>"`` puts the trailer in ``%s``.
+    The guard caught it (the message is scanned whole) but printed the subject
+    verbatim, so the literal address landed in the public CI log beside a masked
+    field -- the exact leak the guard exists to prevent. Measured on the merged
+    guard before this test: exit 1, masked field correct, literal in the subject.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"Co-authored-by: Someone <{TRAILER_EMAIL}>\n\nbody\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "co-authored-by" in result.stdout
+    assert "***@" in result.stdout
+    # The whole point: the literal must not survive anywhere in the output.
+    assert TRAILER_DOMAIN not in result.stdout + result.stderr
+    assert TRAILER_EMAIL not in result.stdout + result.stderr
+
+
+def test_trailer_in_the_subject_json_does_not_leak_the_address(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"Co-authored-by: Someone <{TRAILER_EMAIL}>\n\nbody\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD", "--json")
+
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is False
+    assert TRAILER_DOMAIN not in result.stdout
+    assert TRAILER_EMAIL not in result.stdout
+    # The subject survives as words, so the finding is still actionable.
+    assert "Co-authored-by" in payload["findings"][0]["subject"]
+
+
+def test_mask_addresses_in_text_masks_only_addresses():
+    """The subject masker rewrites addresses and leaves the words alone."""
+    guard = _load_guard()
+
+    masked = guard.mask_addresses_in_text(f"feat: mail {TRAILER_EMAIL} about it.")
+
+    assert TRAILER_EMAIL not in masked
+    assert TRAILER_DOMAIN not in masked
+    assert masked.startswith("feat: mail s***@f***.dev about it.")
+    # A subject with no address is untouched.
+    assert guard.mask_addresses_in_text("feat: nothing to see") == "feat: nothing to see"
+
+
 @pytest.mark.parametrize(
     ("message", "expected"),
     [
