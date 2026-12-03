@@ -124,11 +124,93 @@ impl HttpTransport {
                 millis: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             },
             Err(error) if error.is_connect() => Attempt::Transport {
-                detail: "connection failed (DNS, TLS or refused)".to_owned(),
+                detail: connect_detail(&error),
             },
             Err(_) => Attempt::Transport {
                 detail: "request could not be completed".to_owned(),
             },
+        }
+    }
+}
+
+/// The sentence for a connection that never opened.
+///
+/// A refused connection is the one shape a parity row can pin without a
+/// listener, and the shipped engine words it `All connection attempts failed`
+/// (httpx's `ConnectError` text, which `_graph_api_probe` copies into the
+/// payload). Reproducing that exact sentence is what lets the
+/// `auth_status_graph_without_ig_id` row byte-compare the whole document
+/// instead of masking eighteen copies of the same string.
+///
+/// Every other connect failure keeps the engine's own wording: a DNS miss is
+/// `[Errno -2] Name or service not known` in httpx, and no fixture pins one.
+fn connect_detail(error: &reqwest::Error) -> String {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    let mut depth = 0;
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if io.kind() == std::io::ErrorKind::ConnectionRefused {
+                return "All connection attempts failed".to_owned();
+            }
+        }
+        source = cause.source();
+        depth += 1;
+        if depth > 8 {
+            break;
+        }
+    }
+    "connection failed (DNS, TLS or refused)".to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Secret;
+
+    /// A refused connection is worded the way the shipped engine words it.
+    ///
+    /// `_graph_api_probe` copies httpx's `ConnectError` text straight into the
+    /// payload, and httpx says `All connection attempts failed` for a refused
+    /// connect. The `auth_status_graph_without_ig_id` parity row pins a refused
+    /// loopback port and byte-compares the whole document, so this sentence is
+    /// the contract that row rests on — not a cosmetic string.
+    ///
+    /// Port 1 is `tcpmux`; nothing listens there, so the connect is refused
+    /// immediately and no packet leaves the machine.
+    #[test]
+    fn a_refused_connection_is_worded_like_the_shipped_engine() {
+        let transport = HttpTransport::new();
+        let request = Request::query_get(
+            crate::platform::Platform::Instagram,
+            "http://127.0.0.1:1/me".to_string(),
+            vec![("fields", Secret::new("id"))],
+        );
+        match transport.send(&request, Duration::from_secs(5)) {
+            Attempt::Transport { detail } => {
+                assert_eq!(detail, "All connection attempts failed");
+            }
+            other => panic!("expected a transport failure, got {other:?}"),
+        }
+    }
+
+    /// A name that does not resolve keeps the engine's own wording.
+    ///
+    /// httpx answers `[Errno -2] Name or service not known` here, which no
+    /// fixture pins; the point of the test is that the refused-connection
+    /// sentence is not applied to every connect failure.
+    #[test]
+    fn a_dns_failure_keeps_the_engines_own_wording() {
+        let transport = HttpTransport::new();
+        let request = Request::query_get(
+            crate::platform::Platform::Instagram,
+            "http://no-such-host.invalid/me".to_string(),
+            vec![("fields", Secret::new("id"))],
+        );
+        match transport.send(&request, Duration::from_secs(5)) {
+            Attempt::Transport { detail } => {
+                assert_eq!(detail, "connection failed (DNS, TLS or refused)");
+            }
+            other => panic!("expected a transport failure, got {other:?}"),
         }
     }
 }

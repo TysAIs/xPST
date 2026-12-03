@@ -540,7 +540,7 @@ pub const DEVIATIONS: &[&str] = &[
     "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
      (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
      browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
-     opens a socket: one identity request per platform, no retries, no token refresh. Seven \
+     opens a socket: one identity request per platform, no retries, no token refresh. Eight \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
@@ -567,9 +567,8 @@ pub const DEVIATIONS: &[&str] = &[
      so they are the only masked values. `--refresh` runs the ported bounded refresh job before \
      probing, so the report is the same document Python produces. (6) A stored YouTube token whose \
      expiry is still in the FUTURE is sent to `channels.list` and the provider's own answer is \
-     reported, where Python refreshes first and reports the refresh's failure (`Health check \
-     failed: ('invalid_client: …')` for a synthetic client id). The verdict fields agree — \
-     `expired_refreshable`, the `expiring` badge, the `unverifiable` bucket, `details: {}`, \
+     reported, where Python refreshes first and reports the refresh's failure. The verdict fields \
+     agree — `expired_refreshable`, the `expiring` badge, the `unverifiable` bucket, `details: {}`, \
      `probe_class: null` — and only the sentence differs, because it names a different failed call. \
      The `auth_status_future_expiry` fixture row masks the six places that sentence reaches and \
      byte-compares the rest; the branch is pinned Rust-side by \
@@ -580,7 +579,19 @@ pub const DEVIATIONS: &[&str] = &[
      even though the badge derivation still reads one. Pinned by \
      `a_refused_bearer_token_carries_no_probe_class_in_details` and \
      `only_the_instagram_session_path_writes_probe_class_into_details` in \
-     `crates/xpst-verify/src/live_probe.rs`.",
+     `crates/xpst-verify/src/live_probe.rs`. (8) Four `auth_status` rows reach a provider on BOTH \
+     sides, so they are pinned at a refused loopback port (`dead_endpoints`): the Graph row calls \
+     `graph.facebook.com` from each engine, and the three YouTube rows make Python's \
+     `_get_service_direct` refresh against the token document's `token_uri`. Before that pin the \
+     Graph row recorded whatever the real Meta API said to a synthetic token (`HTTP 400` on a \
+     networked runner, a connect error on an offline one) — a fixture that only passed because the \
+     runner had a network. The Rust transport now words a refused connect `All connection attempts \
+     failed`, which is httpx's own `ConnectError` text and therefore the sentence the shipped \
+     `_graph_api_probe` copies into the payload, so that row byte-compares the whole document \
+     instead of masking eighteen copies of the string. Pinned by \
+     `a_refused_connection_is_worded_like_the_shipped_engine` and \
+     `a_dns_failure_keeps_the_engines_own_wording` in `crates/xpst-verify/src/transport.rs`, and \
+     proven by running the whole harness under `bwrap --unshare-net`.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \

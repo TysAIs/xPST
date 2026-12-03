@@ -1106,9 +1106,12 @@ SCENARIOS = [
     {
         "name": "auth_status_future_expiry",
         "env": {},
-        # The Rust probe sends the still-valid token; point YouTube at a
-        # loopback port that refuses, so the request never leaves the machine.
-        "network_probe": True,
+        # Both engines reach a provider here: Python refreshes the still-valid
+        # stored token first, the Rust probe sends it to `channels.list`.
+        # `dead_endpoints` pins the token's `token_uri` (through the seed) and
+        # every provider host at a refused loopback port, so neither leaves the
+        # machine.
+        "dead_endpoints": True,
         "seed": {
             "config.yaml": (
                 "version: 4\n"
@@ -1121,7 +1124,7 @@ SCENARIOS = [
                 {
                     "token": "synthetic-bogus-access-token",
                     "refresh_token": "synthetic-refresh-token",
-                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "token_uri": "<DEAD_ENDPOINT>/token",
                     "client_id": "synthetic-client-id.apps.googleusercontent.com",
                     "client_secret": "synthetic-client-secret",
                     "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
@@ -1150,6 +1153,31 @@ def network_probe_env(env: dict[str, str]):
     sock.bind(("127.0.0.1", 0))
     env["XPST_YOUTUBE_API_BASE"] = f"http://127.0.0.1:{sock.getsockname()[1]}"
     return sock
+
+
+#: The dead loopback base a `dead_endpoints` row pins every provider host to.
+#:
+#: Port 1 is `tcpmux`, which nothing on a build runner listens on, so a connect
+#: is refused immediately and identically everywhere — no packet leaves the
+#: machine and no DNS lookup happens. The local-surface capture pins the same
+#: value, and a row's seeded token document names it as its `token_uri` through
+#: the `<DEAD_ENDPOINT>` token.
+DEAD_ENDPOINT = "http://127.0.0.1:1"
+
+
+def dead_endpoint_env(env: dict[str, str]) -> None:
+    """Point every provider host at [`DEAD_ENDPOINT`].
+
+    `auth_status_future_expiry` reaches a provider on BOTH sides: Python's
+    `_get_service_direct` refreshes against the token document's `token_uri`
+    before it calls `channels.list`, and the Rust probe sends the stored token
+    to `channels.list`. Pinning the token's `token_uri` (through the seed) and
+    `XPST_YOUTUBE_API_BASE` (here) keeps both on the machine, so the row is a
+    property of the engines rather than of the runner's network.
+    """
+    env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
+    env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
+    env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
 
 
 def mask_clock(value, keys: list[str]):
@@ -1398,7 +1426,10 @@ def run_scenario(python: str, scenario: dict) -> dict:
     # config directory, which is the profile itself here).
     for name, body in scenario.get("seed", {}).items():
         (profile / name).write_text(
-            body.replace("<PROFILE>", str(profile)), encoding="utf-8"
+            body.replace("<PROFILE>", str(profile)).replace(
+                "<DEAD_ENDPOINT>", DEAD_ENDPOINT
+            ),
+            encoding="utf-8",
         )
     # The encrypted store the `writers` scenario disconnects from, written
     # through the shipped `CredentialStore` so the key derivation is the
@@ -1499,6 +1530,8 @@ def run_scenario(python: str, scenario: dict) -> dict:
     listener = None
     if scenario.get("network_probe"):
         listener = network_probe_env(env)
+    if scenario.get("dead_endpoints"):
+        dead_endpoint_env(env)
 
     steps = requests_for(scenario["name"])
     process = subprocess.Popen(
@@ -1661,7 +1694,13 @@ def run_scenario(python: str, scenario: dict) -> dict:
         # The port is the listener's, so it is injected at replay time (never
         # recorded, or it would be stale).
         recorded_env["XPST_YOUTUBE_API_BASE"] = "<LOOPBACK>"
-    return {
+    if scenario.get("dead_endpoints"):
+        # A fixed loopback port, so it is recorded verbatim: the replay pins the
+        # same value and the seeded `token_uri` names it too.
+        recorded_env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
+        recorded_env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
+        recorded_env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
+    record = {
         "name": scenario["name"],
         "env": recorded_env,
         "network_probe": bool(scenario.get("network_probe")),
@@ -1678,6 +1717,11 @@ def run_scenario(python: str, scenario: dict) -> dict:
         "config_yaml_after": config_after,
         "steps": recorded,
     }
+    if scenario.get("dead_endpoints"):
+        # Recorded only when true, so the other rows keep their shape: the flag
+        # is what tells the Rust replay to assert the pinned hosts.
+        record["dead_endpoints"] = True
+    return record
 
 
 def main() -> int:

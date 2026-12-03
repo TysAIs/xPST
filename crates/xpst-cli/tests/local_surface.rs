@@ -734,6 +734,35 @@ fn network_probe_env(env: &mut Vec<(String, String)>) -> std::net::TcpListener {
     listener
 }
 
+/// The dead loopback base a `dead_endpoints` row pins every provider host to.
+///
+/// Port 1 is `tcpmux`, which nothing on a build runner listens on, so a connect
+/// is refused immediately and identically everywhere — no packet leaves the
+/// machine and no DNS lookup happens. The capture script pins the same value
+/// (`DEAD_ENDPOINT` in `xtask/scripts/capture_local_surface.py`), and a row's
+/// seeded token document names it as its `token_uri` through the `DEAD_ENDPOINT`
+/// token, so the environment and the fixture cannot disagree.
+const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
+
+/// Point every provider host at [`DEAD_ENDPOINT`].
+///
+/// `auth status` is the first command in the engine that opens a socket, and
+/// four of its rows reach one on BOTH sides: the Graph row calls
+/// `graph.facebook.com` from each engine, and the three YouTube rows make
+/// Python's `_get_service_direct` refresh against the token's `token_uri`. A
+/// row that answered `HTTP 400` from the real Meta API on a networked runner
+/// and a connect error on an offline one is a fixture that only passed because
+/// the runner had a network.
+fn dead_endpoint_env(env: &mut Vec<(String, String)>) {
+    for name in [
+        "XPST_GRAPH_API_BASE",
+        "XPST_YOUTUBE_API_BASE",
+        "XPST_BLUESKY_SERVICE",
+    ] {
+        env.push((name.to_string(), DEAD_ENDPOINT.to_string()));
+    }
+}
+
 fn argv_for(row: &Value, profile: &Profile) -> Vec<String> {
     let mut argv: Vec<String> = row["argv"]
         .as_array()
@@ -934,6 +963,13 @@ fn every_recorded_scenario_matches_the_python_engine() {
             .and_then(Value::as_bool)
             .unwrap_or(false)
             .then(|| network_probe_env(&mut env));
+        if row
+            .get("dead_endpoints")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            dead_endpoint_env(&mut env);
+        }
         let config_dir = config_dir_for(row, &profile);
         let cwd = row
             .get("cwd")
