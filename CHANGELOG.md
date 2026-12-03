@@ -67,6 +67,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exact address, so a personal mailbox on `github.com` still fails). Zero
   `Co-authored-by` trailers exist on `main` today, so nothing turned red
   retroactively.
+- **Two holes in the trailer scan, found by an adversarial pass over the merged
+  guard.** Both were measured on `main` before the fix, and each is now pinned by
+  a test that fails without it. (1) A trailer indented by hand — `  Co-authored-by:
+  …` or a tab — was not matched, because the key regex was anchored at column 0;
+  the guard exited 0 while `git log --format=%b` printed the address. Leading
+  whitespace is now allowed, and a `>`-quoted trailer stays out of scope because
+  `>` is not whitespace. (2) A commit whose *subject* is the trailer
+  (`git commit -m "Co-authored-by: A <…>"`) was caught, but the finding echoed the
+  subject verbatim, so the literal address landed in the public CI log beside a
+  correctly masked field. Every address-shaped token in the subject is now masked
+  (`mask_addresses_in_text`) in both the text and the JSON payload, leaving the
+  subject's words intact so the finding is still actionable.
 - **TikTok publishing through a rented aggregator (Zernio), as a route on `tiktok`.**
   TikTok's Content Posting API forces unaudited clients to private posts and
   TikTok's audit rules reject a tool that uploads to accounts its operator
