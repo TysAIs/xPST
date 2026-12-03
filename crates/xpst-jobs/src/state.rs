@@ -115,8 +115,10 @@ impl JobState {
                 Self::Published | Self::Failed | Self::Scheduled | Self::Cancelled
             ),
             // A failed job is retryable: the destinations that did not settle
-            // are published on a later pass. It may also be abandoned.
-            Self::Failed => matches!(next, Self::Publishing | Self::Cancelled),
+            // are published on a later pass. A retry that succeeds settles
+            // straight to `published` (the failure is resolved, not re-entered),
+            // and one that fails again stays `failed`. It may also be abandoned.
+            Self::Failed => matches!(next, Self::Publishing | Self::Published | Self::Cancelled),
             // Terminal.
             Self::Published | Self::Cancelled => false,
         }
@@ -447,6 +449,7 @@ mod tests {
             (Publishing, Scheduled),
             (Publishing, Cancelled),
             (Failed, Publishing),
+            (Failed, Published),
             (Failed, Cancelled),
         ];
         for from in [Queued, Scheduled, Publishing, Published, Failed, Cancelled] {
@@ -484,9 +487,50 @@ mod tests {
         assert!(!JobState::Failed.is_terminal());
         assert!(JobState::Failed.can_transition_to(JobState::Publishing));
         assert!(JobState::Failed.can_transition_to(JobState::Cancelled));
-        assert!(!JobState::Failed.can_transition_to(JobState::Published));
+        // A retry that succeeds settles straight to `published`.
+        assert!(JobState::Failed.can_transition_to(JobState::Published));
         // The double-post guard: a published job never re-enters publishing.
         assert!(!JobState::Published.can_transition_to(JobState::Publishing));
+    }
+
+    #[test]
+    fn a_retry_that_succeeds_publishes_the_job() {
+        let mut job = job();
+        job.transition(JobState::Publishing, 2_000).unwrap();
+        job.settle(
+            TargetOutcome::failed(PlatformError::new("x", "boom", true), 3_000),
+            3_000,
+        )
+        .unwrap();
+        assert_eq!(job.state, JobState::Failed);
+        // The retry settles the failed destination without an explicit
+        // transition: `failed -> published` is the legal move.
+        job.settle(
+            TargetOutcome::published(
+                PublishEvidence::Published {
+                    destination: "x".into(),
+                    post_id: "1".into(),
+                    url: None,
+                },
+                4_000,
+            ),
+            4_000,
+        )
+        .unwrap();
+        assert_eq!(job.state, JobState::Publishing);
+        job.settle(
+            TargetOutcome::published(
+                PublishEvidence::Published {
+                    destination: "bluesky".into(),
+                    post_id: "2".into(),
+                    url: None,
+                },
+                5_000,
+            ),
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(job.state, JobState::Published);
     }
 
     #[test]

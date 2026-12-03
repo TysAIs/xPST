@@ -192,6 +192,8 @@ def test_the_transition_table_is_the_documented_one() -> None:
     assert jobs.TRANSITIONS[jobs.CANCELLED] == frozenset()
     # A failed job is retryable; a published one is not.
     assert jobs.PUBLISHING in jobs.TRANSITIONS[jobs.FAILED]
+    # A retry that succeeds settles straight to published.
+    assert jobs.PUBLISHED in jobs.TRANSITIONS[jobs.FAILED]
     assert jobs.PUBLISHING not in jobs.TRANSITIONS[jobs.PUBLISHED]
 
 
@@ -235,6 +237,39 @@ def test_a_partial_publish_is_failed_not_published() -> None:
     )
     assert job.state == jobs.FAILED
     assert job.errors()[0]["message"] == "rate limited"
+
+
+def test_a_retry_that_succeeds_publishes_the_job() -> None:
+    """A failed job's retry settles without an explicit transition.
+
+    `failed -> published` is the legal move: the failure is resolved, not
+    re-entered. Without it a retry that succeeds raises `TransitionError` and the
+    job is stuck failed forever.
+    """
+    job = jobs.Job.create(
+        jobs.PublishRequest(content=jobs.Content.text("hi"), targets=[]),
+        accepted=[{"destination": "x"}],
+        now_ms=NOW,
+    )
+    job.transition(jobs.PUBLISHING, NOW + 1)
+    job.settle(
+        {
+            "destination": "x",
+            "settled_ms": NOW + 2,
+            "error": {"destination": "x", "message": "boom", "retryable": True},
+        },
+        NOW + 2,
+    )
+    assert job.state == jobs.FAILED
+    job.settle(
+        {
+            "destination": "x",
+            "settled_ms": NOW + 3,
+            "evidence": {"kind": "published", "destination": "x", "post_id": "1"},
+        },
+        NOW + 3,
+    )
+    assert job.state == jobs.PUBLISHED
 
 
 def test_a_confirmed_publish_is_never_overwritten_by_a_later_failure() -> None:

@@ -96,7 +96,9 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     QUEUED: frozenset({SCHEDULED, PUBLISHING, CANCELLED}),
     SCHEDULED: frozenset({SCHEDULED, PUBLISHING, CANCELLED}),
     PUBLISHING: frozenset({PUBLISHED, FAILED, SCHEDULED, CANCELLED}),
-    FAILED: frozenset({PUBLISHING, CANCELLED}),
+    # A retry that succeeds settles straight to `published` (the failure is
+    # resolved, not re-entered); one that fails again stays `failed`.
+    FAILED: frozenset({PUBLISHING, PUBLISHED, CANCELLED}),
     PUBLISHED: frozenset(),
     CANCELLED: frozenset(),
 }
