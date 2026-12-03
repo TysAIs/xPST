@@ -1926,6 +1926,102 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A DISABLED provider whose stored credential is EXPIRED: the token
+        # document carries an access token, a refresh token and an expiry in the
+        # past. Python's `_get_service_direct` refreshes before it calls
+        # `channels.list`, the refresh fails (a synthetic client id), and the
+        # uploader answers the shipped sentence — no request reaches YouTube.
+        # The Rust probe never refreshes, so it answers `expired` from the stored
+        # expiry alone: same verdict, same sentence, same `stored_credential`
+        # block, same `disabled_but_dead` bucket.
+        #
+        # `expires_in_seconds` is the one wall-clock value in the payload (it is
+        # `expiry - now`), so it is masked; everything else is byte-compared.
+        "name": "auth_status_disabled_expired",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: false\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": json.dumps(
+                {
+                    "token": "synthetic-access-token",
+                    "refresh_token": "synthetic-refresh-token",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synthetic-client-id.apps.googleusercontent.com",
+                    "client_secret": "synthetic-client-secret",
+                    "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
+                    "expiry": "2020-01-01T00:00:00Z",
+                }
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "expires_in_seconds",
+            "days_left",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # The same expired document on an ENABLED provider: the verdict is
+        # `degraded` with the shipped sentence and the `expiring` badge (a
+        # refresh token exists), and the watchdog puts it in `unverifiable`
+        # rather than `needs_attention` — a refresh may fix it, so it is not a
+        # demand for the password.
+        "name": "auth_status_enabled_expired",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": json.dumps(
+                {
+                    "token": "synthetic-access-token",
+                    "refresh_token": "synthetic-refresh-token",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synthetic-client-id.apps.googleusercontent.com",
+                    "client_secret": "synthetic-client-secret",
+                    "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
+                    "expiry": "2020-01-01T00:00:00Z",
+                }
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "expires_in_seconds",
+            "days_left",
+        ],
+        "compare": "stdout",
+    },
+    {
         "name": "kb_course_empty",
         "argv": ["kb", "course", "--json"],
         "seed": {"config.yaml": "version: 4\n"},

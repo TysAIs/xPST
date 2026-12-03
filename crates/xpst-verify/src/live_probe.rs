@@ -97,9 +97,20 @@ impl LiveProbe<'_> {
         };
         // The classification the truth table reads, and only when a request was
         // actually sent: a decided plan is not a probe result.
+        //
+        // It rides in `details` only where the SHIPPED uploader would have
+        // written one. `check_health()` returns `details: {}` for every failure
+        // it catches itself (a 401 from `channels.list` is `Health check
+        // failed: …` with no classification); only Instagram's session path
+        // goes through `classify_probe_failure`, which writes
+        // `probe`/`probe_class`/`probe_error`/`probe_retryable`. The
+        // classification still reaches `ProbeDetails` for every sent request,
+        // because that is what the badge derivation reads.
         let class = probe.probe_class;
         if let Some(class) = class {
-            details.insert("probe_class".to_string(), Value::String(class.to_string()));
+            if probe.sent && probe.platform_classifies() {
+                details.insert("probe_class".to_string(), Value::String(class.to_string()));
+            }
         }
         ProbeResult {
             authenticated,
@@ -299,6 +310,43 @@ mod tests {
             .contains("no refresh path"));
     }
 
+    /// The shipped `check_health()` for YouTube/X/Bluesky catches its own
+    /// failures and returns `details: {}`; only Instagram's session path goes
+    /// through `classify_probe_failure`. So a 401 from `channels.list` must NOT
+    /// put `probe_class` in `details` — the payload would claim a classification
+    /// the shipped engine never made — while the badge derivation still reads
+    /// the class from `ProbeDetails`.
+    #[test]
+    fn a_refused_bearer_token_carries_no_probe_class_in_details() {
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"error":{"message":"Invalid Credentials"}}"#.to_string(),
+        }]);
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::X,
+            CredentialInput {
+                enabled: true,
+                bearer_token: Some("token".to_string()),
+                ..CredentialInput::default()
+            },
+        );
+        let probe = probe_with(&transport, inputs);
+        let probes = probe.collect(&[provider(Platform::X)]);
+        let live = probes[&Platform::X].live.as_ref().expect("a verdict");
+        assert!(!live.authenticated);
+        assert!(
+            live.raw_details.get("probe_class").is_none(),
+            "details must stay {{}} like the shipped uploader: {:?}",
+            live.raw_details
+        );
+        // The classification still reaches the badge derivation.
+        assert_eq!(
+            live.details.probe_class.as_deref(),
+            Some("invalid_credentials")
+        );
+    }
+
     #[test]
     fn a_network_failure_is_unverified_not_a_rejection() {
         let transport = Scripted::new(vec![Attempt::Transport {
@@ -320,10 +368,10 @@ mod tests {
         // A lost connection proves nothing about the credential, so the class
         // is `unverified` — never `invalid_credentials`, which would send the
         // user into a re-authentication for a failure that may clear itself.
-        assert_eq!(
-            live.raw_details.get("probe_class").and_then(Value::as_str),
-            Some("unverified")
-        );
+        // It rides in `ProbeDetails` (what the badge reads), not in `details`:
+        // the shipped X uploader returns `details: {}` for its own failures.
+        assert_eq!(live.details.probe_class.as_deref(), Some("unverified"));
+        assert!(live.raw_details.get("probe_class").is_none());
         assert!(live
             .error
             .as_deref()

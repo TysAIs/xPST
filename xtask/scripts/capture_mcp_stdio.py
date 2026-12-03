@@ -338,6 +338,9 @@ MASK_KEYS_ANY_DEPTH = {
         "check_age_seconds",
         "generated_at",
         "generated_at_iso",
+        # `expiry - now` on a profile whose stored token carries an expiry.
+        "expires_in_seconds",
+        "days_left",
     ],
 }
 
@@ -1053,6 +1056,39 @@ SCENARIOS = [
             "credentials/x_cookies.json": '{"auth_token": "parity", "ct0": "parity"}',
         },
     },
+    # `xpst_auth_status` on a profile whose stored YouTube token has EXPIRED.
+    # The shipped collector refreshes before it calls `channels.list` (the
+    # refresh fails on a synthetic client id) and answers its own sentence; the
+    # Rust probe never refreshes, so it answers `expired` from the stored expiry
+    # alone. Same verdict, same sentence, same `unverifiable` bucket — and no
+    # request from either engine.
+    #
+    # `expires_in_seconds` and `days_left` are `expiry - now`, so they are the
+    # only wall-clock values in the document.
+    {
+        "name": "auth_status_expired",
+        "env": {},
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: <PROFILE>/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": json.dumps(
+                {
+                    "token": "synthetic-access-token",
+                    "refresh_token": "synthetic-refresh-token",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synthetic-client-id.apps.googleusercontent.com",
+                    "client_secret": "synthetic-client-secret",
+                    "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
+                    "expiry": "2020-01-01T00:00:00Z",
+                }
+            ),
+        },
+    },
 ]
 
 
@@ -1210,6 +1246,17 @@ def requests_for(scenario: str) -> list[dict]:
             {
                 "jsonrpc": "2.0",
                 "id": 500,
+                "method": "tools/call",
+                "params": {"name": "xpst_auth_status", "arguments": {}},
+            }
+        )
+    elif scenario == "auth_status_expired":
+        # The same tool on a profile whose stored token has expired: the
+        # `expired` verdict and the `unverifiable` bucket, with no request.
+        steps.append(
+            {
+                "jsonrpc": "2.0",
+                "id": 510,
                 "method": "tools/call",
                 "params": {"name": "xpst_auth_status", "arguments": {}},
             }

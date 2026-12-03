@@ -98,6 +98,15 @@ pub struct IdentityProbe {
     /// exception: `_graph_api_probe` returns its own details with no
     /// `probe_class`, so a Graph verdict carries none either.
     pub probe_class: Option<&'static str>,
+    /// Whether a request was actually sent.
+    ///
+    /// The shipped `check_health()` returns `details: {}` for every failure it
+    /// catches itself — a 401 from `channels.list` is `Health check failed: …`
+    /// with no classification — and only `classify_probe_failure` (Instagram's
+    /// session path) writes `probe_class`. So a classification is a claim about
+    /// the *shipped* path, not about this engine's own ladder: it rides only
+    /// where the shipped uploader would have written one.
+    pub sent: bool,
 }
 
 impl IdentityProbe {
@@ -107,6 +116,7 @@ impl IdentityProbe {
             auth_mode: None,
             details: Vec::new(),
             probe_class: None,
+            sent: false,
         }
     }
 
@@ -129,6 +139,17 @@ impl IdentityProbe {
     fn with_probe_class(mut self, class: &'static str) -> Self {
         self.probe_class = Some(class);
         self
+    }
+
+    /// Whether the shipped uploader for this platform writes `probe_class` into
+    /// `PlatformHealth.details` at all.
+    ///
+    /// Only Instagram's session path goes through `classify_probe_failure`
+    /// (`src/xpst/platforms/instagram.py`); YouTube, X and Bluesky's
+    /// `check_health()` catch their own failures and return `details: {}`.
+    #[must_use]
+    pub fn platform_classifies(&self) -> bool {
+        self.auth_mode.as_deref() == Some("session")
     }
 
     /// The verdict's own sentence, which is what the payload's `error` carries.
@@ -385,6 +406,7 @@ fn identity_outcome(
     let mut probe = IdentityProbe::new(verdict)
         .with_auth_mode(auth_mode)
         .with_probe_class(class);
+    probe.sent = true;
     if let Attempt::Status { body, .. } = attempt {
         if let Some(label) = request.platform.label_from_body(body) {
             probe = probe.with_detail(label_key(request.platform), label);
@@ -472,6 +494,7 @@ fn graph_outcome(
         details,
         // `_graph_api_probe` returns its own details with no `probe_class`.
         probe_class: None,
+        sent: true,
     }
 }
 
@@ -626,6 +649,27 @@ fn youtube(input: &CredentialInput) -> IdentityPlan {
         .get("refresh_token")
         .and_then(Json::as_str)
         .is_some_and(|token| !token.trim().is_empty());
+    // `_get_service_direct` refreshes BEFORE it calls `channels.list`, so a
+    // stored expiry that has already passed never reaches the network: the
+    // shipped engine answers its own sentence and the probe sends nothing. The
+    // probe never refreshes (that would rewrite a credential file the operator
+    // shares with other lanes), so the honest verdict is `expired` — carrying
+    // the stored expiry and the fact that a refresh token exists.
+    if let Some(expiry) = document
+        .get("expiry")
+        .and_then(Json::as_str)
+        .and_then(parse_expiry)
+    {
+        if expiry <= now_epoch_seconds() {
+            let mut probe = IdentityProbe::new(Verdict::Expired {
+                detail: "YouTube credentials expired or invalid. Run: xpst auth youtube"
+                    .to_string(),
+            })
+            .with_auth_mode("oauth");
+            probe.sent = false;
+            return IdentityPlan::Decided(probe);
+        }
+    }
     IdentityPlan::Call {
         request: Request::bearer(
             crate::platform::Platform::YouTube,
@@ -854,6 +898,20 @@ fn has_text(value: &Option<String>) -> bool {
         .is_some_and(|text| !text.is_empty())
 }
 
+/// `parse_expiry()`: a Google-style RFC3339 expiry string → epoch seconds.
+fn parse_expiry(text: &str) -> Option<f64> {
+    text.trim()
+        .replace('Z', "+00:00")
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(|stamp| stamp.as_second() as f64)
+}
+
+/// The wall clock, epoch seconds.
+fn now_epoch_seconds() -> f64 {
+    jiff::Timestamp::now().as_second() as f64
+}
+
 fn disabled(auth_mode: &str) -> IdentityProbe {
     IdentityProbe::new(Verdict::Rejected {
         detail: "disabled".to_string(),
@@ -1060,6 +1118,73 @@ mod tests {
         assert_eq!(stored["alive"], Json::Bool(true));
         assert_eq!(stored["error"], Json::Null);
         assert_eq!(transport.urls().len(), 1);
+    }
+
+    /// A stored expiry in the past is decided locally: `_get_service_direct`
+    /// refreshes before it calls `channels.list`, so the shipped engine never
+    /// reaches the network either. The probe must not send a request with a
+    /// token it already knows is stale, and the verdict must be `expired` (a
+    /// refresh token exists) rather than a 401-derived `rejected`.
+    #[test]
+    fn an_expired_stored_token_is_decided_without_a_request() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token = dir.path().join("youtube_token.json");
+        std::fs::write(
+            &token,
+            r#"{"token": "access", "refresh_token": "r", "expiry": "2020-01-01T00:00:00Z"}"#,
+        )
+        .expect("write token");
+        let facts = CredentialInput {
+            enabled: true,
+            token_file: Some(token),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![]);
+        let probe = run(plan(Platform::YouTube, &facts, dir.path()), &transport);
+        assert_eq!(
+            probe.verdict.detail(),
+            "YouTube credentials expired or invalid. Run: xpst auth youtube"
+        );
+        assert_eq!(probe.verdict.kind(), "expired");
+        assert!(!probe.sent);
+        // A decided plan is not a probe result: no classification, like the
+        // shipped uploader's `details: {}`.
+        assert_eq!(probe.probe_class, None);
+        assert!(transport.urls().is_empty());
+    }
+
+    /// The same document on a DISABLED provider still records
+    /// `details.stored_credential` — the watchdog's `disabled_but_dead` input —
+    /// and still sends nothing.
+    #[test]
+    fn a_disabled_provider_with_an_expired_token_records_the_dead_credential() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token = dir.path().join("youtube_token.json");
+        std::fs::write(
+            &token,
+            r#"{"token": "access", "refresh_token": "r", "expiry": "2020-01-01T00:00:00Z"}"#,
+        )
+        .expect("write token");
+        let facts = CredentialInput {
+            enabled: false,
+            token_file: Some(token),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![]);
+        let probe = run(plan(Platform::YouTube, &facts, dir.path()), &transport);
+        assert_eq!(probe.verdict.detail(), "disabled");
+        let stored = probe
+            .details
+            .iter()
+            .find(|(key, _)| key == "stored_credential")
+            .map(|(_, value)| value)
+            .expect("stored_credential");
+        assert_eq!(stored["alive"], Json::Bool(false));
+        assert_eq!(
+            stored["error"],
+            Json::String("YouTube credentials expired or invalid. Run: xpst auth youtube".into())
+        );
+        assert!(transport.urls().is_empty());
     }
 
     /// The reviewer's blocking 3: a Graph token with no ig id probes `/me` and

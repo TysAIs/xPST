@@ -540,7 +540,7 @@ pub const DEVIATIONS: &[&str] = &[
     "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
      (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
      browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
-     opens a socket: one identity request per platform, no retries, no token refresh. Four \
+     opens a socket: one identity request per platform, no retries, no token refresh. Five \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
@@ -557,8 +557,15 @@ pub const DEVIATIONS: &[&str] = &[
      per-platform badges the payload already carries (`badge`/`token_state`/`badge_reason` per \
      provider, plus the watchdog's `ok`/`needs_attention`/`unverifiable`/`disabled_but_dead` \
      buckets), which is the same shape the shipped document uses — there is no separate counter \
-     line, and inventing one would be a new field. `--refresh` runs the ported bounded refresh job \
-     before probing, so the report is the same document Python produces.",
+     line, and inventing one would be a new field. (5) A stored YouTube token whose expiry has \
+     already passed is decided locally as `expired` (the shipped sentence, the stored expiry, the \
+     refresh token's presence) instead of being sent to `channels.list`: `_get_service_direct` \
+     refreshes before it calls the API, so the shipped engine never reaches the network either, and \
+     the probe must not refresh. The `auth_status_disabled_expired` and `auth_status_enabled_expired` \
+     fixture rows byte-compare that verdict (the disabled one also pins `details.stored_credential` \
+     and the `disabled_but_dead` bucket); `expires_in_seconds` and `days_left` are `expiry - now`, \
+     so they are the only masked values. `--refresh` runs the ported bounded refresh job before \
+     probing, so the report is the same document Python produces.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \
