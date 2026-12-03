@@ -46,7 +46,7 @@ use serde_json::{json, Value};
 const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 8;
+const EXPECTED_SCENARIOS: usize = 9;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -637,6 +637,29 @@ fn the_rust_server_speaks_the_python_wire() {
                 }
             }
         }
+        // A row whose probe SENDS a request points its endpoint at a loopback
+        // port that is BOUND but never listening: the probe gets an immediate
+        // ECONNREFUSED — a `network` verdict, the same on every runner, and no
+        // packet leaves the machine. (A listening socket would accept and then
+        // hang until the 90 s probe ceiling.) The port is the socket's, so it
+        // is injected here rather than recorded.
+        let _refuser = scenario
+            .get("network_probe")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            .then(|| {
+                let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback socket");
+                let port = socket.local_addr().expect("socket address").port();
+                // Drop the listener half so a connect is refused, not queued.
+                drop(socket);
+                if let Some(map) = env.as_object_mut() {
+                    map.insert(
+                        "XPST_YOUTUBE_API_BASE".to_string(),
+                        json!(format!("http://127.0.0.1:{port}")),
+                    );
+                }
+                port
+            });
         let mut server = Server::start(binary(), &["mcp", "start"], &dir, &env);
 
         for step in scenario["steps"].as_array().expect("steps") {

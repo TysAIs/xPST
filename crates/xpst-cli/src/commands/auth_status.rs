@@ -21,10 +21,14 @@
 //! **Divergences, recorded in the ledger note:** text mode renders plain lines
 //! instead of Rich's table (`--json` is the parity surface), a provider whose
 //! credential is a browser session is `unsupported` for the read-only identity
-//! call rather than probed through the library that owns the session, and a
-//! stored YouTube token whose expiry has already passed is decided locally as
+//! call rather than probed through the library that owns the session, a stored
+//! YouTube token whose expiry has already passed is decided locally as
 //! `expired` instead of being sent to `channels.list` (the shipped engine
-//! refreshes first, so it never reaches the network either).
+//! refreshes first, so it never reaches the network either), a stored token
+//! whose expiry is still in the future IS sent and the provider's own answer is
+//! reported where Python reports the refresh's failure, and `details.probe_class`
+//! rides only on Instagram's session path — the one shipped uploader that
+//! classifies its own failure.
 
 use std::collections::BTreeMap;
 use std::io::Write;

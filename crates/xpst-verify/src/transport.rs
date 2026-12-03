@@ -43,6 +43,28 @@ impl HttpTransport {
 
 impl Transport for HttpTransport {
     fn send(&self, request: &Request, timeout: Duration) -> Attempt {
+        // `reqwest::blocking` builds its own runtime and drops it when the
+        // client goes out of scope. Dropping a runtime from inside an async
+        // context panics ("Cannot drop a runtime in a context where blocking is
+        // not allowed"), and the MCP server calls this from a tokio worker — so
+        // the blocking work runs on its own thread, where the runtime is
+        // created and dropped outside any async context. One thread per request,
+        // at most four requests per report.
+        std::thread::scope(|scope| {
+            let handle = scope.spawn(|| self.send_blocking(request, timeout));
+            match handle.join() {
+                Ok(attempt) => attempt,
+                Err(_) => Attempt::Transport {
+                    detail: "the request thread panicked".to_owned(),
+                },
+            }
+        })
+    }
+}
+
+impl HttpTransport {
+    /// The blocking half of [`Transport::send`], run on its own thread.
+    fn send_blocking(&self, request: &Request, timeout: Duration) -> Attempt {
         let client = match reqwest::blocking::Client::builder()
             .timeout(timeout)
             .connect_timeout(timeout)

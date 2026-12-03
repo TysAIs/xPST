@@ -540,7 +540,7 @@ pub const DEVIATIONS: &[&str] = &[
     "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
      (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
      browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
-     opens a socket: one identity request per platform, no retries, no token refresh. Five \
+     opens a socket: one identity request per platform, no retries, no token refresh. Seven \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
@@ -565,7 +565,22 @@ pub const DEVIATIONS: &[&str] = &[
      fixture rows byte-compare that verdict (the disabled one also pins `details.stored_credential` \
      and the `disabled_but_dead` bucket); `expires_in_seconds` and `days_left` are `expiry - now`, \
      so they are the only masked values. `--refresh` runs the ported bounded refresh job before \
-     probing, so the report is the same document Python produces.",
+     probing, so the report is the same document Python produces. (6) A stored YouTube token whose \
+     expiry is still in the FUTURE is sent to `channels.list` and the provider's own answer is \
+     reported, where Python refreshes first and reports the refresh's failure (`Health check \
+     failed: ('invalid_client: …')` for a synthetic client id). The verdict fields agree — \
+     `expired_refreshable`, the `expiring` badge, the `unverifiable` bucket, `details: {}`, \
+     `probe_class: null` — and only the sentence differs, because it names a different failed call. \
+     The `auth_status_future_expiry` fixture row masks the six places that sentence reaches and \
+     byte-compares the rest; the branch is pinned Rust-side by \
+     `a_future_expiry_is_sent_and_the_provider_answers`. (7) `details.probe_class` rides only on \
+     Instagram's session path, the one shipped uploader that classifies its own failure \
+     (`classify_probe_failure`); YouTube, X and Bluesky's `check_health()` return `details: {}` for \
+     every failure they catch, so a 401 from `channels.list` carries no classification in `details` \
+     even though the badge derivation still reads one. Pinned by \
+     `a_refused_bearer_token_carries_no_probe_class_in_details` and \
+     `only_the_instagram_session_path_writes_probe_class_into_details` in \
+     `crates/xpst-verify/src/live_probe.rs`.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \

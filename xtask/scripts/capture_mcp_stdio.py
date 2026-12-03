@@ -365,6 +365,20 @@ SCENARIO_MASK_KEYS_ANY_DEPTH = {
         "posting_error",
         "reason",
     ],
+    # `xpst_auth_status` on the `auth_status_future_expiry` scenario: Python
+    # refreshes the still-valid stored token first and reports the REFRESH's
+    # failure, the Rust probe sends the token and reports the provider's answer.
+    # Every verdict field agrees (`expired_refreshable`, the `expiring` badge,
+    # the `unverifiable` bucket, `details: {}`, `probe_class: null`); only the
+    # sentence differs, because it names a different failed call. Pinned
+    # Rust-side by `a_future_expiry_is_sent_and_the_provider_answers` in
+    # `crates/xpst-verify/src/identity.rs`.
+    ("auth_status_future_expiry", "xpst_auth_status"): [
+        "error",
+        "badge_reason",
+        "posting_error",
+        "reason",
+    ],
 }
 
 # Keys whose STRING value is a clock reading or a random identifier, replaced at
@@ -1089,7 +1103,53 @@ SCENARIOS = [
             ),
         },
     },
+    {
+        "name": "auth_status_future_expiry",
+        "env": {},
+        # The Rust probe sends the still-valid token; point YouTube at a
+        # loopback port that refuses, so the request never leaves the machine.
+        "network_probe": True,
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: <PROFILE>/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": json.dumps(
+                {
+                    "token": "synthetic-bogus-access-token",
+                    "refresh_token": "synthetic-refresh-token",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synthetic-client-id.apps.googleusercontent.com",
+                    "client_secret": "synthetic-client-secret",
+                    "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
+                    "expiry": "2030-01-01T00:00:00Z",
+                }
+            ),
+        },
+    },
 ]
+
+
+def network_probe_env(env: dict[str, str]):
+    """Point the YouTube identity endpoint at a loopback port that refuses.
+
+    `auth_status_future_expiry` is the one MCP row whose Rust probe SENDS a
+    request (Python refreshes first and never gets there). A socket that is
+    BOUND but never listening gives the probe an immediate ECONNREFUSED — a
+    `network` verdict, deterministic and offline. A listening socket would
+    accept and then hang until the 90 s probe ceiling, which is neither fast
+    nor a verdict. The port is injected at replay time, never recorded.
+    """
+    import socket
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    env["XPST_YOUTUBE_API_BASE"] = f"http://127.0.0.1:{sock.getsockname()[1]}"
+    return sock
 
 
 def mask_clock(value, keys: list[str]):
@@ -1261,6 +1321,19 @@ def requests_for(scenario: str) -> list[dict]:
                 "params": {"name": "xpst_auth_status", "arguments": {}},
             }
         )
+    elif scenario == "auth_status_future_expiry":
+        # The same tool on a profile whose stored token has NOT expired: Python
+        # refreshes first and reports the refresh's failure, the Rust probe
+        # sends the token and reports the provider's answer. Every verdict field
+        # agrees; the sentence is masked for this scenario only.
+        steps.append(
+            {
+                "jsonrpc": "2.0",
+                "id": 520,
+                "method": "tools/call",
+                "params": {"name": "xpst_auth_status", "arguments": {}},
+            }
+        )
     else:
         steps.append(
             {
@@ -1416,6 +1489,16 @@ def run_scenario(python: str, scenario: dict) -> dict:
     env["XPST_FFMPEG_PATH"] = str(profile / "bin" / "ffmpeg")
     env["XPST_FFPROBE_PATH"] = str(profile / "bin" / "ffprobe")
     env["XPST_YTDLP_PATH"] = str(profile / "bin" / "yt-dlp")
+    # A scenario that reaches a provider's identity endpoint must not depend on
+    # the runner's network. `auth_status_future_expiry` is the one row whose
+    # Rust probe SENDS a request (Python refreshes first and never gets there),
+    # so its YouTube endpoint is pointed at a loopback port that refuses the
+    # connection: an immediate ECONNREFUSED, which is a `network` verdict —
+    # deterministic, offline, and the same on every runner. The verdict fields
+    # are masked for that scenario and pinned Rust-side.
+    listener = None
+    if scenario.get("network_probe"):
+        listener = network_probe_env(env)
 
     steps = requests_for(scenario["name"])
     process = subprocess.Popen(
@@ -1447,6 +1530,8 @@ def run_scenario(python: str, scenario: dict) -> dict:
     process.stdin.close()
     process.wait(timeout=60)
     stderr = process.stderr.read()
+    if listener is not None:
+        listener.close()
 
     missing = expected - set(responses)
     if missing:
@@ -1572,9 +1657,14 @@ def run_scenario(python: str, scenario: dict) -> dict:
     recorded_env["XPST_FFMPEG_PATH"] = "<PROFILE>/bin/ffmpeg"
     recorded_env["XPST_FFPROBE_PATH"] = "<PROFILE>/bin/ffprobe"
     recorded_env["XPST_YTDLP_PATH"] = "<PROFILE>/bin/yt-dlp"
+    if scenario.get("network_probe"):
+        # The port is the listener's, so it is injected at replay time (never
+        # recorded, or it would be stale).
+        recorded_env["XPST_YOUTUBE_API_BASE"] = "<LOOPBACK>"
     return {
         "name": scenario["name"],
         "env": recorded_env,
+        "network_probe": bool(scenario.get("network_probe")),
         "seed": scenario.get("seed", {}),
         # The ledger rows this scenario starts from, recorded so the Rust test
         # replays exactly what the Python server read. A scenario without its

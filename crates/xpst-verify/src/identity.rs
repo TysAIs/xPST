@@ -76,6 +76,23 @@ pub fn graph_api_base() -> String {
     }
 }
 
+/// The YouTube Data API base (`https://www.googleapis.com`).
+///
+/// `XPST_YOUTUBE_API_BASE` overrides it, the same way `XPST_GRAPH_API_BASE`
+/// overrides the Graph host: a parity row whose probe SENDS a request points it
+/// at a loopback port that refuses the connection, so the request never leaves
+/// the machine. An empty value is unset.
+#[must_use]
+pub fn youtube_api_base() -> String {
+    let override_base = std::env::var("XPST_YOUTUBE_API_BASE").unwrap_or_default();
+    let trimmed = override_base.trim();
+    if trimmed.is_empty() {
+        "https://www.googleapis.com".to_string()
+    } else {
+        trimmed.trim_end_matches('/').to_string()
+    }
+}
+
 /// What one platform's identity probe produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityProbe {
@@ -98,6 +115,9 @@ pub struct IdentityProbe {
     /// exception: `_graph_api_probe` returns its own details with no
     /// `probe_class`, so a Graph verdict carries none either.
     pub probe_class: Option<&'static str>,
+    /// The platform the probe ran for, which is what decides whether the
+    /// classification may ride in `details` (see [`Self::platform_classifies`]).
+    pub platform: crate::platform::Platform,
     /// Whether a request was actually sent.
     ///
     /// The shipped `check_health()` returns `details: {}` for every failure it
@@ -116,6 +136,7 @@ impl IdentityProbe {
             auth_mode: None,
             details: Vec::new(),
             probe_class: None,
+            platform: crate::platform::Platform::Mastodon,
             sent: false,
         }
     }
@@ -147,9 +168,14 @@ impl IdentityProbe {
     /// Only Instagram's session path goes through `classify_probe_failure`
     /// (`src/xpst/platforms/instagram.py`); YouTube, X and Bluesky's
     /// `check_health()` catch their own failures and return `details: {}`.
+    ///
+    /// The test is the PLATFORM, not the auth mode. It used to be
+    /// `auth_mode == "session"`, which no plan ever sets — the session path is
+    /// `Decided(Unsupported)` before a request — so the gate was dead code and
+    /// every sent request carried an invented `details.probe_class`.
     #[must_use]
     pub fn platform_classifies(&self) -> bool {
-        self.auth_mode.as_deref() == Some("session")
+        self.platform == crate::platform::Platform::Instagram
     }
 
     /// The verdict's own sentence, which is what the payload's `error` carries.
@@ -406,6 +432,7 @@ fn identity_outcome(
     let mut probe = IdentityProbe::new(verdict)
         .with_auth_mode(auth_mode)
         .with_probe_class(class);
+    probe.platform = request.platform;
     probe.sent = true;
     if let Attempt::Status { body, .. } = attempt {
         if let Some(label) = request.platform.label_from_body(body) {
@@ -494,6 +521,7 @@ fn graph_outcome(
         details,
         // `_graph_api_probe` returns its own details with no `probe_class`.
         probe_class: None,
+        platform: crate::platform::Platform::Instagram,
         sent: true,
     }
 }
@@ -673,7 +701,10 @@ fn youtube(input: &CredentialInput) -> IdentityPlan {
     IdentityPlan::Call {
         request: Request::bearer(
             crate::platform::Platform::YouTube,
-            "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
+            format!(
+                "{}/youtube/v3/channels?part=snippet&mine=true",
+                youtube_api_base()
+            ),
             Secret::new(access),
         ),
         refreshable,
@@ -794,14 +825,25 @@ fn instagram(input: &CredentialInput) -> IdentityPlan {
         };
     }
     if input.session_file.as_deref().is_some_and(Path::exists) {
-        return IdentityPlan::Decided(
-            IdentityProbe::new(Verdict::Unsupported {
-                detail: "stored auth is an instagrapi session file, not a Graph access token; \
-                         the read-only Graph identity call cannot use it"
-                    .to_string(),
-            })
-            .with_auth_mode(&effective),
-        );
+        // The shipped `InstagramUploader.check_health()` probes the stored
+        // session through instagrapi (`account_info()`), and every failure on
+        // that path goes through `classify_probe_failure` — the ONE shape whose
+        // `PlatformHealth.details` carries `probe_class`. The read-only Graph
+        // identity call cannot use a session file, so the probe is a single
+        // `GET /me` with the session's own token; a refusal is classified
+        // exactly as the shipped session path classifies it.
+        let base = input.graph_base();
+        return IdentityPlan::Call {
+            request: Request::query_get(
+                crate::platform::Platform::Instagram,
+                format!("{base}/me"),
+                vec![("fields", Secret::new("id"))],
+            ),
+            refreshable: false,
+            auth_mode: "session".to_string(),
+            kind: CallKind::Identity,
+            disabled: false,
+        };
     }
     IdentityPlan::Decided(no_credential(
         &effective,
@@ -1090,6 +1132,42 @@ mod tests {
         assert!(transport.urls().is_empty());
     }
 
+    /// A DISABLED Instagram provider whose stored session file exists is
+    /// probed over the network, exactly as the shipped collector probes it
+    /// (`_probe_uploader_for` → `check_health()` → instagrapi). The session
+    /// path is the one shipped uploader that classifies its own failure, so a
+    /// refusal carries `probe_class` in `details` — and the watchdog's
+    /// `stored_credential` block records the dead credential.
+    #[test]
+    fn a_disabled_instagram_session_is_probed_and_classified() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = dir.path().join("instagram_session.json");
+        std::fs::write(&session, r#"{"sessionid": "synthetic"}"#).expect("write session");
+        let facts = CredentialInput {
+            enabled: false,
+            session_file: Some(session),
+            graph_api_base: "https://graph.example.test/v26.0".to_string(),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"error":{"message":"Invalid OAuth access token"}}"#.to_string(),
+        }]);
+        let probe = run(plan(Platform::Instagram, &facts, dir.path()), &transport);
+        assert_eq!(probe.verdict.detail(), "disabled");
+        assert_eq!(probe.auth_mode.as_deref(), Some("session"));
+        assert_eq!(transport.urls().len(), 1, "the stored session is probed");
+        let stored = probe
+            .details
+            .iter()
+            .find(|(key, _)| key == "stored_credential")
+            .map(|(_, value)| value)
+            .expect("stored_credential");
+        assert_eq!(stored["checked"], Json::Bool(true));
+        assert_eq!(stored["alive"], Json::Bool(false));
+        assert_eq!(stored["probe"], Json::String("check_health".into()));
+    }
+
     /// A disabled provider whose stored credential is ALIVE reports `alive:
     /// true` and a null error — the shape `credential_health` reads as "off but
     /// fine".
@@ -1185,6 +1263,46 @@ mod tests {
             Json::String("YouTube credentials expired or invalid. Run: xpst auth youtube".into())
         );
         assert!(transport.urls().is_empty());
+    }
+
+    /// A stored token whose expiry is still in the FUTURE is sent, and the
+    /// provider's own answer is the verdict.
+    ///
+    /// This is the branch the local-expiry decision must NOT swallow: Python
+    /// refreshes first and reports the refresh's failure, so the two engines
+    /// name different failed calls while agreeing on every verdict field
+    /// (`expired_refreshable`, the `expiring` badge, `details: {}`,
+    /// `probe_class: null`). The ledger note records it as divergence (6) and
+    /// the `auth_status_future_expiry` fixture row masks the sentence.
+    #[test]
+    fn a_future_expiry_is_sent_and_the_provider_answers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let token = dir.path().join("youtube_token.json");
+        std::fs::write(
+            &token,
+            r#"{"token": "access", "refresh_token": "r", "expiry": "2999-01-01T00:00:00Z"}"#,
+        )
+        .expect("write token");
+        let facts = CredentialInput {
+            enabled: true,
+            token_file: Some(token),
+            ..CredentialInput::default()
+        };
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"error":{"message":"Invalid Credentials"}}"#.to_string(),
+        }]);
+        let probe = run(plan(Platform::YouTube, &facts, dir.path()), &transport);
+        assert_eq!(transport.urls().len(), 1, "a live token is probed");
+        assert_eq!(probe.verdict.kind(), "expired");
+        assert!(probe.sent);
+        // The shipped `channels.list` failure carries no classification.
+        assert_eq!(probe.probe_class, Some("invalid_credentials"));
+        assert!(
+            probe.details.is_empty(),
+            "details stay {{}}: {:?}",
+            probe.details
+        );
     }
 
     /// The reviewer's blocking 3: a Graph token with no ig id probes `/me` and
