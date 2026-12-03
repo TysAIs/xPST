@@ -933,12 +933,19 @@ fn an_allowed_url_reaches_the_handler() {
 /// deterministic on a runner with no network. The credentialed shapes are
 /// covered by the `auth_status*` scenarios in `the_rust_server_speaks_the_python_wire`.
 ///
-/// **The CLI runs twice.** The MCP server converges `quotas.json` to
-/// `config.rate_limits` at startup (the shipped `QuotaManager` does the same),
-/// so the first CLI run on a fresh profile reports `null` for Threads and
-/// Facebook while the tool reports a number. The second CLI run reads the
-/// converged ledger, which is the document the tool serves — comparing run #1
-/// would pin a startup-order artifact instead of the report.
+/// **The CLI runs twice, and the reason is measured, not assumed.** The tool's
+/// handler builds `QuotaManager(config.config_dir)` WITH the config, so it
+/// converges `quotas.json` to `config.rate_limits` and persists it (six rows:
+/// threads and facebook gain a number). `xpst auth status` builds the same
+/// manager WITHOUT the config, so it reads the ledger as it stands — on a fresh
+/// profile that is the four default rows, and threads/facebook answer `null`.
+/// The first CLI run therefore reports a different document than the tool; the
+/// second reads the ledger the tool converged and is the one compared. Comparing
+/// run #1 would pin a startup-order artifact instead of the report.
+///
+/// The convergence is pinned below (`the_tool_converges_the_quota_ledger_the_cli_reads`)
+/// so this test cannot pass by the two surfaces happening to agree on a profile
+/// where nothing was converged.
 #[test]
 fn the_cli_and_the_mcp_tool_serve_the_same_document() {
     let dir = profile("cli-vs-mcp", &json!({}));
@@ -1283,6 +1290,126 @@ fn the_cli_and_the_mcp_tool_serve_the_same_document() {
             .is_some_and(|line| !line.is_empty()),
         "the compared document carries no watchdog summary line"
     );
+}
+
+/// The tool converges the quota ledger, and the CLI reads it — the mechanism the
+/// byte comparison above depends on.
+///
+/// `xpst_auth_status` builds `QuotaManager(config.config_dir)` WITH the config,
+/// so it applies `config.rate_limits` to `quotas.json` and persists the result;
+/// `xpst auth status` builds the same manager WITHOUT the config and reads the
+/// ledger as it stands. On a fresh profile that difference is visible: the CLI
+/// answers `null` for threads and facebook (the four default rows), the tool
+/// answers a number (six rows), and the ledger on disk afterwards carries six.
+///
+/// Without this test the byte comparison could pass on a profile where nothing
+/// was converged and the two surfaces agreed for the wrong reason. It also pins
+/// the direction: the tool is the writer, the CLI is the reader.
+#[test]
+fn the_tool_converges_the_quota_ledger_the_cli_reads() {
+    let dir = profile("quota-converge", &json!({}));
+    let root = dir.display().to_string();
+    let env = json!({
+        "XPST_FFMPEG_PATH": format!("{root}/bin/ffmpeg"),
+        "XPST_FFPROBE_PATH": format!("{root}/bin/ffprobe"),
+        "XPST_YTDLP_PATH": format!("{root}/bin/yt-dlp"),
+    });
+
+    let cli_document = |dir: &Path, env: &Value| -> Value {
+        let mut command = Command::new(binary());
+        command
+            .args(["auth", "status", "--json"])
+            .env("XPST_CONFIG_DIR", dir)
+            .env("HOME", dir)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("PYTHONHASHSEED", "0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        for (name, _) in std::env::vars() {
+            if name.starts_with("XPST_") {
+                command.env_remove(&name);
+            }
+        }
+        command.env("XPST_CONFIG_DIR", dir).env("HOME", dir);
+        for (name, value) in env.as_object().expect("env object") {
+            command.env(name, value.as_str().unwrap_or_default());
+        }
+        let output = command.output().expect("the CLI runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "`auth status --json` exits 0"
+        );
+        serde_json::from_slice(&output.stdout).expect("the CLI serves JSON")
+    };
+
+    // Run #1 materializes the first-run config; nothing has converged the ledger.
+    let first = cli_document(&dir, &env);
+    assert!(
+        !dir.join("quotas.json").exists(),
+        "`auth status` must not write the quota ledger (it reads it without the config)"
+    );
+    for platform in ["threads", "facebook"] {
+        assert_eq!(
+            first["platforms"][platform]["quota_remaining"],
+            Value::Null,
+            "the CLI's `{platform}` row should read the four-row default ledger"
+        );
+    }
+
+    // The tool, over real stdio framing.
+    let mut server = Server::start(binary(), &["mcp", "start"], &dir, &env);
+    server.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "quota-converge", "version": "0"},
+        }),
+    );
+    let response = server.request(
+        2,
+        "tools/call",
+        json!({"name": "xpst_auth_status", "arguments": {}}),
+    );
+    let result = &response["result"];
+    assert!(
+        !result["isError"].as_bool().unwrap_or(false),
+        "xpst_auth_status answered an error: {}",
+        result["content"][0]["text"].as_str().unwrap_or_default()
+    );
+    let body = result["content"][0]["text"].as_str().expect("a text body");
+    let mcp: Value = serde_json::from_str(body).expect("the tool serves JSON");
+    for platform in ["threads", "facebook"] {
+        assert!(
+            mcp["platforms"][platform]["quota_remaining"].is_number(),
+            "the tool's `{platform}` row should read the converged ledger, got {}",
+            mcp["platforms"][platform]["quota_remaining"]
+        );
+    }
+
+    // The tool persisted the convergence, so the CLI's next read agrees.
+    let ledger: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("quotas.json")).expect("the tool wrote the ledger"),
+    )
+    .expect("the ledger is JSON");
+    let rows = ledger.as_object().expect("the ledger is an object");
+    assert_eq!(
+        rows.len(),
+        6,
+        "the converged ledger should carry the six `config.rate_limits` rows, got {:?}",
+        rows.keys().collect::<Vec<_>>()
+    );
+    let second = cli_document(&dir, &env);
+    for platform in ["threads", "facebook"] {
+        assert!(
+            second["platforms"][platform]["quota_remaining"].is_number(),
+            "the CLI's second read should see the converged `{platform}` row"
+        );
+    }
 }
 
 /// A bare `xpst mcp` starts the server, because the shipped Click group is
