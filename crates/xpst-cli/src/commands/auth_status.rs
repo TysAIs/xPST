@@ -29,6 +29,12 @@
 //! reported where Python reports the refresh's failure, and `details.probe_class`
 //! rides only on Instagram's session path — the one shipped uploader that
 //! classifies its own failure.
+//!
+//! **Hermeticity.** Four rows reach a provider on BOTH sides (the Graph row
+//! calls `graph.facebook.com` from each engine; the three YouTube rows make
+//! Python's `_get_service_direct` refresh against the token's `token_uri`), so
+//! they carry `dead_endpoints` and are pinned at a refused loopback port. The
+//! whole harness passes under `bwrap --unshare-net`.
 
 use std::collections::BTreeMap;
 use std::io::Write;

@@ -45,6 +45,16 @@ use serde_json::{json, Value};
 
 const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 
+/// The dead loopback base a `dead_endpoints` row pins every provider host to.
+///
+/// Port 1 is `tcpmux`, which nothing on a build runner listens on, so a connect
+/// is refused immediately and identically everywhere — no packet leaves the
+/// machine and no DNS lookup happens. The capture script pins the same value
+/// (`DEAD_ENDPOINT` in `xtask/scripts/capture_mcp_stdio.py`), and a row's seeded
+/// token document names it as its `token_uri` through the `<DEAD_ENDPOINT>`
+/// token, so the environment and the fixture cannot disagree.
+const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
+
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
 const EXPECTED_SCENARIOS: usize = 9;
 
@@ -335,14 +345,17 @@ fn profile(name: &str, scenario: &Value) -> PathBuf {
     // state, the `writers` config, the `auth_status` credentials), byte-identical
     // to the capture script's `seed` block. `<PROFILE>` is the one substitution:
     // a config that must name an absolute credential path cannot carry this
-    // run's scratch directory.
+    // run's scratch directory. `<DEAD_ENDPOINT>` is the other: a seeded token
+    // document names the refused loopback base as its `token_uri`, so the
+    // refresh Python attempts never leaves the machine.
     if let Some(files) = scenario.get("seed").and_then(Value::as_object) {
         for (name, body) in files {
             std::fs::write(
                 dir.join(name),
                 body.as_str()
                     .unwrap_or_default()
-                    .replace("<PROFILE>", &dir.display().to_string()),
+                    .replace("<PROFILE>", &dir.display().to_string())
+                    .replace("<DEAD_ENDPOINT>", DEAD_ENDPOINT),
             )
             .expect("seed scenario file");
         }
@@ -627,6 +640,27 @@ fn the_rust_server_speaks_the_python_wire() {
         let name = scenario["name"].as_str().expect("scenario name");
         let dir = profile(name, &scenario);
         let root = dir.display().to_string();
+        // A `dead_endpoints` row records the refused loopback base verbatim, so
+        // the replay must pin exactly the value this test's constant names — a
+        // capture that drifted to another port would otherwise replay against a
+        // host that answers.
+        if scenario
+            .get("dead_endpoints")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            for host in [
+                "XPST_GRAPH_API_BASE",
+                "XPST_YOUTUBE_API_BASE",
+                "XPST_BLUESKY_SERVICE",
+            ] {
+                assert_eq!(
+                    scenario["env"][host].as_str(),
+                    Some(DEAD_ENDPOINT),
+                    "scenario `{name}`: {host} is not the dead endpoint this test pins"
+                );
+            }
+        }
         // The fixture records the helper paths as `<PROFILE>/bin/...`; this
         // run's profile is a different directory.
         let mut env = scenario["env"].clone();

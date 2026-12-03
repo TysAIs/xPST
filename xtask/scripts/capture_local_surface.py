@@ -1886,15 +1886,19 @@ SCENARIOS = [
         # Instagram in `graph_api` mode with a token and NO ig id. Python's
         # `_graph_api_probe` targets `/me` with the token alone — the ig id is a
         # *posting* requirement, not a status-probe one — so it reaches the
-        # network and answers `Graph API probe failed: HTTP 400` for a synthetic
-        # token, carrying `details.account_type`/`account_type_source` from
-        # config.
+        # network, and the Rust probe does the same.
         #
-        # The verdict fields are masked (Python's HTTP status is the provider's
-        # answer to a fake token) and pinned Rust-side by
+        # `dead_endpoints` pins `XPST_GRAPH_API_BASE` at a refused loopback port,
+        # so BOTH engines answer `Graph API probe failed: All connection
+        # attempts failed` and the whole document is byte-compared — no mask on
+        # the sentence, and no packet off the machine. Before this the row
+        # recorded whatever the real Meta API said to a synthetic token
+        # (`HTTP 400` on a networked runner, a connect error on an offline one),
+        # which is a fixture that only passed because the runner had a network.
+        #
+        # The branch is pinned Rust-side by
         # `graph_instagram_probes_me_without_an_ig_id` in
-        # `crates/xpst-verify/src/identity.rs`; the rest of the document is
-        # compared byte for byte.
+        # `crates/xpst-verify/src/identity.rs`.
         "name": "auth_status_graph_without_ig_id",
         "argv": ["auth", "status", "--json"],
         "seed": {
@@ -1913,15 +1917,13 @@ SCENARIOS = [
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
+        "dead_endpoints": True,
         "mask": [
             "checked_at",
             "checked_at_iso",
             "check_age_seconds",
             "generated_at",
             "generated_at_iso",
-            "platforms.instagram.error",
-            "platforms.instagram.badge_reason",
-            "platforms.instagram.token_state",
         ],
         "compare": "stdout",
     },
@@ -1929,11 +1931,16 @@ SCENARIOS = [
         # A DISABLED provider whose stored credential is EXPIRED: the token
         # document carries an access token, a refresh token and an expiry in the
         # past. Python's `_get_service_direct` refreshes before it calls
-        # `channels.list`, the refresh fails (a synthetic client id), and the
-        # uploader answers the shipped sentence — no request reaches YouTube.
-        # The Rust probe never refreshes, so it answers `expired` from the stored
-        # expiry alone: same verdict, same sentence, same `stored_credential`
-        # block, same `disabled_but_dead` bucket.
+        # `channels.list`, the refresh fails, and the uploader answers the
+        # shipped sentence — no request reaches YouTube. The Rust probe never
+        # refreshes, so it answers `expired` from the stored expiry alone: same
+        # verdict, same sentence, same `stored_credential` block, same
+        # `disabled_but_dead` bucket.
+        #
+        # `dead_endpoints` pins the token's `token_uri` (via `DEAD_ENDPOINT`) and
+        # `XPST_YOUTUBE_API_BASE` at a refused loopback port, so the refresh
+        # Python attempts never leaves the machine. Without it the row reached
+        # `oauth2.googleapis.com` for real on every run.
         #
         # `expires_in_seconds` is the one wall-clock value in the payload (it is
         # `expiry - now`), so it is masked; everything else is byte-compared.
@@ -1951,7 +1958,7 @@ SCENARIOS = [
                 {
                     "token": "synthetic-access-token",
                     "refresh_token": "synthetic-refresh-token",
-                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "token_uri": "DEAD_ENDPOINT/token",
                     "client_id": "synthetic-client-id.apps.googleusercontent.com",
                     "client_secret": "synthetic-client-secret",
                     "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
@@ -1965,6 +1972,7 @@ SCENARIOS = [
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
+        "dead_endpoints": True,
         "mask": [
             "checked_at",
             "checked_at_iso",
@@ -1982,6 +1990,9 @@ SCENARIOS = [
         # refresh token exists), and the watchdog puts it in `unverifiable`
         # rather than `needs_attention` — a refresh may fix it, so it is not a
         # demand for the password.
+        #
+        # `dead_endpoints` keeps Python's refresh attempt on the machine (see
+        # `auth_status_disabled_expired`).
         "name": "auth_status_enabled_expired",
         "argv": ["auth", "status", "--json"],
         "seed": {
@@ -1996,7 +2007,7 @@ SCENARIOS = [
                 {
                     "token": "synthetic-access-token",
                     "refresh_token": "synthetic-refresh-token",
-                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "token_uri": "DEAD_ENDPOINT/token",
                     "client_id": "synthetic-client-id.apps.googleusercontent.com",
                     "client_secret": "synthetic-client-secret",
                     "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
@@ -2010,6 +2021,7 @@ SCENARIOS = [
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
+        "dead_endpoints": True,
         "mask": [
             "checked_at",
             "checked_at_iso",
@@ -2024,10 +2036,15 @@ SCENARIOS = [
     {
         # A stored YouTube token whose expiry is still in the FUTURE. Python's
         # `_get_service_direct` refreshes BEFORE it calls `channels.list`, so it
-        # reports the REFRESH's failure (`Health check failed: ('invalid_client:
-        # …')` for a synthetic client id) and never reaches YouTube. The Rust
+        # reports the REFRESH's failure and never reaches YouTube. The Rust
         # probe never refreshes, so it sends the stored token and reports the
         # provider's own answer.
+        #
+        # `dead_endpoints` pins the token's `token_uri` (via `DEAD_ENDPOINT`) and
+        # `XPST_YOUTUBE_API_BASE` at a refused loopback port, so neither engine
+        # leaves the machine: Python's refresh answers
+        # `Health check failed: ('HTTPConnectionPool(host='127.0.0.1', port=1): …')`
+        # and the Rust probe answers `no reply: All connection attempts failed`.
         #
         # Every verdict field agrees — `expired_refreshable`, the `expiring`
         # badge, the `unverifiable` bucket, `details: {}`, `probe_class: null` —
@@ -2055,7 +2072,7 @@ SCENARIOS = [
                 {
                     "token": "synthetic-bogus-access-token",
                     "refresh_token": "synthetic-refresh-token",
-                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "token_uri": "DEAD_ENDPOINT/token",
                     "client_id": "synthetic-client-id.apps.googleusercontent.com",
                     "client_secret": "synthetic-client-secret",
                     "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
@@ -2069,6 +2086,7 @@ SCENARIOS = [
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
+        "dead_endpoints": True,
         "mask": [
             "checked_at",
             "checked_at_iso",
@@ -4380,7 +4398,16 @@ def seed_profile(scenario: dict, profile: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         # `PROFILE` is the scratch profile itself, so a seeded config can name a
         # path inside it (a local source folder, a download directory).
-        target.write_text(text.replace("PROFILE", str(profile)), encoding="utf-8")
+        # `DEAD_ENDPOINT` is the dead loopback base a `dead_endpoints` row pins
+        # every provider host to (see `dead_endpoint_env`), so a seeded token
+        # document can name it as its `token_uri` and the refresh never leaves
+        # the machine.
+        target.write_text(
+            text.replace("PROFILE", str(profile)).replace(
+                "DEAD_ENDPOINT", dead_endpoint()
+            ),
+            encoding="utf-8",
+        )
     # A file whose bytes are not text (a still image's header) is recorded as
     # base64 and written verbatim, so an image row is a real header read rather
     # than a text file wearing a `.png` name.
@@ -4738,6 +4765,47 @@ def network_probe_env(env: dict[str, str]) -> "socket.socket | None":
     return listener
 
 
+#: The port every `dead_endpoints` row points its provider hosts at.
+#:
+#: Port 1 is `tcpmux`, which nothing on a build runner listens on, so a connect
+#: is refused immediately and identically everywhere — no packet leaves the
+#: machine and no DNS lookup happens. A bound-but-unlistening ephemeral port
+#: would work too, but it has to be injected per run; a fixed port keeps the
+#: seeded `token_uri` and the environment in agreement without threading a
+#: value through the fixture.
+DEAD_ENDPOINT = "http://127.0.0.1:1"
+
+
+def dead_endpoint() -> str:
+    """The dead loopback base a `dead_endpoints` row pins every provider host to."""
+    return DEAD_ENDPOINT
+
+
+def dead_endpoint_env(env: dict[str, str]) -> None:
+    """Point every provider host at [`DEAD_ENDPOINT`].
+
+    `auth status` is the first command in the engine that opens a socket, and
+    four of its rows reach one on BOTH sides:
+
+    * `auth_status_graph_without_ig_id` — Python's `_graph_api_probe` calls
+      `graph_api_url("me")` and the Rust probe calls the same host, so the row
+      answered `HTTP 400` from the real Meta API on a networked machine and
+      `All connection attempts failed` on an offline one. That is a fixture
+      that only passed because the runner had a network.
+    * `auth_status_disabled_expired`, `auth_status_enabled_expired` and
+      `auth_status_future_expiry` — Python's `_get_service_direct` refreshes
+      against the token document's `token_uri` before it calls `channels.list`,
+      so a synthetic client id reached `oauth2.googleapis.com` for real.
+
+    Pinning every host the two engines honour makes the answer a property of
+    the engine rather than of the runner. The seeded token documents name
+    `DEAD_ENDPOINT` as their `token_uri` for the same reason.
+    """
+    env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
+    env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
+    env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
+
+
 def engine_version(prefix: list[str]) -> str:
     """The version string the engine under test reports.
 
@@ -4822,6 +4890,8 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
         env = env_for(scenario, profile)
         if scenario.get("network_probe"):
             listener = network_probe_env(env)
+        if scenario.get("dead_endpoints"):
+            dead_endpoint_env(env)
         # A scenario may narrow PATH (the `crontab` rows do, so the engine cannot
         # find a real crontab). That must not hide the engine itself, so resolve
         # the interpreter/binary to an absolute path before the child runs.
@@ -5042,6 +5112,8 @@ def run_scenario(scenario: dict, python: str) -> dict:
         record["binary"] = scenario["binary"]
     if scenario.get("network_probe"):
         record["network_probe"] = True
+    if scenario.get("dead_endpoints"):
+        record["dead_endpoints"] = True
     if scenario.get("allow_nonzero"):
         record["allow_nonzero"] = True
     if scenario.get("credential"):
