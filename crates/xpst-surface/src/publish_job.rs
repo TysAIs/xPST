@@ -643,6 +643,9 @@ pub fn destination_names() -> Vec<&'static str> {
 }
 
 /// True when `destination` is a publishing destination xPST knows.
+///
+/// The capability table is the authority, so this asks it rather than a second
+/// literal list.
 #[must_use]
 pub fn is_known_destination(destination: &str) -> bool {
     content_profile(destination).is_some()
