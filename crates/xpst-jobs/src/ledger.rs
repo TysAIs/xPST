@@ -41,7 +41,11 @@ pub const LEDGER_VERSION: u64 = 1;
 
 /// A ledger past this size is corruption or an attack on memory, not a record of
 /// a few thousand posts.
-const MAX_LEDGER_BYTES: u64 = 64 * 1024 * 1024;
+///
+/// The ledger holds one row per job and grows with the account's history, so it
+/// raises the shared document primitive's 4 MiB default rather than inheriting a
+/// ceiling sized for a plan journal.
+pub const MAX_LEDGER_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Errors from the ledger.
 #[derive(Debug, thiserror::Error)]
@@ -101,7 +105,8 @@ impl JobLedger {
     #[must_use]
     pub fn at(config_dir: &Path) -> Self {
         Self {
-            document: JsonDocument::at(config_dir.join(LEDGER_FILE_NAME)),
+            document: JsonDocument::at(config_dir.join(LEDGER_FILE_NAME))
+                .with_max_bytes(MAX_LEDGER_BYTES),
         }
     }
 
@@ -436,6 +441,30 @@ mod tests {
         assert_eq!(read.outcomes.len(), 1);
         assert!(read.outcomes[0].evidence.is_some());
         assert_eq!(ledger.publishes_for("x").unwrap(), vec![5_000]);
+    }
+
+    #[test]
+    fn the_ledger_raises_the_document_ceiling_it_inherits() {
+        // The shared primitive defaults to 4 MiB (a plan journal's size); the
+        // ledger holds one row per job and must not inherit that ceiling. Prove
+        // the raised ceiling is live by writing a document past the default and
+        // reading it back.
+        let dir = scratch("ceiling");
+        let ledger = JobLedger::at(&dir);
+        ledger.insert(job("job-1", &["x"], 1_000)).unwrap();
+        let text = std::fs::read_to_string(ledger.path()).unwrap();
+        let padding = "x".repeat(5 * 1024 * 1024);
+        let padded = text.replacen(
+            "\"jobs\": [",
+            &format!("\"padding\": \"{padding}\",\n  \"jobs\": ["),
+            1,
+        );
+        std::fs::write(ledger.path(), padded).unwrap();
+        // Past the 4 MiB default, inside the ledger's own 64 MiB ceiling.
+        assert!(
+            ledger.jobs().is_ok(),
+            "the ledger must read past the default ceiling"
+        );
     }
 
     #[test]
