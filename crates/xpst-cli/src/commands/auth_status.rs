@@ -102,8 +102,16 @@ pub fn run_with(
         BTreeMap::new()
     };
 
-    let transport = HttpTransport::new();
-    let probe = auth_status::live_probe(&view, &dir, now, &transport);
+    // The live probe is an explicit opt-in (`XPST_AUTH_STATUS_LIVE`). Without
+    // it the report is the offline one: a credentialed provider answers the
+    // named `unverified` placeholder instead of being probed, and nothing opens
+    // a socket. The transport is constructed only on the opted-in path, so the
+    // gate is structural rather than a flag the probe has to honour.
+    let transport = auth_status::live_probe_opted_in().then(HttpTransport::new);
+    let probe = match &transport {
+        Some(transport) => auth_status::live_probe(&view, &dir, now, transport),
+        None => auth_status::offline_probe(&view, &dir, now),
+    };
     let mut payload = auth_status::build(&view, &dir, now, &probe, Surface::Cli);
     if refresh {
         if let Some(map) = payload.as_object_mut() {
