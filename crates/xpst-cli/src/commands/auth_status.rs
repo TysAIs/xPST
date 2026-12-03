@@ -50,8 +50,7 @@ use xpst_auth::refresh::{
 use xpst_auth::Platform;
 use xpst_surface::auth_status::{self, Surface};
 use xpst_surface::config_view::ConfigView;
-use xpst_verify::live_probe::LiveProbe;
-use xpst_verify::{HttpTransport, Transport};
+use xpst_verify::HttpTransport;
 
 use crate::commands::config_view;
 use crate::output::{write_python_json_value, write_text};
@@ -104,14 +103,7 @@ pub fn run_with(
     };
 
     let transport = HttpTransport::new();
-    let probe = LiveProbe {
-        config_dir: &dir,
-        transport: Some(&transport as &dyn Transport),
-        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
-        now,
-        ytdlp_path: xpst_surface::ytdlp::resolve_ytdlp_path(),
-        inputs: xpst_surface::auth_facts::credential_inputs(&view, &dir),
-    };
+    let probe = auth_status::live_probe(&view, &dir, now, &transport);
     let mut payload = auth_status::build(&view, &dir, now, &probe, Surface::Cli);
     if refresh {
         if let Some(map) = payload.as_object_mut() {

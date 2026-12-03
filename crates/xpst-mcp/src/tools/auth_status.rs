@@ -11,6 +11,11 @@
 //! `"File Storage (encrypted fallback)"`. Both are reproduced by
 //! [`xpst_surface::auth_status`] from one builder.
 //!
+//! **The probe is not this module's either.** [`xpst_surface::auth_status::live_probe`]
+//! is the composition root both surfaces call, so the CLI and this tool cannot
+//! disagree about which credential exists, which transport policy is used, or
+//! what the per-request ceiling is. This handler supplies only the surface tag.
+//!
 //! The Python handler renders with `json.dumps(result, indent=2, default=str)`,
 //! so the registry row is [`Render::Pretty`](crate::registry::Render).
 //!
@@ -20,13 +25,10 @@
 //! session) is `unsupported`, and a provider with no identity endpoint keeps the
 //! honest `unverified` placeholder.
 
-use std::time::Duration;
-
 use jiff::Timestamp;
 use serde_json::Value;
 use xpst_surface::auth_status::{self, Surface};
-use xpst_verify::live_probe::LiveProbe;
-use xpst_verify::{HttpTransport, Transport};
+use xpst_verify::HttpTransport;
 
 use crate::error::ToolError;
 
@@ -38,15 +40,6 @@ pub fn run(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
     let now = Timestamp::now().as_second() as f64;
 
     let transport = HttpTransport::new();
-    let probe = LiveProbe {
-        config_dir: &dir,
-        transport: Some(&transport as &dyn Transport),
-        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
-        now,
-        ytdlp_path: xpst_surface::ytdlp::resolve_ytdlp_path(),
-        // The same builder the CLI uses, so the two surfaces cannot disagree
-        // about which credential exists.
-        inputs: xpst_surface::auth_facts::credential_inputs(view, &dir),
-    };
+    let probe = auth_status::live_probe(view, &dir, now, &transport);
     Ok(auth_status::build(view, &dir, now, &probe, Surface::Mcp))
 }
