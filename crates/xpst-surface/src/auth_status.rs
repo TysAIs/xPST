@@ -31,6 +31,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use xpst_auth::badges::attach_badge_truth;
@@ -39,10 +40,96 @@ use xpst_auth::credential_health::build_credential_health;
 use xpst_auth::credentials::CredentialStore;
 use xpst_auth::probe::ProbeSource;
 use xpst_auth::{Platform, TokenState};
+use xpst_verify::live_probe::LiveProbe;
+use xpst_verify::{HttpTransport, Transport};
 
 use crate::auth_facts::{provider_facts, refresh_records};
 use crate::config_view::ConfigView;
 use crate::quota::Quotas;
+
+/// The environment variable that opts `auth status` into the live probe.
+///
+/// The shipped command probes every configured provider on every run. The Rust
+/// engine keeps that behind an explicit opt-in because it is the first command
+/// in the engine that opens a socket, and a status read is exactly the kind of
+/// thing a script or a dashboard calls on a timer. Without the variable the
+/// report is the offline one: a credentialed provider answers the named
+/// `unverified` placeholder instead of being probed.
+///
+/// The opt-in is an environment variable rather than a flag because the card
+/// that wired this command forbids a new flag: `auth status` must answer to the
+/// same command name and the same flags as the Python CLI, and `cargo xtask
+/// parity` fails on any extra one. `xpst-verify`'s own binary uses `--live` for
+/// the same interlock; this is the same switch, spelled for a command that
+/// cannot grow a flag.
+pub const LIVE_PROBE_ENV: &str = "XPST_AUTH_STATUS_LIVE";
+
+/// Whether the live probe is opted into (`XPST_AUTH_STATUS_LIVE`).
+///
+/// Truthy values are `1`, `true`, `yes` and `on`, case-insensitively — the same
+/// set `xpst.utils.token_state._env_truthy` accepts for `XPST_USE_KEYRING`, so
+/// an operator does not have to remember two conventions.
+#[must_use]
+pub fn live_probe_opted_in() -> bool {
+    std::env::var(LIVE_PROBE_ENV)
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// The live probe both surfaces hand [`build`]: one identity request per
+/// platform, no retries, no token refresh.
+///
+/// This is the composition root, and it lives here — not in `xpst-cli` and not
+/// in `xpst-mcp` — because `xpst-cli` depends on `xpst-mcp`, so a builder in
+/// either crate would force the other to duplicate it. The CLI and the MCP tool
+/// therefore cannot disagree about which credential exists, which transport
+/// policy is used, or what the per-request ceiling is: they call this.
+///
+/// The client is built **inside** the per-request thread by [`HttpTransport`],
+/// so constructing one from inside the MCP server's tokio worker does not block
+/// that worker.
+#[must_use]
+pub fn live_probe<'a>(
+    view: &ConfigView,
+    dir: &'a Path,
+    now: f64,
+    transport: &'a HttpTransport,
+) -> LiveProbe<'a> {
+    LiveProbe {
+        config_dir: dir,
+        transport: Some(transport as &dyn Transport),
+        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
+        now,
+        ytdlp_path: crate::ytdlp::resolve_ytdlp_path(),
+        inputs: crate::auth_facts::credential_inputs(view, dir),
+    }
+}
+
+/// The probe for a caller that has NOT opted into the live check.
+///
+/// Same composition root, same credential inputs, same ceiling — only the
+/// transport is absent, which is what makes every verdict offline. A
+/// credentialed provider then answers the named `unverified` placeholder
+/// (`probe_class: unverified`, a `probe_error` naming the reason,
+/// `probe_retryable: true`, badge `unknown`) rather than being probed, and a
+/// provider with no credential answers the shipped local sentence. Nothing
+/// opens a socket.
+#[must_use]
+pub fn offline_probe<'a>(view: &ConfigView, dir: &'a Path, now: f64) -> LiveProbe<'a> {
+    LiveProbe {
+        config_dir: dir,
+        transport: None,
+        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
+        now,
+        ytdlp_path: crate::ytdlp::resolve_ytdlp_path(),
+        inputs: crate::auth_facts::credential_inputs(view, dir),
+    }
+}
 
 /// The CLI's own platform order — a hardcoded list in `_show_auth_status`, NOT
 /// the canonical catalog order (TikTok comes before Threads, and Bluesky last).
