@@ -9,6 +9,7 @@ scratch directory, so nothing here touches a real profile or a real account.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -469,7 +470,17 @@ def test_due_returns_queued_and_past_scheduled_jobs(config: XPSTConfig) -> None:
     assert due == [queued]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX mode bits; Windows uses ACLs (the profile dir is user-scoped)",
+)
 def test_the_ledger_is_written_owner_only(config: XPSTConfig) -> None:
+    """The ledger carries captions and media paths, so it is owner-only.
+
+    Windows has no POSIX mode bits (`os.chmod` only toggles read-only and a
+    writable file reports 0o666), so the assertion is Unix-only — the same
+    convention `tests/test_credentials.py` uses for the credential files.
+    """
     jobs.dispatch(config, text_request("x"), now_ms=NOW)
     mode = jobs.JobLedger(config.config_dir).path.stat().st_mode & 0o777
     assert mode == 0o600
@@ -753,10 +764,15 @@ def test_the_clock_override_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_a_media_source_renders_its_own_key() -> None:
-    assert jobs.MediaSource.local("/tmp/a.mp4").to_dict() == {
-        "kind": "local",
-        "path": "/tmp/a.mp4",
-    }
+    """A local source renders under `path`, a URL source under `url`.
+
+    The local path is normalised through `Path(...).expanduser()`, so the
+    expected value is built the same way rather than hardcoded — on Windows that
+    turns `/tmp/a.mp4` into `\\tmp\\a.mp4`, and the assertion must not pin the
+    host's separator.
+    """
+    local = jobs.MediaSource.local("/tmp/a.mp4")
+    assert local.to_dict() == {"kind": "local", "path": str(Path("/tmp/a.mp4"))}
     assert jobs.MediaSource.public_url("https://example.com/a.mp4").to_dict() == {
         "kind": "public_url",
         "url": "https://example.com/a.mp4",
