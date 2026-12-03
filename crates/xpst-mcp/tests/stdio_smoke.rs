@@ -128,7 +128,7 @@ fn the_binary_serves_the_registry_over_stdio() {
 
     let listed = server.request(2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 46);
+    assert_eq!(tools.len(), 47);
     assert_eq!(tools[0]["name"], json!("xpst_run"));
     assert!(
         tools
@@ -313,8 +313,8 @@ fn protocol_versions_negotiate_to_the_declared_handshake_set() {
             .collect();
         assert_eq!(
             names.len(),
-            46,
-            "the tool surface must keep all 46 tools on every negotiated revision ({requested})"
+            47,
+            "the tool surface must keep all 47 tools on every negotiated revision ({requested})"
         );
         // Identity, not just the count: a build that dropped one tool and added
         // another would keep the length and change what an agent can call.

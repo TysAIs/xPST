@@ -32,6 +32,10 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "xpst_schedule_cancel",
     "xpst_failures_retry",
     "xpst_schedule_resume",
+    // A publish job is the durable record a publisher acts on: creating one
+    // queues real content, and cancelling one changes what will go out. The
+    // read actions (`status`, `list`) are not gated — reading a queue is safe.
+    "xpst_publish_job",
 ];
 
 /// The consent decision for one call, decided from the operator's environment.

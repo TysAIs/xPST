@@ -3,7 +3,7 @@
 The MCP server: rmcp on stdio, serving the xPST tool surface.
 
 The Python engine in `../../src/xpst/mcp/server.py` is the contract. This crate
-is being built up to serve the same 46 tool names with the same input schemas
+is being built up to serve the same 47 tool names with the same input schemas
 and the same semantics.
 
 ## The rule this crate exists to keep
@@ -67,6 +67,7 @@ safe).
 | `xpst_suggest_caption` | nothing (pure string algorithm) | `generate_caption_deterministic()` over the `video_path` argument, which the shipped handler passes as the **transcript text** rather than reading the file. The LLM path is unreachable over MCP: `asyncio.run` inside the server's event loop always raises, so the deterministic branch is the contract. |
 | `xpst_generate_ideas` | nothing (pure string algorithm) | `generate_ideas_deterministic()`: the shipped template rotation, `count` clamped to 1–10 after Python's `int()`. Same `asyncio.run` fallback, so no LLM is required or reachable. |
 | `xpst_health` | `config.yaml`, `state.json`, `quotas.json`, `rate_cooldowns.json`, credential files | `_handle_health()`: `check_health(include_platforms=False)` — sources, the canonical auth table, circuit breakers, state statistics, quotas and the persisted cooldown view. The CLI's `health` adds `sessions` and `network` on top; this tool serves neither, because the Python handler never adds them. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet. |
+| `xpst_publish_job` | writes `publish_jobs.json` | The unified publish job: one request envelope with the destination as a field, per-destination validation against the capability table, a durable state machine (`queued`/`scheduled` → `publishing` → `published`/`failed`, with the platform's own error preserved and `published` requiring evidence), and per-platform daily caps in the scheduler path. A cap DEFERS a job to the instant a slot frees; it never drops it. A create that would publish nowhere is an `isError` result carrying every refusal, never an empty job. Nothing here publishes: the job is the durable record a publisher acts on. |
 | `messenger_set_rules` | writes `config.yaml` | `_handle_messenger_set_rules`: `rules or {}` (truthiness, so a truthy non-object is Python's `'<type>' object has no attribute 'items'`), `bool(args.get("auto_reply", True))`, `str()` on both sides of the map, then `config.save()` — the whole-file rewrite in `xpst_surface::config_save`, byte-compared against the shipped engine over nine profiles and 70 `XPST_*` overrides. |
 | `xpst_disconnect` | credential store, `credentials/`, `sessions/`, `config.yaml` | `disconnect_platform()`: the platform's encrypted-store keys, its library-native plaintext file and its `sessions/*<platform>*` artifacts are removed, `accounts.<platform>.enabled` flips to false and the config is saved. An unknown platform returns the failure document before anything is touched. No platform-side revoke — Python does not call one either. |
 
@@ -120,7 +121,7 @@ Ported from `_guardrail_block()` in the Python server, message for message.
 | `tests/parity.rs` | Rust names equal the Python names, in order; the fixture is not stale; every implemented schema has `additionalProperties: false`; consent tiers match `_MUTATING_TOOLS`; every stub answers `not_implemented`; the ported set is this README's set. |
 | `tests/guard.rs` | Default denial, read-only precedence, confirm-per-call, and the un-gated carve-outs. |
 | `tests/tools.rs` | Each ported tool against a fixture store: masking, statistics, cooldowns, schedule ordering/pause/snapshots, provider catalog. |
-| `tests/stdio_smoke.rs` | The real binary speaks MCP: initialize, tools/list (46 tools), a successful call, a consent refusal, and a `not_implemented` refusal. |
+| `tests/stdio_smoke.rs` | The real binary speaks MCP: initialize, tools/list (47 tools), a successful call, a consent refusal, and a `not_implemented` refusal. |
 
 The parity test reads `../../src/xpst/mcp/server.py` directly — no Python
 interpreter, no installed package, no network — so it runs in any `cargo test`.

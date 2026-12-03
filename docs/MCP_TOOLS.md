@@ -2,7 +2,7 @@
 
 The xPST MCP server exposes local xPST workflows over stdio so AI assistants and automation tools can inspect setup, check status, run posting workflows, and query the personal content knowledge base without scraping CLI text.
 
-This reference is generated from the live tool registry in `src/xpst/mcp/server.py` (xpst_* tools) and `src/xpst/knowledge/mcp/tools.py` (kb_* handlers). The current registry contains **46 tools: 40 `xpst_*` + 2 `messenger_*` + 4 `kb_*`**, including the canonical capability, readiness, browser-free auth plan, resumable setup tools, the failure/activity recovery tools (list + targeted retry), scheduling incl. cancel, pause and resume, the canonical post preflight, the read-only rate-limit cooldown view, and the read-only live-stream relay status.
+This reference is generated from the live tool registry in `src/xpst/mcp/server.py` (xpst_* tools) and `src/xpst/knowledge/mcp/tools.py` (kb_* handlers). The current registry contains **47 tools: 41 `xpst_*` + 2 `messenger_*` + 4 `kb_*`**, including the canonical capability, readiness, browser-free auth plan, resumable setup tools, the failure/activity recovery tools (list + targeted retry), scheduling incl. cancel, pause and resume, the canonical post preflight, the read-only rate-limit cooldown view, and the read-only live-stream relay status.
 
 xPST posts to the destinations enabled by your configuration — YouTube, Instagram, and X/Twitter are the live-verified destinations (TikTok publishing is not available yet and awaits external TikTok developer review; Threads and Messenger are opt-in integrations, currently disabled/unauthenticated — see the [INSTALL.md capability truth table](INSTALL.md#capability-truth-table)) — and pulls source video from TikTok, YouTube, Instagram, X, and local files.
 
@@ -86,8 +86,9 @@ Read-only metadata tools (`xpst_capabilities`, `xpst_readiness`, `xpst_providers
 | `xpst_setup_reset` | Reset the shared setup transaction and its recovery copies | No | — |
 | `xpst_stream` | Live-stream relay status: every platform's ingest path (api/manual/unsupporte… | No | — |
 | `xpst_chat` | Read-only live chat from Twitch, YouTube and Kick as ONE merged timeline. Eac… | No | — |
+| `xpst_publish_job` | The unified publish job: ONE request envelope with the destination as a field… | **Yes** | `XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true` |
 
-Registry size: **46 tools**.
+Registry size: **47 tools**.
 <!-- END GENERATED TOOL INDEX -->
 
 ---

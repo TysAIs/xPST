@@ -5211,6 +5211,10 @@
         {
           "name": "xpst_chat",
           "description": "Read-only live chat from Twitch, YouTube and Kick as ONE merged timeline. Each message carries `platform`, `author`, `text`, `timestamp`, `message_id` and `channel`, ordered chronologically, so an agent never has to reconcile three feeds. With `read` it opens the platforms for `duration_s` (bounded, default 20s, max 300) and returns what arrived; without it, it reports what COULD be read and what is missing \u2014 no network. A platform that cannot be read appears under `unavailable` with a code and the next step, never as an empty list: 'not live', 'no credential' and 'no such channel' are different answers. Never sends, moderates or replies \u2014 there is no write path at all."
+        },
+        {
+          "name": "xpst_publish_job",
+          "description": "The unified publish job: ONE request envelope with the destination as a field, a durable job record with an id, and per-platform daily caps enforced in the scheduler path. `action=create` validates the request against each destination's capability and either creates a job or answers every refusal (a request that would publish nowhere creates nothing); `status` reads one job by id; `list` returns the queue with each job's cap verdict; `cancel` stops a job that has not settled. A job moves queued/scheduled -> publishing -> published or failed, the platform's own error is preserved verbatim, and `published` requires evidence (a post id or an explicit submitted_unconfirmed marker). A cap DEFERS a job to the instant a slot frees; it never drops it. Nothing here publishes: the job is the durable record a publisher acts on."
         }
       ]
     },

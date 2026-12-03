@@ -53,6 +53,7 @@ pub mod net_guard;
 pub mod paths;
 pub mod preflight;
 pub mod provider_status;
+pub mod publish_job;
 pub mod quota;
 pub mod readiness;
 pub mod schedule;

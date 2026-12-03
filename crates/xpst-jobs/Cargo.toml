@@ -1,0 +1,33 @@
+[package]
+name = "xpst-jobs"
+description = "The unified publish job: one request, per-destination validation, a durable state machine and per-platform daily caps in the scheduler path."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Why this crate exists: a publish job is the object every surface needs to
+# create, watch and read back by id, and it must be the SAME object in the CLI,
+# the MCP tool and the HTTP route. It therefore lives below all of them, next to
+# the other shared payload builders, and depends only on the pure decision
+# crates (`xpst-core` for capability and visibility, `xpst-limits` for the
+# envelope) plus `xpst-state` for the atomic, lock-guarded document primitive.
+#
+# It deliberately does NOT depend on `xpst-pipeline`: the pipeline executes a
+# frozen plan against provider adapters, while a job is the durable record of
+# what was asked for and what happened. The pipeline is one way a job's targets
+# get published; the job outlives any single run.
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+xpst-core = { path = "../xpst-core" }
+xpst-limits = { version = "1.3.0", path = "../xpst-limits" }
+xpst-state = { workspace = true }
+
+[lints]
+workspace = true

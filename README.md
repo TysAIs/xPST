@@ -12,7 +12,7 @@
   <a href="https://github.com/TysAIs/xPST/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/TysAIs/xPST/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#"><img alt="Platforms" src="https://img.shields.io/badge/platforms-10-blue"></a>
   <a href="#"><img alt="Platform" src="https://img.shields.io/badge/os-Linux%20|%20macOS%20|%20Windows-lightgrey"></a>
-  <a href="#"><img alt="MCP Server" src="https://img.shields.io/badge/MCP-46%20tools-orange"></a>
+  <a href="#"><img alt="MCP Server" src="https://img.shields.io/badge/MCP-47%20tools-orange"></a>
   <a href="#"><img alt="Desktop" src="https://img.shields.io/badge/desktop-Tauri%202-blueviolet"></a>
 </p>
 
@@ -49,7 +49,7 @@ xPST includes integrations for **eight platforms** — YouTube, Instagram, X/Twi
 It runs three ways:
 - **Desktop shell** — one Tauri 2 app (a native window over the local dashboard)
 - **CLI** — 52 top-level commands (86 including subcommands) covering the entire workflow
-- **MCP server** — 46 tools so AI agents can drive the entire product
+- **MCP server** — 47 tools so AI agents can drive the entire product
 
 No subscriptions, no cloud servers, no vendor lock-in. Your content and credentials never leave your machine.
 
@@ -105,7 +105,7 @@ secret appears in the tree or in a built artifact. See
 ### Three Drivable Surfaces
 - **Desktop shell** — Tauri 2 wrapper around the local dashboard: one native app, built from `src-tauri/` plus the Python engine sidecar. Platform installers (`.dmg`, NSIS `.exe`/`.msi`, `.deb`/`.AppImage`) come from `.github/workflows/tauri-release.yml`
 - **CLI** — 52 Click-based commands (86 including subcommands) with `--json` output, `--dry-run` mode, and meaningful exit codes
-- **MCP server** — 46 tools (40 `xpst_*` + 2 `messenger_*` + 4 `kb_*`) for AI agent integration
+- **MCP server** — 47 tools (41 `xpst_*` + 2 `messenger_*` + 4 `kb_*`) for AI agent integration
 
 #### Surface counts
 
@@ -114,7 +114,7 @@ These numbers are generated from the shipped code, not maintained by hand. `pyth
 <!-- BEGIN GENERATED SURFACE COUNTS -->
 | Surface | Count | Measured from |
 |---------|-------|---------------|
-| MCP tools | **46** | `tools/list` over a real stdio handshake with `xpst mcp start` |
+| MCP tools | **47** | `tools/list` over a real stdio handshake with `xpst mcp start` |
 | CLI top-level commands | **52** | `xpst.cli.main.commands` |
 | CLI commands including subcommands | **88** | recursive walk of the Click command tree |
 | HTTP routes (dashboard app) | **61** | FastAPI route table (57 xPST routes + 4 framework docs routes) |
@@ -547,7 +547,7 @@ Add to your MCP client config (Claude Desktop, Claude Code, etc.):
 
 <!-- BEGIN GENERATED README TOOL INDEX -->
 
-### 46 Tools
+### 47 Tools
 
 Generated from the live registry — full schemas, consent gates, and per-tool notes live in [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md).
 
@@ -599,6 +599,7 @@ Generated from the live registry — full schemas, consent gates, and per-tool n
 | `xpst_setup_reset` | Reset the shared setup transaction and its recovery copies | No |
 | `xpst_stream` | Live-stream relay status: every platform's ingest path (api/manual/unsupporte… | No |
 | `xpst_chat` | Read-only live chat from Twitch, YouTube and Kick as ONE merged timeline. Eac… | No |
+| `xpst_publish_job` | The unified publish job: ONE request envelope with the destination as a field… | **Yes** |
 
 <!-- END GENERATED README TOOL INDEX -->
 

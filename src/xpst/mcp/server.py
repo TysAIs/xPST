@@ -1350,6 +1350,109 @@ TOOLS: list[Tool] = [
             "additionalProperties": False,
         },
     ),
+    Tool(
+        name="xpst_publish_job",
+        description=(
+            "The unified publish job: ONE request envelope with the destination as a "
+            "field, a durable job record with an id, and per-platform daily caps "
+            "enforced in the scheduler path. `action=create` validates the request "
+            "against each destination's capability and either creates a job or "
+            "answers every refusal (a request that would publish nowhere creates "
+            "nothing); `status` reads one job by id; `list` returns the queue with "
+            "each job's cap verdict; `cancel` stops a job that has not settled. A "
+            "job moves queued/scheduled -> publishing -> published or failed, the "
+            "platform's own error is preserved verbatim, and `published` requires "
+            "evidence (a post id or an explicit submitted_unconfirmed marker). A "
+            "cap DEFERS a job to the instant a slot frees; it never drops it. "
+            "Nothing here publishes: the job is the durable record a publisher acts on."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "confirm": {"type": "boolean", "description": "Required true when XPST_MCP_REQUIRE_CONFIRM is set", "default": False},
+                "action": {
+                    "type": "string",
+                    "enum": ["create", "status", "list", "cancel"],
+                    "description": "create a job, read one by id, list the queue, or cancel one",
+                    "default": "status",
+                },
+                "job_id": {
+                    "type": "string",
+                    "description": "The job id (required for status and cancel)",
+                },
+                "state": {
+                    "type": "string",
+                    "enum": ["queued", "scheduled", "publishing", "published", "failed", "cancelled"],
+                    "description": "Optional state filter for action=list",
+                },
+                "content": {
+                    "type": "object",
+                    "description": "What to publish (required for action=create)",
+                    "properties": {
+                        "content_type": {
+                            "type": "string",
+                            "enum": ["video", "image", "carousel", "text"],
+                        },
+                        "caption": {"type": "string"},
+                        "media": {
+                            "type": "array",
+                            "items": {
+                                "oneOf": [
+                                    {"type": "string"},
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": {"type": "string", "enum": ["local", "public_url"]},
+                                            "path": {"type": "string"},
+                                            "url": {"type": "string"},
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                    "required": ["content_type"],
+                    "additionalProperties": False,
+                },
+                "targets": {
+                    "type": "array",
+                    "description": "Destinations to publish to (required for action=create)",
+                    "items": {
+                        "oneOf": [
+                            {"type": "string", "enum": _PLATFORM_ENUM},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "destination": {"type": "string", "enum": _PLATFORM_ENUM},
+                                    "caption": {"type": "string"},
+                                    "visibility": {"type": "string", "enum": ["public", "unlisted", "private"]},
+                                },
+                                "required": ["destination"],
+                                "additionalProperties": False,
+                            },
+                        ],
+                    },
+                },
+                "schedule": {
+                    "description": "now (default), next_free_slot, or {mode: at, at_ms: <epoch ms>}",
+                    "oneOf": [
+                        {"type": "string", "enum": ["now", "next_free_slot"]},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "mode": {"type": "string", "enum": ["now", "at", "next_free_slot"]},
+                                "at_ms": {"type": "integer"},
+                            },
+                            "required": ["mode"],
+                            "additionalProperties": False,
+                        },
+                    ],
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    ),
 ]
 
 
@@ -1371,6 +1474,10 @@ _MUTATING_TOOLS = {
     # acts it releases. Pausing is deliberately NOT gated — stopping posts is
     # always safe, and an agent must never need consent to halt a queue.
     "xpst_schedule_resume",
+    # A publish job is the durable record a publisher acts on: creating one
+    # queues real content, and cancelling one changes what will go out. The
+    # read actions (`status`, `list`) are not gated — reading a queue is safe.
+    "xpst_publish_job",
     # Deliberate carve-out: the xpst_setup_* transaction tools mutate a local
     # onboarding transaction file only (SetupTransactionService under the
     # config dir) — they never touch a platform account, a scheduled post, or
@@ -1675,6 +1782,8 @@ async def handle_call_tool(name: str, arguments: dict[str, Any]) -> CallToolResu
             result = await _handle_stream(server.config, arguments)
         elif name == "xpst_chat":
             result = await _handle_chat(server.config, arguments)
+        elif name == "xpst_publish_job":
+            result = await _handle_publish_job(server.config, arguments)
         elif name == "xpst_auth_start":
             result = await _handle_auth_start(server.config, arguments)
         elif name == "xpst_delete":
@@ -3256,6 +3365,29 @@ async def _handle_chat(config: XPSTConfig, arguments: dict[str, Any]) -> CallToo
         limit=int(arguments.get("limit") or 500),
     )
     return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload, indent=2, default=str))])
+
+
+async def _handle_publish_job(config: XPSTConfig, arguments: dict[str, Any]) -> CallToolResult:
+    """Serve the unified publish job: create, status, list or cancel.
+
+    The job model lives in :mod:`xpst.publish_jobs`; this handler is only the
+    projection — the argument shape, the clock and the error document. A create
+    that would publish nowhere is an ``isError`` result carrying every refusal,
+    never an empty job, so an agent that gets a job id back can rely on it being
+    publishable.
+    """
+    from xpst import publish_jobs
+
+    try:
+        payload = publish_jobs.dispatch(config, arguments)
+    except publish_jobs.JobError as exc:
+        return CallToolResult(
+            isError=True,
+            content=[TextContent(type="text", text=json.dumps(exc.to_payload(), default=str))],
+        )
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
+    )
 
 
 async def _handle_auth_start(config: XPSTConfig, arguments: dict[str, Any]) -> CallToolResult:
