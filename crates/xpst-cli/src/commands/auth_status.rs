@@ -50,8 +50,7 @@ use xpst_auth::refresh::{
 use xpst_auth::Platform;
 use xpst_surface::auth_status::{self, Surface};
 use xpst_surface::config_view::ConfigView;
-use xpst_verify::live_probe::LiveProbe;
-use xpst_verify::{HttpTransport, Transport};
+use xpst_verify::HttpTransport;
 
 use crate::commands::config_view;
 use crate::output::{write_python_json_value, write_text};
@@ -103,14 +102,15 @@ pub fn run_with(
         BTreeMap::new()
     };
 
-    let transport = HttpTransport::new();
-    let probe = LiveProbe {
-        config_dir: &dir,
-        transport: Some(&transport as &dyn Transport),
-        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
-        now,
-        ytdlp_path: xpst_surface::ytdlp::resolve_ytdlp_path(),
-        inputs: xpst_surface::auth_facts::credential_inputs(&view, &dir),
+    // The live probe is an explicit opt-in (`XPST_AUTH_STATUS_LIVE`). Without
+    // it the report is the offline one: a credentialed provider answers the
+    // named `unverified` placeholder instead of being probed, and nothing opens
+    // a socket. The transport is constructed only on the opted-in path, so the
+    // gate is structural rather than a flag the probe has to honour.
+    let transport = auth_status::live_probe_opted_in().then(HttpTransport::new);
+    let probe = match &transport {
+        Some(transport) => auth_status::live_probe(&view, &dir, now, transport),
+        None => auth_status::offline_probe(&view, &dir, now),
     };
     let mut payload = auth_status::build(&view, &dir, now, &probe, Surface::Cli);
     if refresh {
