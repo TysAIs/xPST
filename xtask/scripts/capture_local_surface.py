@@ -2022,6 +2022,86 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A stored YouTube token whose expiry is still in the FUTURE. Python's
+        # `_get_service_direct` refreshes BEFORE it calls `channels.list`, so it
+        # reports the REFRESH's failure (`Health check failed: ('invalid_client:
+        # …')` for a synthetic client id) and never reaches YouTube. The Rust
+        # probe never refreshes, so it sends the stored token and reports the
+        # provider's own answer.
+        #
+        # Every verdict field agrees — `expired_refreshable`, the `expiring`
+        # badge, the `unverifiable` bucket, `details: {}`, `probe_class: null` —
+        # and only the sentence differs, because it names a different failed
+        # call. That sentence reaches the document in six places (the platform
+        # entry, its three role rows, `providers`, and the watchdog's
+        # `needs_attention`/`entries`), so each is named rather than masking
+        # `error` at any depth. The branch is pinned Rust-side by
+        # `a_future_expiry_is_sent_and_the_provider_answers` in
+        # `crates/xpst-verify/src/identity.rs`.
+        #
+        # `expires_in_seconds` and `days_left` are `expiry - now`, so they are
+        # the only wall-clock values in the payload.
+        "name": "auth_status_future_expiry",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            "credentials/youtube_token.json": json.dumps(
+                {
+                    "token": "synthetic-bogus-access-token",
+                    "refresh_token": "synthetic-refresh-token",
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "client_id": "synthetic-client-id.apps.googleusercontent.com",
+                    "client_secret": "synthetic-client-secret",
+                    "scopes": ["https://www.googleapis.com/auth/youtube.upload"],
+                    "expiry": "2030-01-01T00:00:00Z",
+                }
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "expires_in_seconds",
+            "days_left",
+            "platforms.youtube.error",
+            "platforms.youtube.badge_reason",
+            "platforms.youtube.posting_error",
+            "platforms.youtube.roles.source.error",
+            "platforms.youtube.roles.video_destination.error",
+            "platforms.youtube.roles.analytics.error",
+            "platforms.youtube.role_status.source.error",
+            "platforms.youtube.role_status.video_destination.error",
+            "platforms.youtube.role_status.analytics.error",
+            "providers.youtube.error",
+            "providers.youtube.badge_reason",
+            "providers.youtube.posting_error",
+            "providers.youtube.roles.source.error",
+            "providers.youtube.roles.video_destination.error",
+            "providers.youtube.roles.analytics.error",
+            "providers.youtube.role_status.source.error",
+            "providers.youtube.role_status.video_destination.error",
+            "providers.youtube.role_status.analytics.error",
+            "credential_health.needs_attention",
+            "credential_health.unverifiable",
+            "credential_health.entries",
+        ],
+        "compare": "stdout",
+    },
+    {
         "name": "kb_course_empty",
         "argv": ["kb", "course", "--json"],
         "seed": {"config.yaml": "version: 4\n"},

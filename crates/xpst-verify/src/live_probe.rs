@@ -189,6 +189,7 @@ mod tests {
     use crate::classify::Attempt;
     use crate::platform::{Method, Request};
     use std::collections::VecDeque;
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     /// A transport that answers from a script and records what it was asked.
@@ -270,6 +271,55 @@ mod tests {
             Some("parityuser")
         );
         assert_eq!(transport.count(), 1);
+    }
+
+    /// The shipped `check_health()` for YouTube/X/Bluesky catches its own
+    /// failures and returns `details: {}` — a 401 from `channels.list` is
+    /// `Health check failed: …` with no classification. Only Instagram's
+    /// session path goes through `classify_probe_failure`, which is the one
+    /// shape that writes `probe_class` into `details`.
+    ///
+    /// The gate is the PLATFORM, not the auth mode: `platform_classifies()`
+    /// used to test `auth_mode == "session"`, which no plan ever sets (the
+    /// session path is `Decided(Unsupported)` before a request), so the gate
+    /// was dead code and every sent request carried an invented
+    /// `details.probe_class`. This test drives the one shape that must still
+    /// carry it, so the gate cannot silently become "never" either.
+    #[test]
+    fn only_the_instagram_session_path_writes_probe_class_into_details() {
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"error":{"message":"Invalid Credentials"}}"#.to_string(),
+        }]);
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            Platform::Instagram,
+            CredentialInput {
+                enabled: true,
+                auth_mode: "session".to_string(),
+                // A session file on disk is what makes the session path a
+                // CALL rather than a local `Unsupported` verdict.
+                session_file: Some(PathBuf::from("/etc/hostname")),
+                ..CredentialInput::default()
+            },
+        );
+        let probe = probe_with(&transport, inputs);
+        let probes = probe.collect(&[provider(Platform::Instagram)]);
+        let live = probes[&Platform::Instagram]
+            .live
+            .as_ref()
+            .expect("a verdict");
+        assert!(!live.authenticated);
+        assert_eq!(
+            live.raw_details.get("probe_class").and_then(Value::as_str),
+            Some("invalid_credentials"),
+            "Instagram's session path classifies its own failure: {:?}",
+            live.raw_details
+        );
+        assert_eq!(
+            live.details.probe_class.as_deref(),
+            Some("invalid_credentials")
+        );
     }
 
     #[test]
