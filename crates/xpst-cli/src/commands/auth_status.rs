@@ -19,9 +19,12 @@
 //! Non-zero is reserved for a config that will not load.
 //!
 //! **Divergences, recorded in the ledger note:** text mode renders plain lines
-//! instead of Rich's table (`--json` is the parity surface), and a provider
-//! whose credential is a browser session is `unsupported` for the read-only
-//! identity call rather than probed through the library that owns the session.
+//! instead of Rich's table (`--json` is the parity surface), a provider whose
+//! credential is a browser session is `unsupported` for the read-only identity
+//! call rather than probed through the library that owns the session, and a
+//! stored YouTube token whose expiry has already passed is decided locally as
+//! `expired` instead of being sent to `channels.list` (the shipped engine
+//! refreshes first, so it never reaches the network either).
 
 use std::collections::BTreeMap;
 use std::io::Write;
