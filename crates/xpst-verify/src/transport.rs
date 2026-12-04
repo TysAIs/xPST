@@ -107,6 +107,21 @@ impl HttpTransport {
                 format!("Bearer {}", token.expose()),
             );
         }
+        if let Some(credential) = &request.oauth1 {
+            // Signed here, not at plan time: the signature covers a fresh
+            // nonce and timestamp, exactly as `AsyncOAuth1Client` signs each
+            // request it sends.
+            let signer = credential.signer();
+            builder = builder.header(
+                reqwest::header::AUTHORIZATION,
+                signer.authorization_header(
+                    request.method.as_str(),
+                    &request.url,
+                    &crate::oauth1::fresh_nonce(),
+                    crate::oauth1::unix_timestamp(),
+                ),
+            );
+        }
         if let Some(body) = &request.body {
             builder = builder.body(body.expose().to_owned());
         }

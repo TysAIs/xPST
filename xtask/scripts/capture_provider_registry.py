@@ -79,7 +79,13 @@ ACCOUNT_FIELDS: dict[str, tuple[str, ...]] = {
         "app_id",
         "app_secret",
     ),
-    "bluesky": ("enabled", "identifier"),
+    # `service` is the PDS host (`BlueskyAccountConfig.service`, default
+    # `https://bsky.social`) and `proxy` the per-account proxy. Both are real
+    # dataclass fields, so `_merge_config` copies them off config.yaml — but
+    # `ConfigView::load` only copies keys the captured defaults already carry,
+    # so a field missing from this list is silently dropped and a self-hosted
+    # PDS is probed at bsky.social instead of its own host.
+    "bluesky": ("enabled", "identifier", "service", "proxy"),
     "messenger": (
         "enabled",
         "page_id",

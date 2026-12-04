@@ -40,6 +40,18 @@ reqwest = { version = "0.13", default-features = false, features = [
 ] }
 # RFC 3339 parsing for the stored token expiry, so the report can quote it.
 jiff = { workspace = true }
+# OAuth 1.0a user-context signing (HMAC-SHA1) for X's `GET /2/users/me`.
+#
+# `xpst connect x` writes the OAuth 1.0a quartet, so a real X account's identity
+# probe has to sign the request the way `AsyncOAuth1Client` does. These three
+# crates are the same ones `xpst-provider-x` uses for `POST /2/tweets`; they are
+# declared here rather than reached through that crate because `xpst-provider-x`
+# is a *destination* crate and this smoke's manifest promises no publisher in
+# its dependency graph. All three are MIT OR Apache-2.0 and already in the
+# workspace lockfile.
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
 
 [dev-dependencies]
 serde_json = { workspace = true }

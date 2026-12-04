@@ -16,6 +16,7 @@ Upload specs:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,23 @@ from xpst.platforms.base import (
 from xpst.providers import AuthMode, ProviderCapability, ProviderManifest, ProviderRole
 from xpst.utils.errors import truncate_error
 from xpst.utils.logger import get_logger
+
+#: The v2 API base `_check_health_api_v2` probes.
+#:
+#: Hardcoded to `https://api.twitter.com` in the shipped engine, with one
+#: override: `XPST_X_API_BASE` retargets it so a parity harness can point the
+#: probe at a refused loopback port and compare the whole `auth status`
+#: document without a packet leaving the machine. It is the same shape as
+#: `XPST_GRAPH_API_BASE` (`xpst/utils/graph_api.py`) and `XPST_YOUTUBE_API_BASE`
+#: (read by the Rust engine only). An empty value is unset.
+X_API_BASE = "https://api.twitter.com"
+
+
+def x_api_base() -> str:
+    """The v2 API base, honouring ``XPST_X_API_BASE``."""
+    override = os.environ.get("XPST_X_API_BASE", "").strip()
+    return (override or X_API_BASE).rstrip("/")
+
 
 if TYPE_CHECKING:
     from xpst.config import XPSTConfig
@@ -708,10 +726,11 @@ class XUploader(PlatformUploader):
             )
 
         try:
+            base = x_api_base()
             if bearer:
                 async with httpx.AsyncClient(timeout=30) as client:
                     response = await client.get(
-                        "https://api.twitter.com/2/users/me",
+                        f"{base}/2/users/me",
                         headers={"Authorization": f"Bearer {bearer}"},
                     )
             else:
@@ -724,7 +743,7 @@ class XUploader(PlatformUploader):
                     x_config.access_token_secret,
                     timeout=30,
                 ) as client:
-                    response = await client.get("https://api.twitter.com/2/users/me")
+                    response = await client.get(f"{base}/2/users/me")
             response.raise_for_status()
             data = response.json().get("data", {})
             if not data.get("id"):

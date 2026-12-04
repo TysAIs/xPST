@@ -1133,6 +1133,43 @@ SCENARIOS = [
             ),
         },
     },
+    # `xpst_auth_status` on the two shapes round 6 found the CLI diverging on,
+    # so the TOOL's document is pinned too:
+    #
+    # * X in `api_v2` with the OAuth 1.0a quartet and no bearer token — the
+    #   shape `xpst connect x` writes. `_check_health_api_v2` signs
+    #   `GET /2/users/me` with `AsyncOAuth1Client`; the Rust probe signs the same
+    #   call with the same quartet.
+    # * a self-hosted Bluesky PDS, whose `accounts.bluesky.service` the Rust
+    #   config view used to drop (the captured defaults had no `service` key),
+    #   so the probe went to `bsky.social` and got a real 401.
+    #
+    # `dead_endpoints` pins `XPST_X_API_BASE` and `XPST_BLUESKY_SERVICE` at a
+    # refused loopback port on both sides, so the whole document byte-compares
+    # and no packet leaves the machine.
+    {
+        "name": "auth_status_x_oauth1_and_self_hosted_pds",
+        "env": {},
+        "dead_endpoints": True,
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    auth_mode: api_v2\n"
+                "    api_key: synthetic-api-key\n"
+                "    api_secret: synthetic-api-secret\n"
+                "    access_token: synthetic-access-token\n"
+                "    access_token_secret: synthetic-access-token-secret\n"
+                "  bluesky:\n"
+                "    enabled: true\n"
+                "    identifier: someone.test\n"
+                "    service: <DEAD_ENDPOINT>\n"
+            ),
+        },
+        "credentials": {"bluesky_app_password": "synthetic-app-password"},
+    },
 ]
 
 
@@ -1178,6 +1215,7 @@ def dead_endpoint_env(env: dict[str, str]) -> None:
     env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
     env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
     env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
+    env["XPST_X_API_BASE"] = DEAD_ENDPOINT
 
 
 def mask_clock(value, keys: list[str]):
@@ -1358,6 +1396,19 @@ def requests_for(scenario: str) -> list[dict]:
             {
                 "jsonrpc": "2.0",
                 "id": 520,
+                "method": "tools/call",
+                "params": {"name": "xpst_auth_status", "arguments": {}},
+            }
+        )
+    elif scenario == "auth_status_x_oauth1_and_self_hosted_pds":
+        # The same tool on the two shapes round 6 found the CLI diverging on: an
+        # X OAuth 1.0a quartet (signed `GET /2/users/me`) and a self-hosted
+        # Bluesky PDS. Both hosts are pinned at a refused loopback port, so the
+        # whole document byte-compares.
+        steps.append(
+            {
+                "jsonrpc": "2.0",
+                "id": 530,
                 "method": "tools/call",
                 "params": {"name": "xpst_auth_status", "arguments": {}},
             }
@@ -1700,6 +1751,7 @@ def run_scenario(python: str, scenario: dict) -> dict:
         recorded_env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
         recorded_env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
         recorded_env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
+        recorded_env["XPST_X_API_BASE"] = DEAD_ENDPOINT
     record = {
         "name": scenario["name"],
         "env": recorded_env,

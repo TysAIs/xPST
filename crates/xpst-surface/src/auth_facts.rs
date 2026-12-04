@@ -189,6 +189,19 @@ pub fn credential_inputs(
                 cookies_file: path("cookies_file"),
                 session_file: path("session_file"),
                 bearer_token: text("bearer_token"),
+                oauth1: {
+                    // `_check_health_api_v2` reads the quartet off the config
+                    // and signs with it when no bearer token exists. Built for
+                    // every platform (the struct is per-platform) but only X's
+                    // planner reads it.
+                    let quartet = xpst_verify::platform::OAuth1Credential::new(
+                        view.text_or_empty(name, "api_key"),
+                        view.text_or_empty(name, "api_secret"),
+                        view.text_or_empty(name, "access_token"),
+                        view.text_or_empty(name, "access_token_secret"),
+                    );
+                    quartet.is_complete().then(|| Box::new(quartet))
+                },
                 graph_access_token: text("graph_access_token"),
                 graph_ig_user_id: text("graph_ig_user_id"),
                 bluesky_identifier: text("identifier"),

@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 263;
+const EXPECTED_SCENARIOS: usize = 265;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -747,17 +747,20 @@ const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
 /// Point every provider host at [`DEAD_ENDPOINT`].
 ///
 /// `auth status` is the first command in the engine that opens a socket, and
-/// four of its rows reach one on BOTH sides: the Graph row calls
-/// `graph.facebook.com` from each engine, and the three YouTube rows make
-/// Python's `_get_service_direct` refresh against the token's `token_uri`. A
-/// row that answered `HTTP 400` from the real Meta API on a networked runner
-/// and a connect error on an offline one is a fixture that only passed because
-/// the runner had a network.
+/// six of its rows reach one on BOTH sides: the Graph row calls
+/// `graph.facebook.com` from each engine, the three YouTube rows make Python's
+/// `_get_service_direct` refresh against the token's `token_uri`, the X
+/// OAuth 1.0a row signs `GET /2/users/me` against `api.twitter.com`, and the
+/// self-hosted-PDS row probes the configured Bluesky service. A row that
+/// answered `HTTP 400` from the real Meta API on a networked runner and a
+/// connect error on an offline one is a fixture that only passed because the
+/// runner had a network.
 fn dead_endpoint_env(env: &mut Vec<(String, String)>) {
     for name in [
         "XPST_GRAPH_API_BASE",
         "XPST_YOUTUBE_API_BASE",
         "XPST_BLUESKY_SERVICE",
+        "XPST_X_API_BASE",
     ] {
         env.push((name.to_string(), DEAD_ENDPOINT.to_string()));
     }

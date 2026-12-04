@@ -56,7 +56,7 @@ const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 9;
+const EXPECTED_SCENARIOS: usize = 10;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -653,6 +653,7 @@ fn the_rust_server_speaks_the_python_wire() {
                 "XPST_GRAPH_API_BASE",
                 "XPST_YOUTUBE_API_BASE",
                 "XPST_BLUESKY_SERVICE",
+                "XPST_X_API_BASE",
             ] {
                 assert_eq!(
                     scenario["env"][host].as_str(),
