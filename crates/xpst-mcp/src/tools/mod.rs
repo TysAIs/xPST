@@ -25,6 +25,7 @@ pub mod kb;
 pub mod messenger_rules;
 pub mod preflight;
 pub mod providers;
+pub mod publish_job;
 pub mod rate_limit;
 pub mod readiness;
 pub mod schedule;

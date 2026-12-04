@@ -27,6 +27,7 @@ members = [
     "crates/xpst-mcp",
     "crates/xpst-app",
     "crates/xpst-pipeline",
+    "crates/xpst-jobs",
     "crates/xpst-verify",
     "xtask",
 ]

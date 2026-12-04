@@ -103,11 +103,11 @@ fn fixture_names(fixture: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
-fn the_python_registry_is_the_46_tool_contract() {
+fn the_python_registry_is_the_47_tool_contract() {
     let names = python_tool_names(&python_server_source());
     assert_eq!(
         names.len(),
-        46,
+        47,
         "the Python registry changed size: {names:?}"
     );
 }
@@ -228,7 +228,7 @@ fn tools_list_renders_every_registry_row() {
         .map(|entry| entry.name.to_string())
         .collect();
     assert_eq!(rendered, ours);
-    assert_eq!(tools.len(), 46);
+    assert_eq!(tools.len(), 47);
 }
 
 #[test]
@@ -303,6 +303,7 @@ fn the_ported_surface_is_exactly_the_read_only_network_free_set() {
             "xpst_health",
             "xpst_preflight",
             "xpst_providers",
+            "xpst_publish_job",
             "xpst_rate_limit_status",
             "xpst_readiness",
             "xpst_schedule_add",

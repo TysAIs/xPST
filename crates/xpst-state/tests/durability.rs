@@ -271,3 +271,34 @@ fn the_python_engine_and_this_crate_exclude_each_other() {
     );
     assert!(manager.state().posted_videos.contains_key("vid-1"));
 }
+
+/// The primitive writes owner-only, like the shipped Python engine.
+///
+/// `state.json`, `schedule.json` and the publish-job ledger all carry account
+/// details, captions and media paths. Python writes every one of them 0600
+/// (`tempfile.NamedTemporaryFile` is 0600 and `write_text_atomic` chmods
+/// explicitly), so a Rust write that inherited the process umask would publish
+/// them world-readable on a default 022 host.
+#[cfg(unix)]
+#[test]
+fn a_written_document_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!(
+        "xpst-state-mode-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("document.json");
+    xpst_state::store::write_atomic_bytes(&path, b"{}").unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "a written document must be owner-only, got {mode:o}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

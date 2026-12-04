@@ -32,13 +32,19 @@ use crate::store::{with_exclusive_lock, write_atomic_bytes, StateError};
 
 /// A journal past this size is corruption or an attack on memory, not a record
 /// of a handful of destinations.
-const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
+///
+/// The default is deliberately small: a plan journal holds one record per
+/// destination. A document that legitimately grows (the publish-job ledger holds
+/// one row per job) raises it with [`JsonDocument::with_max_bytes`] rather than
+/// the default being large enough to parse an arbitrary file into memory.
+pub const DEFAULT_MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One durable JSON document, guarded by `<path>.lock`.
 #[derive(Debug, Clone)]
 pub struct JsonDocument {
     path: PathBuf,
     lock_path: PathBuf,
+    max_bytes: u64,
 }
 
 impl JsonDocument {
@@ -52,7 +58,22 @@ impl JsonDocument {
         );
         lock_name.push_str(".lock");
         let lock_path = path.with_file_name(lock_name);
-        Self { path, lock_path }
+        Self {
+            path,
+            lock_path,
+            max_bytes: DEFAULT_MAX_DOCUMENT_BYTES,
+        }
+    }
+
+    /// Raise (or lower) the size ceiling this document will read.
+    ///
+    /// A document that holds one row per job needs a larger ceiling than a plan
+    /// journal; the caller states it instead of the default being large enough
+    /// for every document in the tree.
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
     }
 
     /// The document path.
@@ -75,7 +96,8 @@ impl JsonDocument {
     pub fn read(&self) -> Result<Option<String>, StateError> {
         let path = self.path.clone();
         let lock_path = self.lock_path.clone();
-        with_exclusive_lock(&lock_path, || read_document(&path))
+        let max_bytes = self.max_bytes;
+        with_exclusive_lock(&lock_path, || read_document(&path, max_bytes))
     }
 
     /// Apply `op` to the freshest document and persist what it returns.
@@ -95,8 +117,9 @@ impl JsonDocument {
     {
         let path = self.path.clone();
         let lock_path = self.lock_path.clone();
+        let max_bytes = self.max_bytes;
         with_exclusive_lock(&lock_path, || {
-            let current = read_document(&path).map_err(E::from)?;
+            let current = read_document(&path, max_bytes).map_err(E::from)?;
             let (next, out) = op(current.as_deref())?;
             write_atomic_bytes(&path, next.as_bytes()).map_err(E::from)?;
             Ok(out)
@@ -104,7 +127,7 @@ impl JsonDocument {
     }
 }
 
-fn read_document(path: &Path) -> Result<Option<String>, StateError> {
+fn read_document(path: &Path, max_bytes: u64) -> Result<Option<String>, StateError> {
     let display = path.display().to_string();
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -116,11 +139,11 @@ fn read_document(path: &Path) -> Result<Option<String>, StateError> {
             })
         }
     };
-    if metadata.len() > MAX_DOCUMENT_BYTES {
+    if metadata.len() > max_bytes {
         return Err(StateError::TooLarge {
             path: display,
             bytes: metadata.len(),
-            limit: MAX_DOCUMENT_BYTES,
+            limit: max_bytes,
         });
     }
     let bytes = fs::read(path).map_err(|err| StateError::Io {

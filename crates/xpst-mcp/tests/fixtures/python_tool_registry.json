@@ -1165,5 +1165,186 @@
       },
       "additionalProperties": false
     }
+  },
+  {
+    "name": "xpst_publish_job",
+    "description": "The unified publish job: ONE request envelope with the destination as a field, a durable job record with an id, and per-platform daily caps enforced in the scheduler path. `action=create` validates the request against each destination's capability and either creates a job or answers every refusal (a request that would publish nowhere creates nothing); `status` reads one job by id; `list` returns the queue with each job's cap verdict; `cancel` stops a job that has not settled. A job moves queued/scheduled -> publishing -> published or failed, the platform's own error is preserved verbatim, and `published` requires evidence (a post id or an explicit submitted_unconfirmed marker). A cap DEFERS a job to the instant a slot frees; it never drops it. Nothing here publishes: the job is the durable record a publisher acts on.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "confirm": {
+          "type": "boolean",
+          "description": "Required true when XPST_MCP_REQUIRE_CONFIRM is set",
+          "default": false
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "create",
+            "status",
+            "list",
+            "cancel"
+          ],
+          "description": "create a job, read one by id, list the queue, or cancel one",
+          "default": "status"
+        },
+        "job_id": {
+          "type": "string",
+          "description": "The job id (required for status and cancel)"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "scheduled",
+            "publishing",
+            "published",
+            "failed",
+            "cancelled"
+          ],
+          "description": "Optional state filter for action=list"
+        },
+        "content": {
+          "type": "object",
+          "description": "What to publish (required for action=create)",
+          "properties": {
+            "content_type": {
+              "type": "string",
+              "enum": [
+                "video",
+                "image",
+                "carousel",
+                "text"
+              ]
+            },
+            "caption": {
+              "type": "string"
+            },
+            "media": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "local",
+                          "public_url"
+                        ]
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "required": [
+            "content_type"
+          ],
+          "additionalProperties": false
+        },
+        "targets": {
+          "type": "array",
+          "description": "Destinations to publish to (required for action=create)",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "bluesky",
+                  "facebook",
+                  "instagram",
+                  "rumble",
+                  "threads",
+                  "tiktok",
+                  "x",
+                  "youtube"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "destination": {
+                    "type": "string",
+                    "enum": [
+                      "bluesky",
+                      "facebook",
+                      "instagram",
+                      "rumble",
+                      "threads",
+                      "tiktok",
+                      "x",
+                      "youtube"
+                    ]
+                  },
+                  "caption": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "unlisted",
+                      "private"
+                    ]
+                  }
+                },
+                "required": [
+                  "destination"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "schedule": {
+          "description": "now (default), next_free_slot, or {mode: at, at_ms: <epoch ms>}",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "now",
+                "next_free_slot"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "now",
+                    "at",
+                    "next_free_slot"
+                  ]
+                },
+                "at_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
   }
 ]
