@@ -5823,15 +5823,23 @@ def compare_scenarios(python: str, binary: str) -> int:
                     f"{name}: exit {expected['exit_code']} (python) != "
                     f"{actual['exit_code']} (rust)"
                 )
-            if expected["stdout_normalized"] != actual["stdout_normalized"]:
+            # The program name is the ledger's standing usage-error divergence
+            # (`python -m xpst` vs `xpst`); `run_scenario` normalises it into the
+            # fixture, so the live comparison must normalise it too or every
+            # usage-error row reports a difference that is already recorded.
+            want_stdout = program_name(expected["stdout_normalized"])
+            got_stdout = program_name(actual["stdout_normalized"])
+            if want_stdout != got_stdout:
                 mismatches.append(
-                    f"{name}: stdout differs\n  python: {expected['stdout_normalized']!r}\n"
-                    f"  rust:   {actual['stdout_normalized']!r}"
+                    f"{name}: stdout differs\n  python: {want_stdout!r}\n"
+                    f"  rust:   {got_stdout!r}"
                 )
-            if expected["stderr_normalized"] != actual["stderr_normalized"]:
+            want_stderr = program_name(expected["stderr_normalized"])
+            got_stderr = program_name(actual["stderr_normalized"])
+            if want_stderr != got_stderr:
                 mismatches.append(
-                    f"{name}: stderr differs\n  python: {expected['stderr_normalized']!r}\n"
-                    f"  rust:   {actual['stderr_normalized']!r}"
+                    f"{name}: stderr differs\n  python: {want_stderr!r}\n"
+                    f"  rust:   {got_stderr!r}"
                 )
             if expected["backups"] != actual["backups"]:
                 mismatches.append(
