@@ -119,6 +119,17 @@ pub enum Method {
     Post,
 }
 
+impl Method {
+    /// The wire spelling, which is also what an OAuth 1.0a signature covers.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
+    }
+}
+
 /// One identity request.
 pub struct Request {
     /// Which platform this request is for.
@@ -140,6 +151,78 @@ pub struct Request {
     /// a header, and the URL is printed in `Debug`. Keeping them out of
     /// [`Request::url`] is what stops the token reaching a log line.
     pub query: Vec<(String, Secret)>,
+    /// An OAuth 1.0a user-context credential, signed at send time.
+    ///
+    /// X's v2 endpoints accept either a bearer token or the OAuth 1.0a quartet
+    /// (`xpst connect x` writes the quartet), and the signature covers a fresh
+    /// nonce and timestamp, so it cannot be computed when the plan is built.
+    /// The transport signs the request immediately before it sends it.
+    ///
+    /// Boxed because the quartet is four `String`s: inline it would make
+    /// `IdentityPlan`'s `Call` variant three times the size of `Decided`
+    /// (`clippy::large_enum_variant`), and every plan pays for a field only X's
+    /// OAuth 1.0a branch ever sets.
+    pub oauth1: Option<Box<OAuth1Credential>>,
+}
+
+/// The OAuth 1.0a quartet a request is signed with.
+///
+/// A [`Secret`]-carrying struct rather than four `String`s so the `Debug` impl
+/// on [`Request`] cannot print one.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OAuth1Credential {
+    /// `accounts.x.api_key`.
+    pub consumer_key: Secret,
+    /// `accounts.x.api_secret`.
+    pub consumer_secret: Secret,
+    /// `accounts.x.access_token`.
+    pub access_token: Secret,
+    /// `accounts.x.access_token_secret`.
+    pub access_token_secret: Secret,
+}
+
+impl OAuth1Credential {
+    /// Build the quartet from the four config values.
+    #[must_use]
+    pub fn new(
+        consumer_key: impl Into<String>,
+        consumer_secret: impl Into<String>,
+        access_token: impl Into<String>,
+        access_token_secret: impl Into<String>,
+    ) -> Self {
+        Self {
+            consumer_key: Secret::new(consumer_key),
+            consumer_secret: Secret::new(consumer_secret),
+            access_token: Secret::new(access_token),
+            access_token_secret: Secret::new(access_token_secret),
+        }
+    }
+
+    /// Whether all four are present (`all(getattr(...))` in the shipped engine).
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        !self.consumer_key.is_empty()
+            && !self.consumer_secret.is_empty()
+            && !self.access_token.is_empty()
+            && !self.access_token_secret.is_empty()
+    }
+
+    /// The signer for this quartet.
+    #[must_use]
+    pub fn signer(&self) -> crate::oauth1::OAuth1Signer {
+        crate::oauth1::OAuth1Signer::new(crate::oauth1::Credentials::new(
+            self.consumer_key.expose(),
+            self.consumer_secret.expose(),
+            self.access_token.expose(),
+            self.access_token_secret.expose(),
+        ))
+    }
+}
+
+impl std::fmt::Debug for OAuth1Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OAuth1Credential(***)")
+    }
 }
 
 impl std::fmt::Debug for Request {
@@ -155,6 +238,7 @@ impl std::fmt::Debug for Request {
                 "query",
                 &self.query.iter().map(|(name, _)| name).collect::<Vec<_>>(),
             )
+            .field("oauth1", &self.oauth1)
             .finish()
     }
 }
@@ -170,6 +254,7 @@ impl Request {
             bearer: Some(token),
             body: None,
             query: Vec::new(),
+            oauth1: None,
         }
     }
 
@@ -190,6 +275,7 @@ impl Request {
                 .into_iter()
                 .map(|(name, value)| (name.to_string(), value))
                 .collect(),
+            oauth1: None,
         }
     }
 
@@ -203,6 +289,28 @@ impl Request {
             bearer: None,
             body: Some(body),
             query: Vec::new(),
+            oauth1: None,
+        }
+    }
+
+    /// A GET signed with an OAuth 1.0a user-context quartet.
+    ///
+    /// The signature covers a fresh nonce and timestamp, so it is computed by
+    /// the transport at send time rather than here.
+    #[must_use]
+    pub fn oauth1_get(
+        platform: Platform,
+        url: impl Into<String>,
+        credential: OAuth1Credential,
+    ) -> Self {
+        Self {
+            platform,
+            method: Method::Get,
+            url: url.into(),
+            bearer: None,
+            body: None,
+            query: Vec::new(),
+            oauth1: Some(Box::new(credential)),
         }
     }
 }

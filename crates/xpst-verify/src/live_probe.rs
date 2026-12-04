@@ -322,24 +322,20 @@ mod tests {
         );
     }
 
+    /// A 401 from X is the SHIPPED sentence, and it carries NO `probe_class` —
+    /// `_check_health_api_v2` catches every exception into
+    /// `X API v2 health check failed: {truncate_error(str(exc))}` and its
+    /// `details` is `{"auth_mode": "api_v2", "probe": "api_v2"}`, so the badge
+    /// derivation falls through to the refresh logic exactly as Python's does
+    /// (a 401 with no refresh token is `expired_unrefreshable`, not
+    /// `unverified`). Inventing `probe_class: invalid_credentials` here would
+    /// make the Rust badge disagree with the shipped one.
     #[test]
-    fn a_401_with_a_refresh_token_is_expired_not_rejected() {
+    fn an_x_401_carries_the_shipped_sentence_and_no_probe_class() {
         let transport = Scripted::new(vec![Attempt::Status {
             code: 401,
             body: String::new(),
         }]);
-        let mut inputs = BTreeMap::new();
-        inputs.insert(
-            Platform::YouTube,
-            CredentialInput {
-                enabled: true,
-                // A token file that does not exist is decided offline, so the
-                // call is driven through a bearer token on X instead.
-                ..CredentialInput::default()
-            },
-        );
-        let probe = probe_with(&transport, inputs);
-        // X with a bearer token and a 401: no refresh path, so `rejected`.
         let mut inputs = BTreeMap::new();
         inputs.insert(
             Platform::X,
@@ -349,15 +345,19 @@ mod tests {
                 ..CredentialInput::default()
             },
         );
-        let probe = LiveProbe { inputs, ..probe };
+        let probe = probe_with(&transport, inputs);
         let probes = probe.collect(&[provider(Platform::X)]);
         let live = probes[&Platform::X].live.as_ref().expect("a verdict");
         assert!(!live.authenticated);
-        assert!(live
-            .error
-            .as_deref()
-            .unwrap_or_default()
-            .contains("no refresh path"));
+        assert!(
+            live.error
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("X API v2 health check failed: Client error '401 Unauthorized'"),
+            "{:?}",
+            live.error
+        );
+        assert_eq!(live.details.probe_class, None);
     }
 
     /// The shipped `check_health()` for YouTube/X/Bluesky catches its own
@@ -387,14 +387,22 @@ mod tests {
         assert!(!live.authenticated);
         assert!(
             live.raw_details.get("probe_class").is_none(),
-            "details must stay {{}} like the shipped uploader: {:?}",
+            "details must stay the shipped pair: {:?}",
             live.raw_details
         );
-        // The classification still reaches the badge derivation.
+        // X's `_check_health_api_v2` always carries `auth_mode` and `probe`.
         assert_eq!(
-            live.details.probe_class.as_deref(),
-            Some("invalid_credentials")
+            live.raw_details.get("auth_mode").and_then(Value::as_str),
+            Some("api_v2")
         );
+        assert_eq!(
+            live.raw_details.get("probe").and_then(Value::as_str),
+            Some("api_v2")
+        );
+        // No classification reaches the badge derivation either: the shipped
+        // `details` has no `probe_class`, so Python's badge falls through to the
+        // refresh logic and the Rust badge must do the same.
+        assert_eq!(live.details.probe_class, None);
     }
 
     #[test]
@@ -420,13 +428,16 @@ mod tests {
         // user into a re-authentication for a failure that may clear itself.
         // It rides in `ProbeDetails` (what the badge reads), not in `details`:
         // the shipped X uploader returns `details: {}` for its own failures.
-        assert_eq!(live.details.probe_class.as_deref(), Some("unverified"));
+        // X's shipped ladder has no `unverified` class: a lost connection is
+        // `X API v2 health check failed: <httpx text>` with `details` carrying
+        // only `auth_mode`/`probe`, so the badge falls through to the refresh
+        // logic exactly as Python's does.
+        assert_eq!(live.details.probe_class, None);
         assert!(live.raw_details.get("probe_class").is_none());
-        assert!(live
-            .error
-            .as_deref()
-            .unwrap_or_default()
-            .contains("no reply"));
+        assert_eq!(
+            live.error.as_deref(),
+            Some("X API v2 health check failed: connection failed")
+        );
     }
 
     #[test]

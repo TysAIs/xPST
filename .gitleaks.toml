@@ -152,3 +152,32 @@ regexes = [
   '''FB_KEY\s*=\s*"FB-1234567890-abcdef"''',
   '''auth\s*=\s*"eyJhbGciOiJIUzI1NiJ9\x27''',
 ]
+
+[[allowlists]]
+description = """RFC 5849 §3.4.1's published OAuth 1.0a worked example.
+
+  `crates/xpst-verify/tests/fixtures/oauth1_vectors.json` and
+  `xtask/scripts/capture_x_oauth1_vectors.py` carry the credential quartet and
+  nonce from RFC 5849's own worked example, because that vector's expected
+  signature (`hCtSmYh+iHYCEqBWrE7C7hYmtUk=`) is published in the RFC and is the
+  one check every OAuth 1.0a implementation is held to. generic-api-key's
+  entropy rule flags the four values and the nonce.
+
+  They are public by definition — printed in the RFC text at
+  https://www.rfc-editor.org/rfc/rfc5849#section-3.4.1 — and were never live
+  credentials for any account. The synthetic quartet the identity cases use
+  (`synthetic-api-key` etc.) is already covered by the SYNTHETIC entry.
+
+  Scoped by `regexTarget = "match"` with the key name AND the exact value, so a
+  real secret under the same key, or the same value under a different key,
+  still fires. Proven with a negative control: a high-entropy value under
+  `consumer_secret` in the same file still reports.
+"""
+regexTarget = "match"
+regexes = [
+  '''consumer_key": "xvz1evFS4wEEPTGEFPHBog"''',
+  '''consumer_secret": "kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw"''',
+  '''access_token": "370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb"''',
+  '''access_token_secret": "LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE"''',
+  '''oauth_nonce", "kYjzVBB8Y0ZFabxSWbWovY3uYSQ2pTgmZeNu2VS4cg"''',
+]

@@ -552,7 +552,7 @@ pub const DEVIATIONS: &[&str] = &[
      state, the watchdog buckets and the summary line are byte-compared), every other `auth_status` \
      row sets the variable so it pins a live verdict, and \
      `crates/xpst-cli/tests/auth_status_gate.rs` pins the gate against the real binary — the byte \
-     harness alone cannot, because it masks exactly the fields the gate changes. Eight \
+     harness alone cannot, because it masks exactly the fields the gate changes. Ten \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
@@ -607,8 +607,43 @@ pub const DEVIATIONS: &[&str] = &[
      `_graph_api_probe` copies into the payload, so that row byte-compares the whole document \
      instead of masking eighteen copies of the string. Pinned by \
      `a_refused_connection_is_worded_like_the_shipped_engine` and \
-     `a_dns_failure_keeps_the_engines_own_wording` in `crates/xpst-verify/src/transport.rs`, and \
-     proven by running the whole harness under `bwrap --unshare-net`.",
+     `a_dns_failure_keeps_the_engines_own_wording` in `crates/xpst-verify/src/transport.rs`. The \
+     `dead_endpoints` pin is what makes CI hermetic — `.github/workflows/ci.yml` runs \
+     `--check-with` with no network namespace, so the pin (not the sandbox) is the guard there; \
+     the `bwrap --unshare-net` run is a developer proof that the pin is complete, and it passes \
+     265 of 265. (9) X in `api_v2` with the OAuth 1.0a user-context quartet \
+     (`api_key`/`api_secret`/`access_token`/`access_token_secret`, which `xpst connect x` writes) \
+     signs `GET /2/users/me` with HMAC-SHA1 exactly as `AsyncOAuth1Client` does, and reports the \
+     provider's own answer through `_check_health_api_v2`'s ladder \
+     (`X API v2 health check failed: Client error '<code> <phrase>' for url '<url>'…`, or \
+     `X API v2 returned no user data`), with `details` always \
+     `{auth_mode: api_v2, probe: api_v2}`. Before this the quartet was unread and the \
+     engine answered `X_API_V2_NOT_CONFIGURED: API credentials are missing` — a false sentence \
+     about four configured credentials. The signature arithmetic is pinned against vectors \
+     Python computed independently (`xtask/scripts/capture_x_oauth1_vectors.py` → \
+     `crates/xpst-verify/tests/oauth1_vectors.rs`, including RFC 5849 §3.4.1's published \
+     signature), the branch by `an_oauth1_quartet_signs_the_identity_call` and \
+     `an_x_api_v2_failure_carries_the_shipped_sentence_and_details` in \
+     `crates/xpst-verify/src/identity.rs`, and the whole document by the \
+     `auth_status_x_oauth1_quartet` fixture row. The shipped engine hardcodes \
+     `https://api.twitter.com`, so that row needs a Python-side seam: `XPST_X_API_BASE` \
+     (`src/xpst/platforms/x.py::x_api_base`) retargets both engines at a refused loopback port, \
+     which is the same shape as `XPST_GRAPH_API_BASE`. (10) A self-hosted Bluesky PDS is probed at \
+     its own host. `accounts.bluesky.service` is a real dataclass field \
+     (`BlueskyAccountConfig.service`, default `https://bsky.social`) and `XPST_BLUESKY_SERVICE` is \
+     honoured by `_apply_env_vars`, but the Rust config view copies only keys the captured \
+     defaults carry — `service` was missing from `capture_provider_registry.py`'s \
+     `ACCOUNT_FIELDS`, so the field was dropped and the probe went to `bsky.social`, getting a real \
+     401 where Python reported a connect failure against the configured PDS. Fixed by capturing \
+     `service`/`proxy` and adding both `EnvRule`s. Every Bluesky failure also carries \
+     `details={auth_mode: app_password}` (the shipped `check_health()` returns it on all five \
+     failure paths), and the sentences are the uploader's own (`BLUESKY_AUTH_FAILED: …` for a \
+     400/401 with an auth error code, `BLUESKY_HEALTH_ERROR: BLUESKY_SESSION_ERROR: …` otherwise, \
+     `BLUESKY_HEALTH_ERROR: <httpx text>` for a transport failure). Pinned by \
+     `a_self_hosted_pds_is_probed_at_its_own_host`, \
+     `the_service_base_is_normalised_like_the_shipped_engine` and \
+     `every_bluesky_failure_carries_the_auth_mode_detail` in `crates/xpst-verify/src/identity.rs`, \
+     and by the `auth_status_bluesky_self_hosted_pds` fixture row.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \

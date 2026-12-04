@@ -272,6 +272,23 @@ const ENV_RULES: &[EnvRule] = &[
         field: "identifier",
         kind: Kind::Text,
     },
+    // `XPSTConfig._apply_env_vars` honours both (`src/xpst/config.py:1594-1597`):
+    // the service host is configuration, not a secret, so a self-hosted PDS can
+    // be selected from the environment. Without these rules the Rust view keeps
+    // the captured default and probes `bsky.social` while Python probes the
+    // configured host.
+    EnvRule {
+        var: "XPST_BLUESKY_SERVICE",
+        platform: "bluesky",
+        field: "service",
+        kind: Kind::Text,
+    },
+    EnvRule {
+        var: "XPST_BLUESKY_PROXY",
+        platform: "bluesky",
+        field: "proxy",
+        kind: Kind::Text,
+    },
     // Threads
     EnvRule {
         var: "XPST_THREADS_ENABLED",

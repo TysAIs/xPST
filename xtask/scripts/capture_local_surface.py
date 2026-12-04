@@ -2307,6 +2307,109 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # X in `api_v2` with the OAuth 1.0a user-context quartet and NO bearer
+        # token — the shape `xpst connect x` writes, so the shape a real X
+        # account has. `_check_health_api_v2` signs `GET /2/users/me` with
+        # `AsyncOAuth1Client` and reports the provider's own 401; the Rust probe
+        # signs the same call with the same quartet.
+        #
+        # `dead_endpoints` pins `XPST_X_API_BASE` at a refused loopback port on
+        # BOTH sides (the shipped engine honours it through `x_api_base()`), so
+        # the whole document byte-compares: httpx's `ConnectError` text and the
+        # Rust transport's reproduction of it are the same sentence, and no
+        # packet leaves the machine. Before this row the Rust engine answered
+        # `X_API_V2_NOT_CONFIGURED: API credentials are missing` — a false
+        # sentence about four configured credentials.
+        #
+        # The branch is pinned Rust-side by
+        # `an_oauth1_quartet_signs_the_identity_call` and
+        # `the_oauth1_signature_matches_python` in
+        # `crates/xpst-verify/src/identity.rs` / `tests/oauth1_vectors.rs`.
+        "name": "auth_status_x_oauth1_quartet",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  x:\n"
+                "    enabled: true\n"
+                "    auth_mode: api_v2\n"
+                "    api_key: synthetic-api-key\n"
+                "    api_secret: synthetic-api-secret\n"
+                "    access_token: synthetic-access-token\n"
+                "    access_token_secret: synthetic-access-token-secret\n"
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
+        },
+        "dead_endpoints": True,
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
+        # A self-hosted Bluesky PDS. `accounts.bluesky.service` is a real
+        # dataclass field (`BlueskyAccountConfig.service`, default
+        # `https://bsky.social`), so `_merge_config` copies it off config.yaml
+        # and `BlueskyUploader.service` probes THAT host. The Rust config view
+        # only copies keys the captured defaults carry, so `service` had to be
+        # added to `capture_provider_registry.py`'s `ACCOUNT_FIELDS` — without
+        # it the field was dropped and the probe went to `bsky.social`, getting a
+        # real 401 where Python reported a connect failure against the PDS.
+        #
+        # `dead_endpoints` pins `XPST_BLUESKY_SERVICE` at the same refused
+        # loopback port, so both engines answer
+        # `BLUESKY_HEALTH_ERROR: All connection attempts failed` and the whole
+        # document byte-compares — including `details: {"auth_mode":
+        # "app_password"}`, which every Bluesky failure path carries
+        # (`src/xpst/platforms/bluesky.py:705,713,723,731,738`) and the Rust
+        # probe used to write as `{}`.
+        #
+        # The branch is pinned Rust-side by
+        # `a_self_hosted_pds_is_probed_at_its_own_host` and
+        # `every_bluesky_failure_carries_the_auth_mode_detail` in
+        # `crates/xpst-verify/src/identity.rs`.
+        "name": "auth_status_bluesky_self_hosted_pds",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  bluesky:\n"
+                "    enabled: true\n"
+                "    identifier: someone.test\n"
+                "    service: DEAD_ENDPOINT\n"
+            ),
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "credential": {"bluesky_app_password": "synthetic-app-password"},
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
+        },
+        "dead_endpoints": True,
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+        ],
+        "compare": "stdout",
+    },
+    {
         "name": "kb_course_empty",
         "argv": ["kb", "course", "--json"],
         "seed": {"config.yaml": "version: 4\n"},
@@ -4991,6 +5094,7 @@ def dead_endpoint_env(env: dict[str, str]) -> None:
     env["XPST_GRAPH_API_BASE"] = DEAD_ENDPOINT
     env["XPST_YOUTUBE_API_BASE"] = DEAD_ENDPOINT
     env["XPST_BLUESKY_SERVICE"] = DEAD_ENDPOINT
+    env["XPST_X_API_BASE"] = DEAD_ENDPOINT
 
 
 def engine_version(prefix: list[str]) -> str:

@@ -93,6 +93,29 @@ pub fn youtube_api_base() -> String {
     }
 }
 
+/// The X API base (`https://api.twitter.com`).
+///
+/// `XPST_X_API_BASE` overrides it, the same way `XPST_GRAPH_API_BASE` and
+/// `XPST_YOUTUBE_API_BASE` override their hosts: a parity row whose probe SENDS
+/// a request points it at a loopback port that refuses the connection, so the
+/// request never leaves the machine and the row is a property of the engine
+/// rather than of the runner's network.
+///
+/// The shipped engine hardcodes `https://api.twitter.com` with no override, so
+/// this variable is a Rust-only test seam — the same shape as
+/// `XPST_YOUTUBE_API_BASE`, which Python also does not read. An empty value is
+/// unset.
+#[must_use]
+pub fn x_api_base() -> String {
+    let override_base = std::env::var("XPST_X_API_BASE").unwrap_or_default();
+    let trimmed = override_base.trim();
+    if trimmed.is_empty() {
+        "https://api.twitter.com".to_string()
+    } else {
+        trimmed.trim_end_matches('/').to_string()
+    }
+}
+
 /// What one platform's identity probe produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityProbe {
@@ -212,6 +235,12 @@ pub struct CredentialInput {
     pub session_file: Option<PathBuf>,
     /// `accounts.x.bearer_token`.
     pub bearer_token: Option<String>,
+    /// The OAuth 1.0a user-context quartet (`accounts.x.api_key`,
+    /// `api_secret`, `access_token`, `access_token_secret`).
+    ///
+    /// `xpst connect x` writes this quartet, and `_check_health_api_v2` signs
+    /// `GET /2/users/me` with it when no bearer token exists.
+    pub oauth1: Option<Box<crate::platform::OAuth1Credential>>,
     /// `accounts.instagram.graph_access_token`.
     pub graph_access_token: Option<String>,
     /// `accounts.instagram.graph_ig_user_id`.
@@ -244,6 +273,12 @@ impl CredentialInput {
 pub enum CallKind {
     /// The generic identity ladder ([`classify`]).
     Identity,
+    /// `BlueskyUploader.check_health()`: its own sentence ladder, and
+    /// `details={"auth_mode": "app_password"}` on every failure path.
+    Bluesky,
+    /// `XUploader._check_health_api_v2()`: its own sentence ladder, and
+    /// `details={"auth_mode": "api_v2", "probe": "api_v2"}` on every path.
+    XApiV2,
     /// `_graph_api_probe`: `GET /me?fields=id`, then — when the account type is
     /// unknown or personal and an ig id is configured — one
     /// `GET /{ig-id}?fields=id,account_type` to learn it.
@@ -384,6 +419,8 @@ pub fn execute(plan: IdentityPlan, transport: &dyn Transport, timeout: Duration)
             let attempt = transport.send(&request, timeout);
             let probe = match kind {
                 CallKind::Identity => identity_outcome(&attempt, &request, refreshable, &auth_mode),
+                CallKind::Bluesky => bluesky_outcome(&attempt, &auth_mode),
+                CallKind::XApiV2 => x_api_v2_outcome(&attempt, &request.url, &auth_mode),
                 CallKind::GraphApi {
                     account_type,
                     account_type_source,
@@ -718,8 +755,16 @@ fn youtube(input: &CredentialInput) -> IdentityPlan {
 // X
 // ---------------------------------------------------------------------------
 
-/// `XUploader.check_health()`: a bearer token answers `GET /2/users/me`; a
-/// cookie session cannot, so it is `unsupported` rather than a failed call.
+/// `XUploader.check_health()`: a bearer token answers `GET /2/users/me`; the
+/// OAuth 1.0a quartet signs the same call; a cookie session cannot, so it is
+/// `unsupported` rather than a failed call.
+///
+/// `_check_health_api_v2` accepts **either** a bearer token **or** the full
+/// quartet (`api_key`, `api_secret`, `access_token`, `access_token_secret`) and
+/// probes `GET /2/users/me` with `AsyncOAuth1Client` when only the quartet is
+/// present. `xpst connect x` writes exactly that quartet, so this is the shape a
+/// real X account has — reporting it `X_API_V2_NOT_CONFIGURED` would be a false
+/// sentence about four configured credentials.
 fn x(input: &CredentialInput) -> IdentityPlan {
     let mode = effective_mode(Platform::X, input);
     if let Some(token) = input
@@ -731,17 +776,30 @@ fn x(input: &CredentialInput) -> IdentityPlan {
         return IdentityPlan::Call {
             request: Request::bearer(
                 crate::platform::Platform::X,
-                "https://api.x.com/2/users/me",
+                format!("{}/2/users/me", x_api_base()),
                 Secret::new(token),
             ),
             refreshable: false,
             auth_mode: "api_v2".to_string(),
-            kind: CallKind::Identity,
+            kind: CallKind::XApiV2,
             disabled: false,
         };
     }
     if input.auth_mode == "api_v2" {
         // `XUploader._check_health_api_v2`: no bearer AND no OAuth1 quartet.
+        if let Some(quartet) = input.oauth1.as_ref().filter(|q| q.is_complete()) {
+            return IdentityPlan::Call {
+                request: Request::oauth1_get(
+                    crate::platform::Platform::X,
+                    format!("{}/2/users/me", x_api_base()),
+                    (**quartet).clone(),
+                ),
+                refreshable: false,
+                auth_mode: "api_v2".to_string(),
+                kind: CallKind::XApiV2,
+                disabled: false,
+            };
+        }
         return IdentityPlan::Decided(
             no_credential(
                 "api_v2",
@@ -857,6 +915,23 @@ fn instagram(input: &CredentialInput) -> IdentityPlan {
 
 /// `BlueskyUploader.check_health()`: a cached session JWT is a bearer token; an
 /// app password is not, so the identity call is `createSession`.
+///
+/// Two shipped details this reproduces exactly:
+///
+/// * **`details` always carries `auth_mode: "app_password"`** — every failure
+///   path in `check_health()` (`src/xpst/platforms/bluesky.py:705,713,723,731,738`)
+///   returns `details={"auth_mode": "app_password"}`, so a Bluesky failure is
+///   never `details: {}` the way a YouTube or X failure is.
+/// * **The service host is the configured one.** `BlueskyUploader.service` is
+///   `_service_base(config.bluesky.service)`, so a self-hosted PDS is probed at
+///   its own host, not at `bsky.social`.
+///
+/// The failure sentences are the uploader's own: `createSession` answers a
+/// 400/401 with an AT Protocol error envelope, which `_create_session` turns
+/// into `BLUESKY_AUTH_FAILED: …` (a `ValueError`, reported verbatim) or
+/// `BLUESKY_SESSION_ERROR: …` (a `RuntimeError`, reported with the
+/// `BLUESKY_HEALTH_ERROR: ` prefix `check_health()` adds). A transport failure
+/// is `BLUESKY_HEALTH_ERROR: <httpx text>`.
 fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
     let Some(identifier) = input
         .bluesky_identifier
@@ -869,14 +944,7 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
                 .with_detail("auth_mode", "app_password"),
         );
     };
-    let service = input
-        .bluesky_service
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("https://bsky.social")
-        .trim_end_matches('/')
-        .to_string();
+    let service = bluesky_service(input);
 
     let store = CredentialStore::new(config_dir);
     if let Some(session) = store.retrieve_json("bluesky_session") {
@@ -894,7 +962,7 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
                 ),
                 refreshable: false,
                 auth_mode: "app_password".to_string(),
-                kind: CallKind::Identity,
+                kind: CallKind::Bluesky,
                 disabled: false,
             };
         }
@@ -924,9 +992,279 @@ fn bluesky(input: &CredentialInput, config_dir: &Path) -> IdentityPlan {
         ),
         refreshable: false,
         auth_mode: "app_password".to_string(),
-        kind: CallKind::Identity,
+        kind: CallKind::Bluesky,
         disabled: false,
     }
+}
+
+/// `_service_base()`: the configured PDS, normalised to `scheme://host`.
+///
+/// An empty value falls back to `https://bsky.social`; a value without a scheme
+/// gets `https://`; a trailing slash is dropped. `accounts.bluesky.service`
+/// defaults to `https://bsky.social` in the shipped config, so this only
+/// matters for a self-hosted PDS or an env override.
+fn bluesky_service(input: &CredentialInput) -> String {
+    let value = input
+        .bluesky_service
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default();
+    if value.is_empty() {
+        return "https://bsky.social".to_string();
+    }
+    let with_scheme = if value.contains("://") {
+        value.to_string()
+    } else {
+        format!("https://{value}")
+    };
+    with_scheme.trim_end_matches('/').to_string()
+}
+
+/// `BlueskyUploader.check_health()`'s own verdict ladder.
+///
+/// `createSession`/`getSession` answers are read through `_error_envelope`
+/// (`error` + `message`), and the two failure classes are distinct:
+///
+/// * a 400/401 whose `error` is `AuthenticationRequired`, `InvalidIdentifier`
+///   or `InvalidPassword` is `BLUESKY_AUTH_FAILED: …` (a `ValueError`, so
+///   `check_health()` reports it verbatim);
+/// * anything else is `BLUESKY_SESSION_ERROR: …` (a `RuntimeError`, so
+///   `check_health()` prefixes it with `BLUESKY_HEALTH_ERROR: `).
+///
+/// A transport failure is `BLUESKY_HEALTH_ERROR: <httpx text>`; a 2xx whose
+/// body carries no `accessJwt` is `BLUESKY_SESSION_ERROR: createSession
+/// returned no access token`.
+fn bluesky_outcome(attempt: &Attempt, auth_mode: &str) -> IdentityProbe {
+    let mut probe = match attempt {
+        Attempt::Status { code, body } if (200..=299).contains(code) => {
+            let has_token = serde_json::from_str::<Json>(body)
+                .ok()
+                .and_then(|json| {
+                    json.get("accessJwt")
+                        .and_then(Json::as_str)
+                        .map(|token| !token.trim().is_empty())
+                })
+                .unwrap_or(false);
+            if has_token {
+                let label = crate::platform::Platform::Bluesky.label_from_body(body);
+                let mut probe = IdentityProbe::new(Verdict::Authenticated { label });
+                probe.platform = crate::platform::Platform::Bluesky;
+                probe.sent = true;
+                probe
+            } else {
+                rejected(
+                    "BLUESKY_HEALTH_ERROR: BLUESKY_SESSION_ERROR: createSession returned no access token",
+                )
+            }
+        }
+        Attempt::Status { code, body } => {
+            let (error, message) = error_envelope(body);
+            let auth_refusal = matches!(code, 400 | 401)
+                && matches!(
+                    error.as_str(),
+                    "AuthenticationRequired" | "InvalidIdentifier" | "InvalidPassword"
+                );
+            if auth_refusal {
+                let detail = if message.is_empty() {
+                    "no detail".to_string()
+                } else {
+                    message
+                };
+                rejected(&format!(
+                    "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password \
+                     ({error}: {detail}). Create a fresh app password in Bluesky Settings \
+                     → App Passwords and run `xpst auth bluesky` again."
+                ))
+            } else {
+                let suffix = if error.is_empty() && message.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({error}: {message})")
+                };
+                rejected(&format!(
+                    "BLUESKY_HEALTH_ERROR: BLUESKY_SESSION_ERROR: createSession answered HTTP {code}{suffix}"
+                ))
+            }
+        }
+        Attempt::Transport { detail } => rejected(&format!("BLUESKY_HEALTH_ERROR: {detail}")),
+        Attempt::Timeout { millis } => rejected(&format!(
+            "BLUESKY_HEALTH_ERROR: no reply within {millis} ms"
+        )),
+        Attempt::NoCredential { detail } | Attempt::Unsupported { detail } => {
+            IdentityProbe::new(Verdict::NoCredential {
+                detail: detail.clone(),
+            })
+        }
+    };
+    probe = probe.with_auth_mode(auth_mode);
+    // Every Bluesky failure path carries `details={"auth_mode": "app_password"}`
+    // (`src/xpst/platforms/bluesky.py:705,713,723,731,738`). The success path
+    // carries `auth_mode`, `handle`, `did` and `service` instead.
+    if !probe.authenticated() {
+        probe = probe.with_detail("auth_mode", "app_password");
+    }
+    probe
+}
+
+/// `XUploader._check_health_api_v2()`'s own verdict ladder.
+///
+/// The shipped branch is not the generic classifier: it calls
+/// `response.raise_for_status()`, reads `data = response.json().get("data", {})`,
+/// requires `data["id"]`, and catches **every** exception into
+/// `X API v2 health check failed: {truncate_error(str(exc))}`. So:
+///
+/// * a 2xx with a `data.id` is authenticated, and `details` carries `username`,
+///   `name`, `user_id` (a string), `auth_mode` and `probe`;
+/// * a 2xx without one is `X API v2 returned no user data`;
+/// * a non-2xx is httpx's `HTTPStatusError` text, which is
+///   `Client error '<code> <phrase>' for url '<url>'\nFor more information check:
+///   https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/<code>`;
+/// * a transport failure is httpx's `ConnectError` text (`All connection
+///   attempts failed` for a refused connect).
+///
+/// `details` is `{"auth_mode": "api_v2", "probe": "api_v2"}` on every path,
+/// success included — the one X shape that always carries details.
+fn x_api_v2_outcome(attempt: &Attempt, url: &str, auth_mode: &str) -> IdentityProbe {
+    let mut probe = match attempt {
+        Attempt::Status { code, body } if (200..=299).contains(code) => {
+            let data = serde_json::from_str::<Json>(body)
+                .ok()
+                .and_then(|json| json.get("data").cloned())
+                .unwrap_or(Json::Null);
+            let id = data.get("id").and_then(Json::as_str).unwrap_or_default();
+            if id.is_empty() {
+                rejected_x("X API v2 returned no user data")
+            } else {
+                let mut probe = IdentityProbe::new(Verdict::Authenticated {
+                    label: data
+                        .get("username")
+                        .and_then(Json::as_str)
+                        .map(str::to_string),
+                });
+                probe.platform = crate::platform::Platform::X;
+                probe.sent = true;
+                probe = probe
+                    .with_detail(
+                        "username",
+                        data.get("username")
+                            .and_then(Json::as_str)
+                            .unwrap_or_default(),
+                    )
+                    .with_detail(
+                        "name",
+                        data.get("name").and_then(Json::as_str).unwrap_or_default(),
+                    )
+                    .with_detail("user_id", id);
+                probe
+            }
+        }
+        Attempt::Status { code, body } => {
+            // `raise_for_status()`: httpx's own sentence, which names the URL
+            // and the MDN page for the status.
+            let phrase = http_reason_phrase(*code);
+            let text = format!(
+                "Client error '{code} {phrase}' for url '{url}'\nFor more information check: \
+                 https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{code}"
+            );
+            let _ = body;
+            rejected_x(&format!("X API v2 health check failed: {text}"))
+        }
+        Attempt::Transport { detail } => {
+            rejected_x(&format!("X API v2 health check failed: {detail}"))
+        }
+        Attempt::Timeout { millis } => rejected_x(&format!(
+            "X API v2 health check failed: no reply within {millis} ms"
+        )),
+        Attempt::NoCredential { detail } | Attempt::Unsupported { detail } => {
+            IdentityProbe::new(Verdict::NoCredential {
+                detail: detail.clone(),
+            })
+        }
+    };
+    probe = probe
+        .with_auth_mode(auth_mode)
+        .with_detail("auth_mode", "api_v2")
+        .with_detail("probe", "api_v2");
+    probe
+}
+
+/// A `Rejected` probe for an X API v2 failure sentence.
+fn rejected_x(detail: &str) -> IdentityProbe {
+    let mut probe = IdentityProbe::new(Verdict::Rejected {
+        detail: detail.to_string(),
+    });
+    probe.platform = crate::platform::Platform::X;
+    probe.sent = true;
+    probe
+}
+
+/// The HTTP reason phrase httpx puts in `HTTPStatusError`'s text.
+///
+/// httpx reads it off the response's own status line, so it is the IANA
+/// registered phrase for the code. Only the codes an identity endpoint can
+/// answer are listed; an unknown one falls back to the empty phrase, which is
+/// what a server sending no reason phrase produces.
+fn http_reason_phrase(code: u16) -> &'static str {
+    match code {
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
+    }
+}
+
+/// `_error_envelope()`: the `error` / `message` pair from an AT Protocol body.
+fn error_envelope(body: &str) -> (String, String) {
+    match serde_json::from_str::<Json>(body) {
+        Ok(Json::Object(map)) => (
+            map.get("error")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            map.get("message")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        _ => (String::new(), truncate_error(body)),
+    }
+}
+
+/// `truncate_error()`: bound a message at 600 chars on a word boundary.
+fn truncate_error(message: &str) -> String {
+    const LIMIT: usize = 600;
+    if message.chars().count() <= LIMIT {
+        return message.to_string();
+    }
+    let cut: String = message.chars().take(LIMIT).collect();
+    let boundary = cut.rfind(' ').filter(|index| *index > LIMIT / 2);
+    let (kept, boundary) = match boundary {
+        Some(index) => (cut[..index].to_string(), index),
+        None => (cut, LIMIT),
+    };
+    let kept = kept.trim_end_matches([' ', ',', ';', ':']);
+    format!("{kept}… [+{} chars]", message.chars().count() - boundary)
+}
+
+/// A `Rejected` probe for a Bluesky failure sentence.
+fn rejected(detail: &str) -> IdentityProbe {
+    let mut probe = IdentityProbe::new(Verdict::Rejected {
+        detail: detail.to_string(),
+    });
+    probe.platform = crate::platform::Platform::Bluesky;
+    probe.sent = true;
+    probe
 }
 
 // ---------------------------------------------------------------------------
@@ -1077,6 +1415,247 @@ mod tests {
                 assert_eq!(probe.auth_mode.as_deref(), Some("cookies"));
             }
             other => panic!("expected a decided plan, got {other:?}"),
+        }
+    }
+
+    /// `xpst connect x` writes the OAuth 1.0a quartet and no bearer token, so
+    /// this is the shape a real X account has. `_check_health_api_v2` signs
+    /// `GET /2/users/me` with `AsyncOAuth1Client`; the Rust probe must do the
+    /// same rather than answer `X_API_V2_NOT_CONFIGURED` about four configured
+    /// credentials.
+    #[test]
+    fn an_oauth1_quartet_signs_the_identity_call() {
+        let mut facts = input();
+        facts.auth_mode = "api_v2".to_string();
+        facts.oauth1 = Some(Box::new(crate::platform::OAuth1Credential::new(
+            "api-key",
+            "api-secret",
+            "access-token",
+            "access-token-secret",
+        )));
+        let plan = plan(Platform::X, &facts, Path::new("/nonexistent"));
+        match &plan {
+            IdentityPlan::Call { request, kind, .. } => {
+                assert_eq!(request.method, Method::Get);
+                assert!(
+                    request.bearer.is_none(),
+                    "the quartet is not a bearer token"
+                );
+                assert!(
+                    request.oauth1.is_some(),
+                    "the quartet must ride the request"
+                );
+                assert!(matches!(kind, CallKind::XApiV2));
+                assert!(request.url.ends_with("/2/users/me"), "{}", request.url);
+            }
+            other => panic!("expected a signed call, got {other:?}"),
+        }
+        // The quartet is a credential: it must not print.
+        assert!(!format!("{plan:?}").contains("access-token-secret"));
+    }
+
+    /// An INCOMPLETE quartet is the shipped `X_API_V2_NOT_CONFIGURED` sentence,
+    /// not a signed call — `all(getattr(...))` is false when one field is empty.
+    #[test]
+    fn an_incomplete_quartet_is_still_not_configured() {
+        let mut facts = input();
+        facts.auth_mode = "api_v2".to_string();
+        facts.oauth1 = Some(Box::new(crate::platform::OAuth1Credential::new(
+            "api-key",
+            "api-secret",
+            "access-token",
+            "",
+        )));
+        match plan(Platform::X, &facts, Path::new("/nonexistent")) {
+            IdentityPlan::Decided(probe) => {
+                assert_eq!(
+                    probe.error().as_deref(),
+                    Some("X_API_V2_NOT_CONFIGURED: API credentials are missing")
+                );
+            }
+            other => panic!("expected a decided plan, got {other:?}"),
+        }
+    }
+
+    /// `_check_health_api_v2` catches every exception into
+    /// `X API v2 health check failed: {truncate_error(str(exc))}`, and its
+    /// `details` is `{"auth_mode": "api_v2", "probe": "api_v2"}` on every path.
+    #[test]
+    fn an_x_api_v2_failure_carries_the_shipped_sentence_and_details() {
+        let mut facts = input();
+        facts.auth_mode = "api_v2".to_string();
+        facts.bearer_token = Some("token-value".to_string());
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"title":"Unauthorized"}"#.to_string(),
+        }]);
+        let probe = run(
+            plan(Platform::X, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        let error = probe.error().expect("a failure sentence");
+        assert!(
+            error.starts_with(
+                "X API v2 health check failed: Client error '401 Unauthorized' for url "
+            ),
+            "{error}"
+        );
+        assert!(error.contains("/2/users/me"), "{error}");
+        assert!(
+            error.contains("developer.mozilla.org/en-US/docs/Web/HTTP/Status/401"),
+            "{error}"
+        );
+        let details: Vec<(&str, &Json)> = probe
+            .details
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .collect();
+        assert_eq!(
+            details,
+            vec![
+                ("auth_mode", &Json::String("api_v2".to_string())),
+                ("probe", &Json::String("api_v2".to_string())),
+            ]
+        );
+    }
+
+    /// A 2xx with `data.id` is authenticated and carries the four shipped
+    /// detail keys; a 2xx without one is `X API v2 returned no user data`.
+    #[test]
+    fn an_x_api_v2_success_names_the_account_or_says_it_could_not() {
+        let mut facts = input();
+        facts.auth_mode = "api_v2".to_string();
+        facts.bearer_token = Some("token-value".to_string());
+        let transport = Scripted::new(vec![
+            Attempt::Status {
+                code: 200,
+                body: r#"{"data":{"id":"42","username":"parityuser","name":"Parity User"}}"#
+                    .to_string(),
+            },
+            Attempt::Status {
+                code: 200,
+                body: r#"{"data":{}}"#.to_string(),
+            },
+        ]);
+        let ok = run(
+            plan(Platform::X, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        assert!(ok.authenticated());
+        assert_eq!(
+            ok.details
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("username", "parityuser"),
+                ("name", "Parity User"),
+                ("user_id", "42"),
+                ("auth_mode", "api_v2"),
+                ("probe", "api_v2"),
+            ]
+        );
+        let empty = run(
+            plan(Platform::X, &facts, Path::new("/nonexistent")),
+            &transport,
+        );
+        assert_eq!(
+            empty.error().as_deref(),
+            Some("X API v2 returned no user data")
+        );
+    }
+
+    /// A self-hosted PDS is probed at its own host, not at `bsky.social`.
+    /// `BlueskyUploader.service` is `_service_base(config.bluesky.service)`.
+    #[test]
+    fn a_self_hosted_pds_is_probed_at_its_own_host() {
+        let mut facts = input();
+        facts.bluesky_identifier = Some("someone.test".to_string());
+        facts.bluesky_service = Some("https://pds.example.test/".to_string());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = CredentialStore::new(dir.path());
+        store
+            .store("bluesky_app_password", "synthetic-app-password")
+            .expect("seed app password");
+        match plan(Platform::Bluesky, &facts, dir.path()) {
+            IdentityPlan::Call { request, .. } => {
+                assert_eq!(
+                    request.url,
+                    "https://pds.example.test/xrpc/com.atproto.server.createSession"
+                );
+            }
+            other => panic!("expected a createSession call, got {other:?}"),
+        }
+    }
+
+    /// `_service_base()`: no scheme gets `https://`, a trailing slash is
+    /// dropped, and an empty value falls back to `https://bsky.social`.
+    #[test]
+    fn the_service_base_is_normalised_like_the_shipped_engine() {
+        let cases = [
+            (None, "https://bsky.social"),
+            (Some(""), "https://bsky.social"),
+            (Some("pds.example.test"), "https://pds.example.test"),
+            (
+                Some("https://pds.example.test/"),
+                "https://pds.example.test",
+            ),
+            (Some("http://127.0.0.1:1"), "http://127.0.0.1:1"),
+        ];
+        for (configured, expected) in cases {
+            let mut facts = input();
+            facts.bluesky_service = configured.map(str::to_string);
+            assert_eq!(
+                bluesky_service(&facts),
+                expected,
+                "configured {configured:?}"
+            );
+        }
+    }
+
+    /// Every Bluesky failure path carries `details={"auth_mode":
+    /// "app_password"}` (`src/xpst/platforms/bluesky.py:705,713,723,731,738`),
+    /// and the sentences are the uploader's own: `BLUESKY_AUTH_FAILED` for a
+    /// 400/401 with an auth error code, `BLUESKY_HEALTH_ERROR:
+    /// BLUESKY_SESSION_ERROR` for anything else, and `BLUESKY_HEALTH_ERROR:
+    /// <httpx text>` for a transport failure.
+    #[test]
+    fn every_bluesky_failure_carries_the_auth_mode_detail() {
+        let mut facts = input();
+        facts.bluesky_identifier = Some("someone.test".to_string());
+        let dir = tempfile::tempdir().expect("tempdir");
+        CredentialStore::new(dir.path())
+            .store("bluesky_app_password", "synthetic-app-password")
+            .expect("seed app password");
+        let transport = Scripted::new(vec![
+            Attempt::Status {
+                code: 401,
+                body: r#"{"error":"AuthenticationRequired","message":"bad password"}"#.to_string(),
+            },
+            Attempt::Status {
+                code: 500,
+                body: r#"{"error":"InternalServerError","message":"boom"}"#.to_string(),
+            },
+            Attempt::Transport {
+                detail: "All connection attempts failed".to_string(),
+            },
+        ]);
+        let expected = [
+            "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password (AuthenticationRequired: bad password). Create a fresh app password in Bluesky Settings → App Passwords and run `xpst auth bluesky` again.",
+            "BLUESKY_HEALTH_ERROR: BLUESKY_SESSION_ERROR: createSession answered HTTP 500 (InternalServerError: boom)",
+            "BLUESKY_HEALTH_ERROR: All connection attempts failed",
+        ];
+        for sentence in expected {
+            let probe = run(plan(Platform::Bluesky, &facts, dir.path()), &transport);
+            assert_eq!(probe.error().as_deref(), Some(sentence));
+            assert_eq!(
+                probe.details,
+                vec![(
+                    "auth_mode".to_string(),
+                    Json::String("app_password".to_string())
+                )],
+                "a Bluesky failure must carry details.auth_mode"
+            );
         }
     }
 

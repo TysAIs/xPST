@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "body_params": [
+        [
+          "status",
+          "Hello Ladies + Gentlemen, a signed OAuth request!"
+        ]
+      ],
+      "credentials": {
+        "access_token": "370773112-GmHxMAgYyLbNEtIKZeRNFsMKPR9EyMZeS9weJAEb",
+        "access_token_secret": "LswwdoUaIvS8ltyTt5jkRh4J50vUPVVHtR2YPi5kE",
+        "consumer_key": "xvz1evFS4wEEPTGEFPHBog",
+        "consumer_secret": "kAcSOqF21Fu85e7zjz7ZN2U4ZRhfV3WpwPAoE3Z7kBw"
+      },
+      "expected_signature": "hCtSmYh+iHYCEqBWrE7C7hYmtUk=",
+      "method": "POST",
+      "name": "rfc5849_worked_example",
+      "nonce": "kYjzVBB8Y0ZFabxSWbWovY3uYSQ2pTgmZeNu2VS4cg",
+      "timestamp": 1318622958,
+      "url": "https://api.twitter.com/1.1/statuses/update.json?include_entities=true"
+    },
+    {
+      "body_params": [],
+      "credentials": {
+        "access_token": "synthetic-access-token",
+        "access_token_secret": "synthetic-access-token-secret",
+        "consumer_key": "synthetic-api-key",
+        "consumer_secret": "synthetic-api-secret"
+      },
+      "expected_header": "OAuth \"oauth_consumer_key\"=\"synthetic-api-key\", \"oauth_nonce\"=\"synthetic-nonce-0001\", \"oauth_signature\"=\"t%2FctILlHfPuYsLpqlkRDh4fTxsQ%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1700000000\", \"oauth_token\"=\"synthetic-access-token\", \"oauth_version\"=\"1.0\"",
+      "expected_signature": "t/ctILlHfPuYsLpqlkRDh4fTxsQ=",
+      "method": "GET",
+      "name": "identity_get",
+      "nonce": "synthetic-nonce-0001",
+      "timestamp": 1700000000,
+      "url": "https://api.twitter.com/2/users/me"
+    },
+    {
+      "body_params": [],
+      "credentials": {
+        "access_token": "synthetic-access-token",
+        "access_token_secret": "synthetic-access-token-secret",
+        "consumer_key": "synthetic-api-key",
+        "consumer_secret": "synthetic-api-secret"
+      },
+      "expected_header": "OAuth \"oauth_consumer_key\"=\"synthetic-api-key\", \"oauth_nonce\"=\"synthetic-nonce-0001\", \"oauth_signature\"=\"IcloOPcdb7P0VQS2pV12Edqtm%2BQ%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1700000000\", \"oauth_token\"=\"synthetic-access-token\", \"oauth_version\"=\"1.0\"",
+      "expected_signature": "IcloOPcdb7P0VQS2pV12Edqtm+Q=",
+      "method": "GET",
+      "name": "identity_get_with_query",
+      "nonce": "synthetic-nonce-0001",
+      "timestamp": 1700000000,
+      "url": "https://api.twitter.com/2/users/me?user.fields=id"
+    }
+  ]
+}

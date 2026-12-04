@@ -4178,11 +4178,14 @@ dependencies = [
 name = "xpst-verify"
 version = "1.3.0"
 dependencies = [
+ "base64 0.22.1",
  "clap",
+ "hmac",
  "jiff",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "tempfile",
  "xpst-auth",
  "xpst-config",
