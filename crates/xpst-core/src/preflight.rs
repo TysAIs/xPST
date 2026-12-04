@@ -1083,6 +1083,16 @@ pub trait PreflightHost {
     fn risk_advisory(&self, platform: &str) -> Option<PreflightIssue>;
     /// The TikTok route inputs `publish_route` reads.
     fn tiktok_route(&self) -> Option<visibility::TiktokRoute>;
+
+    /// `bool(config.schedule.posting_paused)` — the deployment's own pause.
+    ///
+    /// The posting window is not a publish decision, but a dry run has to say
+    /// whether a real run would queue the post or refuse it, and the pause is
+    /// half that answer (`manual_defer.posting_pause_reason`). A host that does
+    /// not know the config answers `false`, which is `DEFAULT_CONFIG`'s value.
+    fn posting_paused(&self) -> bool {
+        false
+    }
 }
 
 /// One request to plan, already normalized by the CLI.

@@ -23,6 +23,7 @@ pub mod generate;
 pub mod health;
 pub mod kb;
 pub mod messenger_rules;
+pub mod post;
 pub mod preflight;
 pub mod providers;
 pub mod publish_job;

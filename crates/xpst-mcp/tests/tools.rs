@@ -890,3 +890,65 @@ fn analytics_excludes_a_failed_collection_from_the_totals() {
     assert_eq!(payload["platforms"]["x"]["views"], json!(100));
     assert_eq!(payload["platforms"]["x"]["comments"], Value::Null);
 }
+
+/// `xpst_post`'s LIVE half is not ported: without `"dry_run": true` the tool
+/// answers a typed `not_implemented` naming the missing adapters, so an agent
+/// that forgets the flag gets a refusal rather than a publish it cannot make.
+///
+/// The dry-run half is pinned by the protocol capture (`mcp_stdio.rs`); this is
+/// the one branch a capture cannot record, because the shipped handler would
+/// attempt a real upload.
+#[test]
+fn post_refuses_the_live_half() {
+    let dir = profile("post_live");
+    let error = registry()
+        .dispatch(&ctx(&dir), "xpst_post", &json!({"text": "hello world"}))
+        .expect_err("the live half is not ported");
+    assert_eq!(error.code(), "not_implemented");
+    let sentence = error.to_string();
+    assert!(sentence.contains("xpst_post"), "{sentence}");
+    assert!(sentence.contains("provider adapters"), "{sentence}");
+    assert!(sentence.contains("dry_run"), "{sentence}");
+}
+
+/// The dry-run half answers the tool's own document — not the CLI's — and
+/// writes nothing: no `rate_limits.json`, no `state.json`, no `schedule.json`.
+#[test]
+fn post_dry_run_serves_the_tool_document_and_writes_nothing() {
+    let dir = profile("post_dry_run");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: true\n\
+         \x20   auth_mode: cookies\n    cookies_file: PROFILE/credentials/x_cookies.json\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+    let payload = call(
+        &ctx(&dir),
+        "xpst_post",
+        json!({"dry_run": true, "text": "hello world"}),
+    );
+    assert_eq!(payload["dry_run"], json!(true));
+    assert_eq!(payload["network_calls"], json!(false));
+    assert_eq!(payload["targets"], json!(["x"]));
+    // The tool's document, not the CLI's: a `plan` and an `error` object, and
+    // none of the CLI's `items`/`target_source`/`visibility`/`video_mode`.
+    assert!(payload.get("plan").is_some(), "{payload}");
+    assert!(payload.get("error").is_some(), "{payload}");
+    for cli_only in ["items", "target_source", "visibility", "video_mode"] {
+        assert!(
+            payload.get(cli_only).is_none(),
+            "the tool's document must not carry the CLI's `{cli_only}`: {payload}"
+        );
+    }
+    // Nothing was written: the limits ledger, the state document and the queue
+    // are all absent.
+    for absent in ["rate_limits.json", "state.json", "schedule.json"] {
+        assert!(
+            !dir.join(absent).exists(),
+            "a dry run wrote {absent} into the profile"
+        );
+    }
+}

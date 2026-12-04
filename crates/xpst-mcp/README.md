@@ -56,6 +56,7 @@ safe).
 | `xpst_chat` | captured chat read-path registry, `config.yaml`, credential store | `chat_readiness()`: per-platform transport, channels, missing credentials and the next step. `read: true` is the network half and answers `not_implemented`. |
 | `xpst_stream` | captured stream registry, credential store, `config.yaml` | `stream_report()`: every platform's ingest class, `key_present`, and whether xPST could fetch a key itself. An unknown `platform` is the payload with `code: unknown_platform` and `isError: true`. `include_live: true` answers `not_implemented`. |
 | `xpst_preflight` | `config.yaml`, credential store, quota ledger, ffprobe | The composite: `resolve_targets`, `content_verdict`, `PostPreflightService.plan` and `build_route_plan` in one document. Never uploads, never touches the network. |
+| `xpst_post` | `config.yaml`, credential store, quota ledger, ffprobe | `_handle_post()` with `dry_run: true`: the resolved destination set, the content verdict, the per-destination route plan, the ingest plan, the visibility advisories and the posting-window deferral, composed by `xpst-publish` into the pipeline's `plan`/`confirm`. Never uploads, never touches the network, never writes the limits ledger. The document is NOT the CLI's: a 100-character caption preview, no `items`/`target_source`/`visibility`/`video_mode`, a `plan` and an `error` object, `network_calls: false`, and every plan blocker (the CLI de-duplicates). Without `dry_run` it answers `not_implemented` — the provider adapters are tranche 5. |
 | `xpst_auth_start` | captured provider registry | The human-only auth plan: `platform`, `status: human_action_required`, `browser_opened: false`, the `xpst connect <platform>` command and the provider's docs URL. Never opens a browser, never accepts a secret. Compact render, as Python's handler does. |
 | `xpst_auth_status` | credential store, `config.yaml`, one identity request per platform | `_handle_auth_status()`: the same live collector the CLI uses, so an agent asking "is this account usable?" gets the honest badge plus the timestamp it was derived from. The verdicts come from `xpst_verify::LiveProbe` — one request per platform, no retries, no token refresh — so a credentialed provider is proven rather than assumed; a credential shape the read-only endpoint cannot use (a browser cookie session) is `unsupported`, and a provider with no identity endpoint keeps the honest `unverified` placeholder. The document is NOT the CLI's: platforms are ordered by `token_state.PLATFORM_ORDER`, Messenger carries `auto_reply`, and Rumble is present here and absent from the CLI. |
 | `xpst_setup_start` | `setup_transaction.json` | `SetupTransactionService.start_json()`: the shared resumable onboarding transaction, created from `selected_role_capabilities` (defaults to the five built-in role-capabilities) or returned as-is when one is already active. `indent=2, sort_keys=True`, as Python's handler does. |
@@ -71,7 +72,7 @@ safe).
 | `messenger_set_rules` | writes `config.yaml` | `_handle_messenger_set_rules`: `rules or {}` (truthiness, so a truthy non-object is Python's `'<type>' object has no attribute 'items'`), `bool(args.get("auto_reply", True))`, `str()` on both sides of the map, then `config.save()` — the whole-file rewrite in `xpst_surface::config_save`, byte-compared against the shipped engine over nine profiles and 70 `XPST_*` overrides. |
 | `xpst_disconnect` | credential store, `credentials/`, `sessions/`, `config.yaml` | `disconnect_platform()`: the platform's encrypted-store keys, its library-native plaintext file and its `sessions/*<platform>*` artifacts are removed, `accounts.<platform>.enabled` flips to false and the config is saved. An unknown platform returns the failure document before anything is touched. No platform-side revoke — Python does not call one either. |
 
-Thirty-six ported, ten stubbed. Nothing is half-implemented: a tool is
+Thirty-seven ported, nine stubbed. Nothing is half-implemented: a tool is
 either answering from a real local store or saying `not_implemented` with the
 reason.
 
@@ -85,7 +86,6 @@ ledger), or it writes through an engine service that does not exist in Rust yet.
 | Tool | Why it is a stub |
 |---|---|
 | `xpst_run` | runs the posting pipeline, which is not ported |
-| `xpst_post` | publishes through provider adapters, which are not ported |
 | `xpst_failures_retry` | re-uploads through provider adapters, which are not ported |
 | `xpst_backfill` | re-posts through provider adapters, which are not ported |
 | `xpst_delete` | deletes posts on the platform, which needs provider adapters |

@@ -416,6 +416,17 @@ pub fn content_support_status(platform: &str, content_type: ContentType) -> &'st
 ///
 /// Unknown (third-party/plugin) destinations pass: xPST does not fabricate a
 /// capability it has not declared, and the uploader reports the real outcome.
+///
+/// **The set it reads is `python_implemented`, not `implemented`.** This is the
+/// content *contract* — "may this be posted at all" — and the shipped engine
+/// answers it from the destination's own capability table, where TikTok,
+/// Threads, Facebook and Rumble all publish video. Reading this workspace's
+/// `implemented` set instead made a text post to TikTok report
+/// `Supported content types for tiktok: none.` where Python says `video.`, and
+/// added a `declared but has no publishing implementation yet` blocker to every
+/// video request. Whether *this* engine can execute the publish is a different
+/// question, answered by the route planner (`xpst_core::plan`, which refuses an
+/// unimplemented destination by name) and by the pipeline's publisher registry.
 #[must_use]
 pub fn validate_destination_content(platform: &str, content_type: ContentType) -> Option<String> {
     let profile = content_profile(platform)?;
@@ -426,11 +437,11 @@ pub fn validate_destination_content(platform: &str, content_type: ContentType) -
             content_type.label()
         ));
     }
-    if profile.supports(content_type) {
+    if profile.python_implemented.contains(&content_type) {
         return None;
     }
     let mut supported: Vec<&str> = profile
-        .implemented
+        .python_implemented
         .iter()
         .map(|item| item.as_str())
         .collect();

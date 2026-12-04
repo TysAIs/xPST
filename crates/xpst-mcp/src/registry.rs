@@ -145,8 +145,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_post",
         Consent::Mutating,
-        Implementation::Stub {
-            reason: "publishes through provider adapters, which are not ported",
+        Implementation::Ported {
+            handler: crate::tools::post::run,
+            render: Render::Pretty,
         },
     ),
     (

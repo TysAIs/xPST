@@ -1,0 +1,47 @@
+[package]
+name = "xpst-publish"
+description = "The publish composition root: one request → the ported decisions → the pipeline's plan/confirm, shared by the CLI, the MCP server and the HTTP API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Why this crate exists (docs/technical/rust-provider-integration-design.md §5.1):
+# `xpst-cli` depends on `xpst-mcp`, so anything both surfaces need must live BELOW
+# both of them, and `xpst-surface` must stay the pure payload-builder crate. The
+# composition — a request turned into the ported decisions (route plan, content
+# verdict, visibility, ingest verdict) and then into the pipeline's plan/confirm —
+# is neither a payload nor a CLI concern, so it gets its own crate.
+#
+# It depends on `xpst-pipeline` (the plan → confirm → publish loop) and on the
+# crates that own the decisions it composes. It deliberately does NOT depend on a
+# provider crate yet: tranche 4 stops before any adapter, so nothing here can
+# publish. Tranche 5 adds the first `DestinationPublisher` adapter here.
+#
+# `xpst-auth`, `xpst-media` and `xpst-state` are deliberately absent: the
+# credential store, the ffprobe verdict and the state document are reached
+# through `xpst-surface::preflight::Host` and `xpst-pipeline`, so depending on
+# them directly would be a second path to the same facts.
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+# The content identity the pipeline's idempotency key is derived from. `sha2` is
+# already in the graph (the CLI's `diagnostics` redaction and the HTTP plan
+# digests use it), so this adds no new dependency tree.
+sha2 = "0.10"
+thiserror.workspace = true
+xpst-config.workspace = true
+xpst-core = { version = "1.3.0", path = "../xpst-core" }
+xpst-limits = { version = "1.3.0", path = "../xpst-limits" }
+xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
+xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
+
+[dev-dependencies]
+# The tests seed a scratch profile and read the documents back; nothing here
+# opens a socket or touches the operator's `~/.xpst`.
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > sends the signal and compares the startup text, the readiness line and the exit code —
 > eighteen scenarios, including a port outside 0-65535, `--port 0` and the declared
 > `XPST_DASHBOARD_PORT` variable.
-> The ledger now reads **72 of 88**, and the three `Python network` corrections this
+> The ledger now reads **73 of 88**, and the three `Python network` corrections this
 > document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
 > map below is left as the snapshot it is; the generated ledger is the current count.
 >
@@ -27,6 +27,12 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > request per platform, no retries, no token refresh. The `auth` row is now `implemented`;
 > the per-platform OAuth flows (`auth youtube`, `auth x`, …) still answer
 > `NOT_IMPLEMENTED`, because each needs a browser or a device-code exchange.
+>
+> **Tranche 4 (2026-12-04)** took `post --dry-run` and the dry-run half of `xpst_post`:
+> the first card that composes the ported decisions (route plan, content verdict,
+> visibility grid, ingest verdict) into the pipeline's `plan`/`confirm`, through a new
+> composition root (`xpst-publish`) below both surfaces. Nothing publishes — the live
+> half of both surfaces still answers `NOT_IMPLEMENTED` until the provider adapters land.
 >
 > **Count corrected 2026-11-26.** This note said 66 and the re-derivation below said 61;
 > both were stale. `docs/technical/rust-parity-ledger.md` is the source of truth for the

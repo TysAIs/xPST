@@ -356,6 +356,69 @@ impl LimitsStore {
         (&self.state_path, &self.lock_path)
     }
 
+    /// An in-memory ledger with no file behind it, for a caller that must not
+    /// write one.
+    ///
+    /// A dry run asks the same policy the live gate asks, but it must not create
+    /// `rate_limits.json` (or quarantine a corrupt one) in the operator's
+    /// profile. This constructor answers from an empty state and never persists:
+    /// every decision is ALLOW, which is what a profile that has never published
+    /// would get. `decide` is the advisory path, so nothing is claimed either.
+    #[must_use]
+    pub fn empty_at(now_ms: i64) -> Self {
+        let _ = now_ms;
+        Self {
+            state_path: PathBuf::new(),
+            lock_path: PathBuf::new(),
+            dir: PathBuf::new(),
+            state: State {
+                degraded_until_ms: 0,
+                corrupt_detail: String::new(),
+                accounts: BTreeMap::new(),
+                assets: BTreeMap::new(),
+                unknown: BTreeMap::new(),
+            },
+            integrity: Integrity {
+                degraded_until_ms: 0,
+                quarantined: None,
+                detail: String::new(),
+                persisted: false,
+            },
+            foreign_state: false,
+        }
+    }
+
+    /// A store over a ledger document, with no file behind it.
+    ///
+    /// The read-only half of [`Self::open_at`]: a caller that must not write
+    /// (a dry run) hands the bytes here and gets a store that answers the same
+    /// policy without creating, quarantining or rewriting anything. `decide` is
+    /// the advisory path, so nothing is claimed; `claim` would fail on the empty
+    /// paths, which is the honest answer for a store that owns no file.
+    ///
+    /// An unreadable document is NOT an error: it becomes the empty state, which
+    /// answers ALLOW for every destination — what a profile that has never
+    /// published would get. The live gate's fail-closed recovery is deliberately
+    /// not reproduced, because it writes.
+    #[must_use]
+    pub fn read_only_at(bytes: &[u8], now_ms: i64) -> Self {
+        let _ = now_ms;
+        let state = decode_state(bytes).unwrap_or_default();
+        Self {
+            state_path: PathBuf::new(),
+            lock_path: PathBuf::new(),
+            dir: PathBuf::new(),
+            integrity: Integrity {
+                degraded_until_ms: state.degraded_until_ms,
+                quarantined: None,
+                detail: state.corrupt_detail.clone(),
+                persisted: false,
+            },
+            state,
+            foreign_state: false,
+        }
+    }
+
     /// Integrity of the loaded state.
     #[must_use]
     pub fn integrity(&self) -> &Integrity {

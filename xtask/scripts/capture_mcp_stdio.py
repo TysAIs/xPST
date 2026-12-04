@@ -505,6 +505,22 @@ POST_ARGUMENTS = {
     "caption": "parity fixture",
 }
 
+#: The `post_dry_run` scenario's calls, in order: a text post, a media post with
+#: a real file, and a request with nothing to post. The LIVE half is deliberately
+#: absent — the shipped handler would attempt a real upload, and the Rust engine
+#: answers a typed `not_implemented` there, so it is pinned Rust-side by a unit
+#: test rather than captured.
+POST_DRY_RUN_CALLS = [
+    {"dry_run": True, "text": "hello world"},
+    {
+        "dry_run": True,
+        "video_path": "<PROFILE>/clip.mp4",
+        "caption": "hello clip",
+        "platforms": ["x"],
+    },
+    {"dry_run": True, "caption": "nothing to post"},
+]
+
 # Cross-post groups, written through the shipped `AnalyticsStore` so the schema
 # and the `platforms_json` encoding are the engine's. `created_at` is explicit
 # because `record_cross_post_group()` stamps `now`, and the read is
@@ -1038,6 +1054,21 @@ SCENARIOS = [
         # startup, which is a different document with a different key order.
         "record_config": True,
     },
+    # `xpst_post`'s dry run. The tool is consent-gated (it posts to real
+    # accounts without `dry_run`), so the scenario allows mutations and the
+    # calls carry `"dry_run": true` — the consent tier is a property of the
+    # tool, not of one call. `TZ` is pinned to a zone where the posting window
+    # is CLOSED at capture time, so the document is the one with the deferral
+    # note; the tool's document does not carry it, but the composition still
+    # evaluates the window.
+    {
+        "name": "post_dry_run",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "TZ": "UTC",
+        },
+    },
     # `xpst_auth_status` on a profile that HOLDS credentials, so the tool's
     # document is not just the fresh-install one. Two shapes the default
     # scenario cannot reach:
@@ -1362,6 +1393,19 @@ def requests_for(scenario: str) -> list[dict]:
                     "id": index,
                     "method": "tools/call",
                     "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "post_dry_run":
+        # The dry-run half of `xpst_post`: a text post, a media post with a
+        # real file, a request with nothing to post, and the live half (which
+        # must answer `not_implemented`).
+        for index, arguments in enumerate(POST_DRY_RUN_CALLS, start=600):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": "xpst_post", "arguments": arguments},
                 }
             )
     elif scenario == "auth_status":

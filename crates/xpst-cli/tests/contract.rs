@@ -56,12 +56,15 @@ fn unimplemented_command_says_so_on_a_tty_and_exits_nonzero() {
 
 #[test]
 fn unimplemented_command_emits_a_machine_readable_error() {
-    let (code, out, _err) = run(&["post", "--json"], false);
+    // `post` is implemented for `--dry-run` and answers a usage error without
+    // it, so the example stub is `run` — still unimplemented, and the shape
+    // this test pins is the dispatch layer's, not one command's.
+    let (code, out, _err) = run(&["run", "--json"], false);
     assert_eq!(code, 1);
     let payload: serde_json::Value = serde_json::from_str(out.trim()).expect("valid JSON");
     assert_eq!(payload["ok"], false);
     assert_eq!(payload["error"]["code"], "NOT_IMPLEMENTED");
-    assert_eq!(payload["error"]["command"], "post");
+    assert_eq!(payload["error"]["command"], "run");
     assert_eq!(payload["error"]["engine"], "rust");
     assert_eq!(
         payload["error"]["message"],
@@ -74,7 +77,7 @@ fn explicit_json_flag_wins_over_a_tty_on_an_unimplemented_command() {
     // Automatic JSON only happens when stdout is piped; a caller that asks for
     // `--json` on a terminal must still get the machine payload. The flag is
     // read by argument id, so this also pins that the id matches Click's flag.
-    let (code, out, err) = run(&["post", "--json"], true);
+    let (code, out, err) = run(&["run", "--json"], true);
     assert_eq!(code, 1, "stderr: {err}");
     let payload: serde_json::Value = serde_json::from_str(out.trim())
         .unwrap_or_else(|error| panic!("--json on a TTY printed {out:?}: {error}"));
@@ -86,10 +89,10 @@ fn root_level_json_flag_is_honoured_on_a_tty() {
     // The root group carries its own `--json` (`ctx.obj["json"]` in Click).
     // It was ignored for the same reason as the leaf flags: the root declares
     // it as `json_output`, so an id lookup by that name found nothing.
-    let (code, out, err) = run(&["--json", "post"], true);
+    let (code, out, err) = run(&["--json", "run"], true);
     assert_eq!(code, 1, "stderr: {err}");
     let payload: serde_json::Value = serde_json::from_str(out.trim())
-        .unwrap_or_else(|error| panic!("`xpst --json post` printed {out:?}: {error}"));
+        .unwrap_or_else(|error| panic!("`xpst --json run` printed {out:?}: {error}"));
     assert_eq!(payload["error"]["code"], "NOT_IMPLEMENTED");
 }
 
