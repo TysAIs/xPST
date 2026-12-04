@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 265;
+const EXPECTED_SCENARIOS: usize = 279;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -1032,8 +1032,11 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 let expected_stdout = row["stdout"]
                     .as_str()
                     .expect("text scenarios record stdout");
-                let actual_stdout =
-                    normalize_clock(&normalize_separators(&stdout.replace(&root, "<PROFILE>")));
+                let actual_stdout = normalize_clock(&normalize_separators(
+                    &stdout
+                        .replace(&root, "<PROFILE>")
+                        .replace("python -m xpst", "xpst"),
+                ));
                 assert_eq!(
                     actual_stdout, expected_stdout,
                     "scenario `{name}` stdout drifted"
@@ -1041,8 +1044,13 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 let expected_stderr = row["stderr"]
                     .as_str()
                     .expect("text scenarios record stderr");
-                let actual_stderr =
-                    normalize_clock(&normalize_separators(&stderr.replace(&root, "<PROFILE>")));
+                // `python -m xpst` → `xpst`: the ledger's standing usage-error
+                // divergence (the capture script normalises the same token).
+                let actual_stderr = normalize_clock(&normalize_separators(
+                    &stderr
+                        .replace(&root, "<PROFILE>")
+                        .replace("python -m xpst", "xpst"),
+                ));
                 assert_eq!(
                     actual_stderr, expected_stderr,
                     "scenario `{name}` stderr drifted"

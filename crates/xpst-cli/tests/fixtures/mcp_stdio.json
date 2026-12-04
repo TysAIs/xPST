@@ -3581,6 +3581,207 @@
       ]
     },
     {
+      "name": "post_dry_run",
+      "env": {
+        "XPST_MCP_ALLOW_MUTATIONS": "1",
+        "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+        "TZ": "UTC",
+        "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+        "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp"
+      },
+      "network_probe": false,
+      "seed": {},
+      "snapshots": [
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-10T00:00:00+00:00",
+          900,
+          40,
+          8,
+          4
+        ],
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-20T00:00:00+00:00",
+          1000,
+          50,
+          10,
+          5
+        ],
+        [
+          "x",
+          "x-1",
+          "2026-11-20T00:00:00+00:00",
+          2000,
+          40,
+          20,
+          10
+        ],
+        [
+          "youtube",
+          "yt-2",
+          "2026-11-19T00:00:00+00:00",
+          500,
+          null,
+          5,
+          2
+        ],
+        [
+          "instagram",
+          "ig-2",
+          "2026-11-19T00:00:00+00:00",
+          800,
+          20,
+          4,
+          1
+        ],
+        [
+          "x",
+          "x-3",
+          "2026-11-18T00:00:00+00:00",
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "collection_runs": [],
+      "credentials": {},
+      "files": [],
+      "config_yaml_after": null,
+      "steps": [
+        {
+          "id": 1,
+          "method": "initialize",
+          "result": {
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {
+              "name": "xpst-mcp",
+              "version": "1.3.0"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "method": "tools/list",
+          "count": 47,
+          "names": [
+            "xpst_run",
+            "xpst_post",
+            "xpst_analytics",
+            "xpst_cross_post_analytics",
+            "xpst_followers",
+            "xpst_best_time",
+            "xpst_security_audit",
+            "xpst_suggest_caption",
+            "xpst_generate_ideas",
+            "xpst_transcript",
+            "xpst_search",
+            "xpst_activity",
+            "xpst_schedule_list",
+            "xpst_schedule_add",
+            "xpst_schedule_cancel",
+            "xpst_schedule_pause",
+            "xpst_schedule_resume",
+            "xpst_failures_retry",
+            "xpst_health",
+            "xpst_status",
+            "xpst_rate_limit_status",
+            "xpst_backfill",
+            "xpst_config_show",
+            "xpst_auth_status",
+            "xpst_byo_app",
+            "xpst_bio_get",
+            "xpst_capabilities",
+            "xpst_preflight",
+            "xpst_readiness",
+            "xpst_auth_start",
+            "xpst_providers",
+            "xpst_disconnect",
+            "xpst_delete",
+            "messenger_send",
+            "messenger_set_rules",
+            "xpst_messenger_check_comments",
+            "kb_add",
+            "kb_query",
+            "kb_organize",
+            "kb_areas",
+            "xpst_setup_start",
+            "xpst_setup_status",
+            "xpst_setup_resume",
+            "xpst_setup_reset",
+            "xpst_stream",
+            "xpst_chat",
+            "xpst_publish_job"
+          ],
+          "digest": "3604920244ebe152"
+        },
+        {
+          "id": 600,
+          "method": "tools/call",
+          "tool": "xpst_post",
+          "arguments": {
+            "dry_run": true,
+            "text": "hello world"
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"video\": null,\n  \"caption\": \"hello world\",\n  \"captions\": {\n    \"x\": \"hello world\"\n  },\n  \"carousel\": false,\n  \"targets\": [\n    \"x\"\n  ],\n  \"content_type\": \"text\",\n  \"effective_content_type\": \"text\",\n  \"route\": \"text\",\n  \"content\": {\n    \"content_type\": \"text\",\n    \"effective_content_type\": \"text\",\n    \"ok\": true,\n    \"blockers\": [],\n    \"warnings\": [],\n    \"content_issues\": [],\n    \"overrides\": {},\n    \"route\": \"text\"\n  },\n  \"ready\": false,\n  \"blockers\": [\n    \"X cookie file is missing.\"\n  ],\n  \"plan\": {\n    \"ok\": false,\n    \"ready\": false,\n    \"platforms\": {\n      \"x\": {\n        \"platform\": \"x\",\n        \"effective_caption\": \"hello world\",\n        \"caption\": \"hello world\",\n        \"media\": [],\n        \"transform\": null,\n        \"transforms\": [],\n        \"constraints\": {\n          \"duration\": {\n            \"observed_seconds\": null,\n            \"max_seconds\": 140\n          },\n          \"aspect\": {\n            \"observed_ratio\": null,\n            \"constraint\": \"orientation-preserving; no fixed aspect ratio\",\n            \"max_long_edge\": 1920\n          },\n          \"size\": {\n            \"observed_bytes\": null,\n            \"max_bytes\": 536870912\n          },\n          \"containers\": [\n            \".mp4\",\n            \".mov\"\n          ],\n          \"caption\": {\n            \"observed_characters\": 11,\n            \"max_characters\": 280\n          }\n        },\n        \"readiness\": {\n          \"enabled\": true,\n          \"auth\": {\n            \"ready\": false,\n            \"status\": \"missing\",\n            \"detail\": \"X cookie file is missing.\",\n            \"auth_mode\": \"cookies\"\n          },\n          \"quota\": {\n            \"ready\": true,\n            \"remaining\": {\n              \"daily\": 5,\n              \"hourly\": null\n            },\n            \"detail\": \"Quota available.\"\n          },\n          \"ready\": false\n        },\n        \"enabled\": true,\n        \"auth_ready\": false,\n        \"quota_ready\": true,\n        \"warnings\": [],\n        \"hard_blockers\": [\n          {\n            \"code\": \"AUTH_NOT_READY\",\n            \"message\": \"X cookie file is missing.\",\n            \"severity\": \"blocker\",\n            \"media_path\": null\n          }\n        ],\n        \"ready\": false,\n        \"ok\": false\n      }\n    },\n    \"hard_blockers\": [\n      {\n        \"code\": \"AUTH_NOT_READY\",\n        \"message\": \"X cookie file is missing.\",\n        \"severity\": \"blocker\",\n        \"media_path\": null\n      }\n    ],\n    \"warnings\": [],\n    \"request_blockers\": [],\n    \"error\": {\n      \"code\": \"AUTH_NOT_READY\",\n      \"message\": \"X cookie file is missing.\"\n    }\n  },\n  \"route_plan\": {\n    \"content_type\": \"text\",\n    \"source\": \"format_route\",\n    \"ready\": true,\n    \"ok\": true,\n    \"posting_destinations\": [\n      \"x\"\n    ],\n    \"skipped_unconnected\": [],\n    \"unsupported_format\": [],\n    \"failed\": [],\n    \"destinations\": [\n      {\n        \"platform\": \"x\",\n        \"state\": \"posted\",\n        \"will_post\": true,\n        \"is_failure\": false,\n        \"reason\": \"will publish\",\n        \"content_type\": \"text\",\n        \"connected\": true,\n        \"connect_command\": null,\n        \"envelope\": {\n          \"platform\": \"x\",\n          \"display_name\": \"X\",\n          \"publishing\": true,\n          \"content_types\": {\n            \"implemented\": [\n              \"carousel\",\n              \"image\",\n              \"text\",\n              \"video\"\n            ],\n            \"declared\": [\n              \"carousel\",\n              \"image\",\n              \"text\",\n              \"video\"\n            ]\n          },\n          \"caption\": {\n            \"max_characters\": 280\n          },\n          \"media_transport\": \"local_upload\",\n          \"media_transport_requirement\": null,\n          \"video\": {\n            \"max_duration_seconds\": 140,\n            \"containers\": [\n              \".mp4\",\n              \".mov\"\n            ],\n            \"video_codec\": \"h264\",\n            \"pix_fmt\": \"yuv420p\",\n            \"max_bytes\": 536870912,\n            \"max_long_edge\": 1920,\n            \"fps_cap\": 60,\n            \"audio_codec\": \"aac\"\n          },\n          \"image\": {\n            \"containers\": [\n              \".jpg\",\n              \".jpeg\",\n              \".png\",\n              \".webp\"\n            ],\n            \"max_bytes\": 5242880,\n            \"aspect_min\": 0.3333333333333333,\n            \"aspect_max\": 3.0\n          }\n        },\n        \"caption\": \"hello world\",\n        \"caption_length\": 11,\n        \"constraints\": {\n          \"duration\": {\n            \"observed_seconds\": null,\n            \"max_seconds\": 140\n          },\n          \"aspect\": {\n            \"observed_ratio\": null,\n            \"constraint\": \"orientation-preserving; no fixed aspect ratio\",\n            \"max_long_edge\": 1920\n          },\n          \"size\": {\n            \"observed_bytes\": null,\n            \"max_bytes\": 536870912\n          },\n          \"containers\": [\n            \".mp4\",\n            \".mov\"\n          ],\n          \"caption\": {\n            \"observed_characters\": 11,\n            \"max_characters\": 280\n          }\n        },\n        \"blockers\": [],\n        \"warnings\": [\n          {\n            \"code\": \"AUTH_NOT_READY\",\n            \"message\": \"X cookie file is missing.\"\n          },\n          {\n            \"code\": \"UNOFFICIAL_WEB_CLIENT\",\n            \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"\n          }\n        ],\n        \"transform\": null,\n        \"transforms\": [],\n        \"visibility\": null\n      }\n    ],\n    \"errors\": [],\n    \"request_blockers\": [],\n    \"error\": null,\n    \"network_calls\": false\n  },\n  \"error\": {\n    \"code\": \"AUTH_NOT_READY\",\n    \"message\": \"X cookie file is missing.\"\n  },\n  \"network_calls\": false\n}"
+        },
+        {
+          "id": 601,
+          "method": "tools/call",
+          "tool": "xpst_post",
+          "arguments": {
+            "dry_run": true,
+            "video_path": "<PROFILE>/clip.mp4",
+            "caption": "hello clip",
+            "platforms": [
+              "x"
+            ]
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"video\": \"<PROFILE>/clip.mp4\",\n  \"caption\": \"hello clip\",\n  \"captions\": {\n    \"x\": \"hello clip\"\n  },\n  \"carousel\": false,\n  \"targets\": [\n    \"x\"\n  ],\n  \"content_type\": \"video\",\n  \"effective_content_type\": \"video\",\n  \"route\": \"video\",\n  \"content\": {\n    \"content_type\": null,\n    \"effective_content_type\": \"video\",\n    \"ok\": true,\n    \"blockers\": [],\n    \"warnings\": [],\n    \"content_issues\": [],\n    \"overrides\": {},\n    \"route\": \"video\"\n  },\n  \"ready\": false,\n  \"blockers\": [\n    \"X cookie file is missing.\"\n  ],\n  \"plan\": {\n    \"ok\": false,\n    \"ready\": false,\n    \"platforms\": {\n      \"x\": {\n        \"platform\": \"x\",\n        \"effective_caption\": \"hello clip\",\n        \"caption\": \"hello clip\",\n        \"media\": [\n          {\n            \"path\": \"<PROFILE>/clip.mp4\",\n            \"file_type\": \"file\",\n            \"exists\": true,\n            \"file_exists\": true,\n            \"is_file\": true,\n            \"size_bytes\": 64,\n            \"ffprobe\": {\n              \"streams\": [\n                {\n                  \"codec_type\": \"video\",\n                  \"codec_name\": \"h264\",\n                  \"pix_fmt\": \"yuv420p\",\n                  \"width\": 1080,\n                  \"height\": 1920,\n                  \"avg_frame_rate\": \"30/1\",\n                  \"r_frame_rate\": \"30/1\",\n                  \"bit_rate\": \"2000000\",\n                  \"disposition\": {\n                    \"attached_pic\": 0\n                  }\n                },\n                {\n                  \"codec_type\": \"audio\",\n                  \"codec_name\": \"aac\",\n                  \"sample_rate\": \"44100\"\n                }\n              ],\n              \"format\": {\n                \"duration\": \"12.5\",\n                \"bit_rate\": \"2100000\",\n                \"format_name\": \"mov,mp4,m4a,3gp,3g2,mj2\"\n              }\n            },\n            \"media_spec\": {\n              \"path\": \"<PROFILE>/clip.mp4\",\n              \"platform\": \"x\",\n              \"ok\": true,\n              \"checks\": [\n                {\n                  \"name\": \"container\",\n                  \"status\": \"ok\",\n                  \"detail\": \".mp4 vs accepted .mp4, .mov\"\n                },\n                {\n                  \"name\": \"video_stream\",\n                  \"status\": \"ok\",\n                  \"detail\": \"real video track present\"\n                },\n                {\n                  \"name\": \"video_codec\",\n                  \"status\": \"ok\",\n                  \"detail\": \"h264 vs h264\"\n                },\n                {\n                  \"name\": \"pix_fmt\",\n                  \"status\": \"ok\",\n                  \"detail\": \"yuv420p vs yuv420p (X (Twitter) rejects others)\"\n                },\n                {\n                  \"name\": \"dimensions\",\n                  \"status\": \"ok\",\n                  \"detail\": \"1080x1920 (long edge 1920) vs max 1920 \\u2014 advisory: X (Twitter) re-encodes above its ceiling instead of rejecting the file\"\n                },\n                {\n                  \"name\": \"fps\",\n                  \"status\": \"ok\",\n                  \"detail\": \"30.0 vs cap 60\"\n                },\n                {\n                  \"name\": \"video_bitrate\",\n                  \"status\": \"ok\",\n                  \"detail\": \"2.00 Mbps vs ceiling 12 Mbps (+25%) \\u2014 advisory: X (Twitter) re-encodes above its ceiling instead of rejecting the file\"\n                },\n                {\n                  \"name\": \"audio_codec\",\n                  \"status\": \"ok\",\n                  \"detail\": \"aac vs aac\"\n                },\n                {\n                  \"name\": \"audio_rate\",\n                  \"status\": \"ok\",\n                  \"detail\": \"44100 Hz vs 44100 Hz target \\u2014 advisory only: X (Twitter) resamples audio, so the file is accepted\"\n                },\n                {\n                  \"name\": \"duration\",\n                  \"status\": \"ok\",\n                  \"detail\": \"12s vs cap 140s\"\n                },\n                {\n                  \"name\": \"file_size\",\n                  \"status\": \"ok\",\n                  \"detail\": \"0 MB vs cap 512 MB\"\n                },\n                {\n                  \"name\": \"loudness\",\n                  \"status\": \"warn\",\n                  \"detail\": \"-13.5 LUFS vs target -16.0 (\\u0394 +2.5 LU)\"\n                }\n              ],\n              \"probe\": {\n                \"streams\": [\n                  {\n                    \"codec_type\": \"video\",\n                    \"codec_name\": \"h264\",\n                    \"pix_fmt\": \"yuv420p\",\n                    \"width\": 1080,\n                    \"height\": 1920,\n                    \"avg_frame_rate\": \"30/1\",\n                    \"r_frame_rate\": \"30/1\",\n                    \"bit_rate\": \"2000000\",\n                    \"disposition\": {\n                      \"attached_pic\": 0\n                    }\n                  },\n                  {\n                    \"codec_type\": \"audio\",\n                    \"codec_name\": \"aac\",\n                    \"sample_rate\": \"44100\"\n                  }\n                ],\n                \"format\": {\n                  \"duration\": \"12.5\",\n                  \"bit_rate\": \"2100000\",\n                  \"format_name\": \"mov,mp4,m4a,3gp,3g2,mj2\"\n                }\n              }\n            },\n            \"duration_seconds\": 12.5,\n            \"aspect_ratio\": 0.5625,\n            \"transform\": {\n              \"platform\": \"x\",\n              \"action\": \"passthrough\",\n              \"reasons\": [\n                \"streams satisfy profile (h264/yuv420p 1080x1920 within x profile)\",\n                \"container .mp4 natively accepted\"\n              ],\n              \"remux_cmd\": null,\n              \"transcode_summary\": null,\n              \"loudness_target_lufs\": null,\n              \"loudness_normalized\": false,\n              \"probe_error\": null,\n              \"preserves_bytes\": true\n            },\n            \"warnings\": [\n              {\n                \"code\": \"MEDIA_SPEC_LOUDNESS\",\n                \"message\": \"-13.5 LUFS vs target -16.0 (\\u0394 +2.5 LU)\",\n                \"severity\": \"warning\",\n                \"media_path\": \"<PROFILE>/clip.mp4\"\n              }\n            ],\n            \"hard_blockers\": [],\n            \"ok\": true\n          }\n        ],\n        \"transform\": {\n          \"platform\": \"x\",\n          \"action\": \"passthrough\",\n          \"reasons\": [\n            \"streams satisfy profile (h264/yuv420p 1080x1920 within x profile)\",\n            \"container .mp4 natively accepted\"\n          ],\n          \"remux_cmd\": null,\n          \"transcode_summary\": null,\n          \"loudness_target_lufs\": null,\n          \"loudness_normalized\": false,\n          \"probe_error\": null,\n          \"preserves_bytes\": true\n        },\n        \"transforms\": [\n          {\n            \"platform\": \"x\",\n            \"action\": \"passthrough\",\n            \"reasons\": [\n              \"streams satisfy profile (h264/yuv420p 1080x1920 within x profile)\",\n              \"container .mp4 natively accepted\"\n            ],\n            \"remux_cmd\": null,\n            \"transcode_summary\": null,\n            \"loudness_target_lufs\": null,\n            \"loudness_normalized\": false,\n            \"probe_error\": null,\n            \"preserves_bytes\": true\n          }\n        ],\n        \"constraints\": {\n          \"duration\": {\n            \"observed_seconds\": 12.5,\n            \"max_seconds\": 140\n          },\n          \"aspect\": {\n            \"observed_ratio\": 0.5625,\n            \"constraint\": \"orientation-preserving; no fixed aspect ratio\",\n            \"max_long_edge\": 1920\n          },\n          \"size\": {\n            \"observed_bytes\": 64,\n            \"max_bytes\": 536870912\n          },\n          \"containers\": [\n            \".mp4\",\n            \".mov\"\n          ],\n          \"caption\": {\n            \"observed_characters\": 10,\n            \"max_characters\": 280\n          }\n        },\n        \"readiness\": {\n          \"enabled\": true,\n          \"auth\": {\n            \"ready\": false,\n            \"status\": \"missing\",\n            \"detail\": \"X cookie file is missing.\",\n            \"auth_mode\": \"cookies\"\n          },\n          \"quota\": {\n            \"ready\": true,\n            \"remaining\": {\n              \"daily\": 5,\n              \"hourly\": null\n            },\n            \"detail\": \"Quota available.\"\n          },\n          \"ready\": false\n        },\n        \"enabled\": true,\n        \"auth_ready\": false,\n        \"quota_ready\": true,\n        \"warnings\": [\n          {\n            \"code\": \"MEDIA_SPEC_LOUDNESS\",\n            \"message\": \"-13.5 LUFS vs target -16.0 (\\u0394 +2.5 LU)\",\n            \"severity\": \"warning\",\n            \"media_path\": \"<PROFILE>/clip.mp4\"\n          }\n        ],\n        \"hard_blockers\": [\n          {\n            \"code\": \"AUTH_NOT_READY\",\n            \"message\": \"X cookie file is missing.\",\n            \"severity\": \"blocker\",\n            \"media_path\": null\n          }\n        ],\n        \"ready\": false,\n        \"ok\": false\n      }\n    },\n    \"hard_blockers\": [\n      {\n        \"code\": \"AUTH_NOT_READY\",\n        \"message\": \"X cookie file is missing.\",\n        \"severity\": \"blocker\",\n        \"media_path\": null\n      }\n    ],\n    \"warnings\": [\n      {\n        \"code\": \"MEDIA_SPEC_LOUDNESS\",\n        \"message\": \"-13.5 LUFS vs target -16.0 (\\u0394 +2.5 LU)\",\n        \"severity\": \"warning\",\n        \"media_path\": \"<PROFILE>/clip.mp4\"\n      }\n    ],\n    \"request_blockers\": [],\n    \"error\": {\n      \"code\": \"AUTH_NOT_READY\",\n      \"message\": \"X cookie file is missing.\"\n    }\n  },\n  \"route_plan\": {\n    \"content_type\": \"video\",\n    \"source\": \"explicit\",\n    \"ready\": true,\n    \"ok\": true,\n    \"posting_destinations\": [\n      \"x\"\n    ],\n    \"skipped_unconnected\": [],\n    \"unsupported_format\": [],\n    \"failed\": [],\n    \"destinations\": [\n      {\n        \"platform\": \"x\",\n        \"state\": \"posted\",\n        \"will_post\": true,\n        \"is_failure\": false,\n        \"reason\": \"will publish\",\n        \"content_type\": \"video\",\n        \"connected\": true,\n        \"connect_command\": null,\n        \"envelope\": {\n          \"platform\": \"x\",\n          \"display_name\": \"X\",\n          \"publishing\": true,\n          \"content_types\": {\n            \"implemented\": [\n              \"carousel\",\n              \"image\",\n              \"text\",\n              \"video\"\n            ],\n            \"declared\": [\n              \"carousel\",\n              \"image\",\n              \"text\",\n              \"video\"\n            ]\n          },\n          \"caption\": {\n            \"max_characters\": 280\n          },\n          \"media_transport\": \"local_upload\",\n          \"media_transport_requirement\": null,\n          \"video\": {\n            \"max_duration_seconds\": 140,\n            \"containers\": [\n              \".mp4\",\n              \".mov\"\n            ],\n            \"video_codec\": \"h264\",\n            \"pix_fmt\": \"yuv420p\",\n            \"max_bytes\": 536870912,\n            \"max_long_edge\": 1920,\n            \"fps_cap\": 60,\n            \"audio_codec\": \"aac\"\n          },\n          \"image\": {\n            \"containers\": [\n              \".jpg\",\n              \".jpeg\",\n              \".png\",\n              \".webp\"\n            ],\n            \"max_bytes\": 5242880,\n            \"aspect_min\": 0.3333333333333333,\n            \"aspect_max\": 3.0\n          }\n        },\n        \"caption\": \"hello clip\",\n        \"caption_length\": 10,\n        \"constraints\": {\n          \"duration\": {\n            \"observed_seconds\": 12.5,\n            \"max_seconds\": 140\n          },\n          \"aspect\": {\n            \"observed_ratio\": 0.5625,\n            \"constraint\": \"orientation-preserving; no fixed aspect ratio\",\n            \"max_long_edge\": 1920\n          },\n          \"size\": {\n            \"observed_bytes\": 64,\n            \"max_bytes\": 536870912\n          },\n          \"containers\": [\n            \".mp4\",\n            \".mov\"\n          ],\n          \"caption\": {\n            \"observed_characters\": 10,\n            \"max_characters\": 280\n          }\n        },\n        \"blockers\": [],\n        \"warnings\": [\n          {\n            \"code\": \"AUTH_NOT_READY\",\n            \"message\": \"X cookie file is missing.\"\n          },\n          {\n            \"code\": \"UNOFFICIAL_WEB_CLIENT\",\n            \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"\n          }\n        ],\n        \"transform\": null,\n        \"transforms\": [],\n        \"visibility\": null\n      }\n    ],\n    \"errors\": [],\n    \"request_blockers\": [],\n    \"error\": null,\n    \"network_calls\": false\n  },\n  \"error\": {\n    \"code\": \"AUTH_NOT_READY\",\n    \"message\": \"X cookie file is missing.\"\n  },\n  \"network_calls\": false\n}"
+        },
+        {
+          "id": 602,
+          "method": "tools/call",
+          "tool": "xpst_post",
+          "arguments": {
+            "dry_run": true,
+            "caption": "nothing to post"
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"ok\": false,\n  \"blockers\": [\n    \"Provide \\\"video_path\\\" (a file to post), \\\"text\\\" (a text post), or \\\"content_type\\\" (what this post is, e.g. \\\"text\\\").\"\n  ],\n  \"network_calls\": false\n}"
+        }
+      ]
+    },
+    {
       "name": "auth_status",
       "env": {
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",

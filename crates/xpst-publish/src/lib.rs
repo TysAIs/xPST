@@ -1,0 +1,46 @@
+//! The publish composition root: one request → the ported decisions → the
+//! pipeline's plan/confirm.
+//!
+//! Parity targets: `src/xpst/cli.py::post` (the `--dry-run` branch) and
+//! `src/xpst/mcp/server.py::_handle_post` (the `dry_run` branch).
+//!
+//! Why this crate exists (`docs/technical/rust-provider-integration-design.md`
+//! §5.1): `xpst-cli` depends on `xpst-mcp`, so anything both surfaces need must
+//! live **below** both of them, and `xpst-surface` must stay the pure
+//! payload-builder crate. The composition — a request turned into the ported
+//! decisions and then into the pipeline's `plan`/`confirm` — is neither a
+//! payload nor a CLI concern, so it gets its own crate.
+//!
+//! **Nothing here publishes.** Tranche 4 stops before any adapter: the crate
+//! depends on `xpst-pipeline` for the plan → confirm → publish loop but
+//! registers no [`xpst_pipeline::provider::DestinationPublisher`], so a
+//! `publish` call would answer `NoPublisher` rather than reach a platform. The
+//! dry run calls `plan` and `confirm` only, and the gate it hands the pipeline
+//! is never consulted (a test pins that).
+//!
+//! **Reuse, never re-derive.** Every decision in the document comes from the
+//! crate that already owns it and is already byte-compared against the Python
+//! engine:
+//!
+//! * the route plan and the per-destination ingest verdict — `xpst-core`'s
+//!   `preflight` assembly, driven by `xpst-surface::preflight::Host` (config,
+//!   credential store, quota ledger, ffprobe, ban-risk registry);
+//! * the content verdict — `xpst-surface::content_request`;
+//! * the visibility grid — `xpst-core::visibility`;
+//! * the posting window — [`window`], a port of `xpst.anti_bot`'s
+//!   `should_post_now` / `next_posting_time`.
+//!
+//! A second implementation of any of them is the defect this crate exists to
+//! avoid, so the modules here only *compose*.
+
+#![forbid(unsafe_code)]
+
+pub mod compose;
+pub mod dry_run;
+pub mod request;
+pub mod window;
+
+pub use compose::{Composition, ConfirmedSummary, DryRunGate};
+pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
+pub use request::{CliArguments, PostRequest, UsageError};
+pub use window::{deferral_note, DeferralNote, PostingWindow};

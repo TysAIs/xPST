@@ -11,7 +11,7 @@
     "PYTHONHASHSEED": "0"
   },
   "note": "Captured by running the shipped Python CLI against scratch profiles. `environment` is the block both engines are run under (a scenario's `env` overrides it); scheduled_time values carry an explicit offset plus a timezone field so the local rendering is machine-independent, and an entry without one renders in the pinned TZ; snapshot modified_at is stripped and its epoch recorded instead.",
-  "scenario_count": 265,
+  "scenario_count": 279,
   "scenarios": [
     {
       "name": "status_empty_profile",
@@ -12308,6 +12308,243 @@
       "compare": "stdout",
       "exit_code": 0,
       "stdout": "{\"content_type\": \"text\", \"source\": \"explicit\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"\", \"caption_length\": 0, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 0, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"QUOTA_NOT_READY\", \"message\": \"Quota exhausted: {'daily': 0, 'hourly': None}.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}\n"
+    },
+    {
+      "name": "post_dry_run_text_fresh_profile",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello world"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello world\", \"text\": \"hello world\", \"captions\": {\"x\": \"hello world\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello world\", \"caption_length\": 11, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 11, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_no_destinations",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "stdout",
+      "exit_code": 2,
+      "stdout": "{\"ok\": false, \"error\": {\"code\": \"NO_CONNECTED_ACCOUNTS\", \"message\": \"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\", \"hint\": \"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\"}, \"status\": \"refused\", \"blockers\": [\"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\"], \"exit_code\": 2}\n"
+    },
+    {
+      "name": "post_dry_run_media_probed",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--video",
+        "PROFILE/clip.mp4",
+        "--caption",
+        "hello clip"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: true\n    auth_mode: cookies\n    cookies_file: PROFILE/credentials/x_cookies.json\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "credentials/x_cookies.json": "{}",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "clip.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"
+      },
+      "executable": [
+        "bin/ffprobe"
+      ],
+      "stdout": "{\"dry_run\": true, \"video\": \"<PROFILE>/clip.mp4\", \"caption\": \"hello clip\", \"text\": \"hello clip\", \"captions\": {\"x\": \"hello clip\"}, \"carousel\": false, \"items\": 1, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"video\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"video\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello clip\", \"caption_length\": 10, \"constraints\": {\"duration\": {\"observed_seconds\": 12.5, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": 0.5625, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": 64, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 10, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"video\", \"effective_content_type\": \"video\", \"route\": \"video\", \"content\": {\"content_type\": null, \"effective_content_type\": \"video\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"video\"}, \"ready\": true, \"blockers\": []}\n"
+    },
+    {
+      "name": "post_dry_run_caption_too_long",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"text\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"captions\": {\"x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": false, \"ok\": false, \"posting_destinations\": [], \"skipped_unconnected\": [], \"unsupported_format\": [\"x\"], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"unsupported_format\", \"will_post\": false, \"is_failure\": false, \"reason\": \"x accepts 280 characters and this caption is 300; xPST refuses rather than truncates. Shorten it to 280 characters or use --caption-for x=<text>. Envelope \u2014 x: video \u2264140s, MP4/MOV, h264, \u2264512 MB, caption \u2264280 chars. Envelope \u2014 x: video \u2264140s, MP4/MOV, h264, \u2264512 MB, caption \u2264280 chars.\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"caption_length\": 300, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 300, \"max_characters\": 280}}, \"blockers\": [{\"code\": \"CAPTION_TOO_LONG\", \"message\": \"Caption is 300 characters; x allows 280.\"}], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": false, \"blockers\": [\"x accepts at most 280 characters per post; this one has 300. xPST will not truncate it \u2014 shorten the text, or give x its own shorter text with a per-destination override.\"], \"warnings\": [], \"content_issues\": [{\"code\": \"content_type.text_too_long\", \"message\": \"x accepts at most 280 characters per post; this one has 300. xPST will not truncate it \u2014 shorten the text, or give x its own shorter text with a per-destination override.\", \"severity\": \"error\", \"platform\": \"x\"}], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"x accepts at most 280 characters per post; this one has 300. xPST will not truncate it \u2014 shorten the text, or give x its own shorter text with a per-destination override.\", \"X cookie file is missing.\", \"Caption is 300 characters; x allows 280.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_visibility_refused",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--visibility",
+        "private",
+        "--platforms",
+        "tiktok"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"tiktok\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"tiktok\"], \"target_source\": \"explicit\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"explicit\", \"ready\": false, \"ok\": false, \"posting_destinations\": [], \"skipped_unconnected\": [], \"unsupported_format\": [\"tiktok\"], \"failed\": [], \"destinations\": [{\"platform\": \"tiktok\", \"state\": \"unsupported_format\", \"will_post\": false, \"is_failure\": false, \"reason\": \"tiktok cannot publish text posts (supports: video). Envelope \u2014 tiktok: video \u2264600s, MP4/MOV, h264, \u22641.0 GB, caption \u22642200 chars.\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"tiktok\", \"display_name\": \"TikTok\", \"publishing\": true, \"content_types\": {\"implemented\": [\"video\"], \"declared\": [\"video\"]}, \"caption\": {\"max_characters\": 2200}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 600, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 1073741824, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": null}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 600}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 1073741824}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 2200}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"TikTok access token is missing.\"}], \"transform\": null, \"transforms\": [], \"visibility\": {\"requested\": \"private\", \"level\": \"SELF_ONLY\", \"honoured\": true, \"route\": \"api\", \"enforced\": \"refuse\", \"note\": null}}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"private\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": false, \"blockers\": [\"tiktok does not support text posts. Supported content types for tiktok: video.\"], \"warnings\": [], \"content_issues\": [{\"code\": \"content_type.unsupported\", \"message\": \"tiktok does not support text posts. Supported content types for tiktok: video.\", \"severity\": \"error\", \"platform\": \"tiktok\"}], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"tiktok does not support text posts. Supported content types for tiktok: video.\", \"TikTok access token is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_visibility_advisory",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--visibility",
+        "private"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"VISIBILITY_UNSUPPORTED\", \"message\": \"x cannot honour --visibility private: it has no per-post private/unlisted mode on any route, so the post is PUBLIC there. The post is PUBLIC there.\"}, {\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": {\"requested\": \"private\", \"level\": null, \"honoured\": false, \"route\": \"api\", \"enforced\": \"advise\", \"note\": \"it has no per-post private/unlisted mode on any route, so the post is PUBLIC there\"}}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"private\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"], \"visibility_warnings\": [\"x cannot honour --visibility private: there is no per-post private mode there, so this post is PUBLIC on that destination. No destination in this request honours the flag.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_inside_window",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "TZ": "Etc/GMT-14"
+      },
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"], \"deferral\": {\"deferred_would_apply\": true, \"reason\": \"outside_anti_bot_window\", \"message\": \"Outside the posting window (8am-11pm): a real run would queue this post to the schedule store instead of posting now (use --now to force).\"}}\n"
+    },
+    {
+      "name": "post_dry_run_paused",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "XPST_POSTING_PAUSED": "1"
+      },
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_now_flag",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--now"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_nothing_to_post",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "text",
+      "exit_code": 2,
+      "allow_nonzero": true,
+      "stdout": "",
+      "stderr": "Usage: xpst post [OPTIONS]\nTry 'xpst post --help' for help.\n\nError: Provide --video (a file to post), --text (a text post), or --content-type (what this post is, e.g. --content-type text).\n"
+    },
+    {
+      "name": "post_dry_run_shorts_and_long",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--shorts",
+        "--long"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "text",
+      "exit_code": 2,
+      "allow_nonzero": true,
+      "stdout": "",
+      "stderr": "Usage: xpst post [OPTIONS]\nTry 'xpst post --help' for help.\n\nError: --shorts and --long are mutually exclusive; pick one.\n"
+    },
+    {
+      "name": "post_dry_run_caption_for",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--caption-for",
+        "x=short copy"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"short copy\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"format_route\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"format_route\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"short copy\", \"caption_length\": 10, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 10, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {\"x\": {\"text\": \"short copy\", \"content_type\": null}}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_all",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--all"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"x\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"x\"], \"target_source\": \"all\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"all\", \"ready\": true, \"ok\": true, \"posting_destinations\": [\"x\"], \"skipped_unconnected\": [], \"unsupported_format\": [], \"failed\": [], \"destinations\": [{\"platform\": \"x\", \"state\": \"posted\", \"will_post\": true, \"is_failure\": false, \"reason\": \"will publish\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"x\", \"display_name\": \"X\", \"publishing\": true, \"content_types\": {\"implemented\": [\"carousel\", \"image\", \"text\", \"video\"], \"declared\": [\"carousel\", \"image\", \"text\", \"video\"]}, \"caption\": {\"max_characters\": 280}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 140, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 536870912, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": {\"containers\": [\".jpg\", \".jpeg\", \".png\", \".webp\"], \"max_bytes\": 5242880, \"aspect_min\": 0.3333333333333333, \"aspect_max\": 3.0}}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 140}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 536870912}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": 280}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"X cookie file is missing.\"}, {\"code\": \"UNOFFICIAL_WEB_CLIENT\", \"message\": \"X is on its unofficial auth path (auth_mode: 'cookies', ban_risk: unofficial_web_client): twikit replays the logged-in web session: X rate-limits and can suspend automated clients that use it at volume. The ban-safe path is X API v2 (auth_mode: 'api_v2'); it needs X API v2 access (free tier: 17 posts/day). Switch with 'xpst connect x'. Nothing has recorded that the operator accepted this risk.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": true, \"blockers\": [], \"warnings\": [], \"content_issues\": [], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"X cookie file is missing.\"]}\n"
+    },
+    {
+      "name": "post_dry_run_text_to_youtube",
+      "argv": [
+        "post",
+        "--dry-run",
+        "--json",
+        "--text",
+        "hello",
+        "--platforms",
+        "youtube"
+      ],
+      "seed": {},
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"dry_run\": true, \"video\": null, \"caption\": \"hello\", \"text\": \"hello\", \"captions\": {\"youtube\": \"hello\"}, \"carousel\": false, \"items\": 0, \"targets\": [\"youtube\"], \"target_source\": \"explicit\", \"route_plan\": {\"content_type\": \"text\", \"source\": \"explicit\", \"ready\": false, \"ok\": false, \"posting_destinations\": [], \"skipped_unconnected\": [], \"unsupported_format\": [\"youtube\"], \"failed\": [], \"destinations\": [{\"platform\": \"youtube\", \"state\": \"unsupported_format\", \"will_post\": false, \"is_failure\": false, \"reason\": \"youtube cannot publish text posts (supports: video). Envelope \u2014 youtube: video \u226443200s, MP4/MOV, h264, \u2264256 GB.\", \"content_type\": \"text\", \"connected\": true, \"connect_command\": null, \"envelope\": {\"platform\": \"youtube\", \"display_name\": \"YouTube\", \"publishing\": true, \"content_types\": {\"implemented\": [\"video\"], \"declared\": [\"video\"]}, \"caption\": {\"max_characters\": null}, \"media_transport\": \"local_upload\", \"media_transport_requirement\": null, \"video\": {\"max_duration_seconds\": 43200, \"containers\": [\".mp4\", \".mov\"], \"video_codec\": \"h264\", \"pix_fmt\": \"yuv420p\", \"max_bytes\": 274877906944, \"max_long_edge\": 1920, \"fps_cap\": 60, \"audio_codec\": \"aac\"}, \"image\": null}, \"caption\": \"hello\", \"caption_length\": 5, \"constraints\": {\"duration\": {\"observed_seconds\": null, \"max_seconds\": 43200}, \"aspect\": {\"observed_ratio\": null, \"constraint\": \"orientation-preserving; no fixed aspect ratio\", \"max_long_edge\": 1920}, \"size\": {\"observed_bytes\": null, \"max_bytes\": 274877906944}, \"containers\": [\".mp4\", \".mov\"], \"caption\": {\"observed_characters\": 5, \"max_characters\": null}}, \"blockers\": [], \"warnings\": [{\"code\": \"AUTH_NOT_READY\", \"message\": \"YouTube OAuth token file is missing.\"}], \"transform\": null, \"transforms\": [], \"visibility\": null}], \"errors\": [], \"request_blockers\": [], \"error\": null, \"network_calls\": false}, \"visibility\": \"public\", \"video_mode\": null, \"content_type\": \"text\", \"effective_content_type\": \"text\", \"route\": \"text\", \"content\": {\"content_type\": \"text\", \"effective_content_type\": \"text\", \"ok\": false, \"blockers\": [\"youtube does not support text posts. Supported content types for youtube: video.\"], \"warnings\": [], \"content_issues\": [{\"code\": \"content_type.unsupported\", \"message\": \"youtube does not support text posts. Supported content types for youtube: video.\", \"severity\": \"error\", \"platform\": \"youtube\"}], \"overrides\": {}, \"route\": \"text\"}, \"ready\": false, \"blockers\": [\"youtube does not support text posts. Supported content types for youtube: video.\", \"YouTube OAuth token file is missing.\"]}\n"
     },
     {
       "name": "verify_media_pristine",

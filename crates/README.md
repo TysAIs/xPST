@@ -24,7 +24,7 @@ questions and refuses everything else with
 | `xpst failures list` | The dead-letter queue: status (`open`/`resolved`), age, count and the platform's error. |
 | `xpst auth status` | The live authentication report: the credential store's keys, the canonical per-provider table with its truthful badge, quota remaining and the forward-looking credential watchdog. The verdicts come from one read-only identity request per platform (no retries, no token refresh); a disabled provider that still holds a credential is probed read-only and reported in the watchdog's `disabled_but_dead` bucket. |
 
-Everything else — 16 of the 88 leaf commands — parses its arguments exactly as the
+Everything else — 15 of the 88 leaf commands — parses its arguments exactly as the
 Python CLI does and then exits `1` with the message above. Argument errors (missing
 required option, unknown flag) are exit `2`, matching Click. The 14 group containers
 (`analytics`, `byo`, `chat`, `config`, `failures`, `generate`, `kb`, `mcp`, `media`,

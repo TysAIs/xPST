@@ -133,6 +133,29 @@ YTDLP_STUB = "#!/bin/sh\necho \"2026.01.01\"\n"
 # document makes every media row a property of the fixture instead of of the
 # host's codecs; the numbers are chosen so the file is compliant everywhere
 # (h264/yuv420p 1080x1920, 12.5 s, 2 Mbps, AAC 44.1 kHz).
+#: A profile with every account disabled: `post --dry-run` resolves no
+#: destination and refuses with the canonical NO_CONNECTED_ACCOUNTS error.
+NOTHING_CONNECTED_CONFIG = (
+    "version: 4\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: One connected destination (X, cookie mode) so a media post resolves to a
+#: single target and the ingest verdict is the document's subject.
+POST_ONE_DESTINATION_CONFIG = (
+    "version: 4\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: true\n    auth_mode: cookies\n"
+    "    cookies_file: PROFILE/credentials/x_cookies.json\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
 FFPROBE_STUB = (
     "#!/bin/sh\n"
     "cat <<'JSON'\n"
@@ -3253,6 +3276,185 @@ SCENARIOS = [
         },
         "compare": "stdout",
     },
+    # ── post --dry-run ─────────────────────────────────────────────────────
+    # The dry run is the first surface that composes the ported decisions into
+    # the pipeline's plan/confirm, so these rows are the behaviour proof: the
+    # document is byte-compared, not just its shape. `TZ` is pinned to a zone
+    # where the posting window is CLOSED at capture time (the harness pins UTC,
+    # and the window is 8:00-23:00 local), so the `deferral` key is exercised
+    # rather than skipped — `post_dry_run_inside_window` overrides it to prove
+    # the other branch.
+    {
+        # A fresh profile: one destination (X, the format route's default for a
+        # text post), no credential, so the plan is not ready and the blocker is
+        # the missing cookie file.
+        "name": "post_dry_run_text_fresh_profile",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello world"],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # A profile with NO destinations: every account disabled. The command
+        # refuses with the canonical NO_CONNECTED_ACCOUNTS error and exits 2.
+        "name": "post_dry_run_no_destinations",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello"],
+        "seed": {"config.yaml": NOTHING_CONNECTED_CONFIG},
+        "compare": "stdout",
+    },
+    {
+        # One destination and a real media file: the ingest verdict is probed
+        # through the ffprobe stub, so the envelope, the constraints and the
+        # media checks are all in the document.
+        "name": "post_dry_run_media_probed",
+        "argv": [
+            "post",
+            "--dry-run",
+            "--json",
+            "--video",
+            "PROFILE/clip.mp4",
+            "--caption",
+            "hello clip",
+        ],
+        "seed": {
+            "config.yaml": POST_ONE_DESTINATION_CONFIG,
+            "credentials/x_cookies.json": "{}",
+            "bin/ffprobe": FFPROBE_STUB,
+            "clip.mp4": "x" * 64,
+        },
+        "executable": ["bin/ffprobe"],
+        "env": {"XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"},
+        "compare": "stdout",
+    },
+    {
+        # A destination whose preflight BLOCKS: the caption is past X's 280
+        # characters, so the content verdict refuses it and the command exits 1.
+        "name": "post_dry_run_caption_too_long",
+        "argv": ["post", "--dry-run", "--json", "--text", "a" * 300],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # A requested visibility the destination's route cannot honour is a
+        # REFUSAL, not a silent public post: TikTok's browser flow has no
+        # privacy control, so the plan carries `refused_visibility` and the
+        # command exits 1.
+        "name": "post_dry_run_visibility_refused",
+        "argv": [
+            "post",
+            "--dry-run",
+            "--json",
+            "--text",
+            "hello",
+            "--visibility",
+            "private",
+            "--platforms",
+            "tiktok",
+        ],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # A requested visibility X cannot honour is an ADVISORY (X has no
+        # per-post private mode at any layer), so the post still plans and the
+        # document carries `visibility_warnings`.
+        "name": "post_dry_run_visibility_advisory",
+        "argv": [
+            "post",
+            "--dry-run",
+            "--json",
+            "--text",
+            "hello",
+            "--visibility",
+            "private",
+        ],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # Inside the posting window there is no deferral note at all. The zone
+        # is chosen so the local hour is inside 8:00-23:00 whatever the UTC
+        # clock says at capture time: `Etc/GMT-14` is UTC+14, so a UTC hour of
+        # 9..22 lands inside the window and 0..8 / 23 lands at 14..22 / 13.
+        "name": "post_dry_run_inside_window",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello"],
+        "seed": {},
+        "env": {"TZ": "Etc/GMT-14"},
+        "compare": "stdout",
+    },
+    {
+        # A paused deployment REFUSES instead of queueing, and the note says so.
+        "name": "post_dry_run_paused",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello"],
+        "seed": {},
+        "env": {"XPST_POSTING_PAUSED": "1"},
+        "compare": "stdout",
+    },
+    {
+        # `--now` suppresses the deferral note entirely.
+        "name": "post_dry_run_now_flag",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello", "--now"],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # A malformed invocation is Click's usage error: exit 2, empty stdout,
+        # the three-line sentence on stderr.
+        # The config is seeded so the first-run `Created default config at …`
+        # INFO line (which Rich wraps mid-path at COLUMNS=80) does not land in
+        # the compared stderr; the usage error is the subject.
+        "name": "post_dry_run_nothing_to_post",
+        "argv": ["post", "--dry-run", "--json"],
+        "seed": {"config.yaml": NOTHING_CONNECTED_CONFIG},
+        "compare": "text",
+        "allow_nonzero": True,
+    },
+    {
+        # `--shorts` and `--long` are mutually exclusive.
+        "name": "post_dry_run_shorts_and_long",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello", "--shorts", "--long"],
+        "seed": {"config.yaml": NOTHING_CONNECTED_CONFIG},
+        "compare": "text",
+        "allow_nonzero": True,
+    },
+    {
+        # A per-destination caption rides the request, so the copy that is
+        # validated is the copy that is sent.
+        "name": "post_dry_run_caption_for",
+        "argv": [
+            "post",
+            "--dry-run",
+            "--json",
+            "--text",
+            "hello",
+            "--caption-for",
+            "x=short copy",
+        ],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # `--all` is explicit, and the plan reports `target_source: all`.
+        "name": "post_dry_run_all",
+        "argv": ["post", "--dry-run", "--json", "--text", "hello", "--all"],
+        "seed": {},
+        "compare": "stdout",
+    },
+    {
+        # A content type the destination cannot publish is refused before
+        # anything is uploaded.
+        "name": "post_dry_run_text_to_youtube",
+        "argv": [
+            "post",
+            "--dry-run",
+            "--json",
+            "--text",
+            "hello",
+            "--platforms",
+            "youtube",
+        ],
+        "seed": {},
+        "compare": "stdout",
+    },
     # ── verify-media ───────────────────────────────────────────────────────
     {
         # `-p all` is the enabled destinations (youtube/x/instagram/tiktok on a
@@ -5319,6 +5521,10 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
                 prefix,
             ),
             "stderr": stderr,
+            # The profile path is normalized here too: a first-run command
+            # prints `Created default config at <profile>/config.yaml` on
+            # stderr, and a `text` row compares stderr — an unnormalized path
+            # would pin this run's temp dir.
             "stderr_normalized": normalize(stderr, profile, scenario.get("mask")),
             "present": present,
             "archives": archives,
@@ -5364,6 +5570,18 @@ def providers_summary(payload: dict) -> dict:
             )
         },
     }
+
+
+def program_name(text: str) -> str:
+    """`python -m xpst` → `xpst`: the standing usage-error divergence.
+
+    Click prints the invocation it was given, so the Python engine's usage
+    errors say `Usage: python -m xpst post [OPTIONS]` while the Rust binary says
+    `Usage: xpst post [OPTIONS]`. The program name is the only difference, and
+    it is recorded in the ledger; normalising it keeps every other byte of the
+    sentence compared.
+    """
+    return text.replace("python -m xpst", "xpst")
 
 
 def run_scenario(scenario: dict, python: str) -> dict:
@@ -5452,8 +5670,13 @@ def run_scenario(scenario: dict, python: str) -> dict:
     if scenario["compare"] == "text":
         # The config-error path is Rich text on stdout plus a RichHandler block
         # on stderr, even under `--json`; both are the expectation.
-        record["stdout"] = observed["stdout_normalized"]
-        record["stderr"] = observed["stderr_normalized"]
+        #
+        # The program name is the ledger's standing usage-error divergence: the
+        # Rust binary is `xpst` where Click prints `python -m xpst`. Normalising
+        # it here (and in `local_surface.rs`) keeps the rest of the sentence a
+        # byte comparison instead of a substring match.
+        record["stdout"] = program_name(observed["stdout_normalized"])
+        record["stderr"] = program_name(observed["stderr_normalized"])
         if scenario.get("normalize_clock"):
             record["normalize_clock"] = True
         if scenario.get("expect_backup"):

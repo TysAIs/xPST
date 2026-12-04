@@ -301,6 +301,7 @@ fn the_ported_surface_is_exactly_the_read_only_network_free_set() {
             "xpst_followers",
             "xpst_generate_ideas",
             "xpst_health",
+            "xpst_post",
             "xpst_preflight",
             "xpst_providers",
             "xpst_publish_job",

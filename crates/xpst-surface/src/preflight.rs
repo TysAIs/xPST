@@ -620,6 +620,15 @@ impl PreflightHost for Host<'_> {
             publish_mode: self.view.python_text("tiktok", "publish_mode"),
         })
     }
+
+    fn posting_paused(&self) -> bool {
+        // `bool(getattr(config.schedule, "posting_paused", False))`, with
+        // `DEFAULT_CONFIG`'s `false` for a file that omits the section.
+        self.view
+            .section("schedule")
+            .and_then(|section| section.get("posting_paused"))
+            .is_some_and(config_view::truthy)
+    }
 }
 
 impl QuotaRow {
