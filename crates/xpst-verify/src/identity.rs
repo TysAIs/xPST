@@ -1160,18 +1160,25 @@ fn x_api_v2_outcome(attempt: &Attempt, url: &str, auth_mode: &str) -> IdentityPr
         }
         Attempt::Status { code, body } => {
             // `raise_for_status()`: httpx's own sentence, which names the URL
-            // and the MDN page for the status.
+            // and the MDN page for the status. `check_health()` then wraps it
+            // in `truncate_error()`, so a long URL is cut on a word boundary
+            // with the shipped `… [+N chars]` marker — the same bound the
+            // Graph and Bluesky paths already apply.
             let phrase = http_reason_phrase(*code);
             let text = format!(
                 "Client error '{code} {phrase}' for url '{url}'\nFor more information check: \
                  https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/{code}"
             );
             let _ = body;
-            rejected_x(&format!("X API v2 health check failed: {text}"))
+            rejected_x(&format!(
+                "X API v2 health check failed: {}",
+                truncate_error(&text)
+            ))
         }
-        Attempt::Transport { detail } => {
-            rejected_x(&format!("X API v2 health check failed: {detail}"))
-        }
+        Attempt::Transport { detail } => rejected_x(&format!(
+            "X API v2 health check failed: {}",
+            truncate_error(detail)
+        )),
         Attempt::Timeout { millis } => rejected_x(&format!(
             "X API v2 health check failed: no reply within {millis} ms"
         )),
@@ -1517,6 +1524,50 @@ mod tests {
                 ("probe", &Json::String("api_v2".to_string())),
             ]
         );
+    }
+
+    /// `check_health()` wraps the exception text in `truncate_error()`, so a
+    /// long URL is cut on a word boundary with the shipped `… [+N chars]`
+    /// marker. Without the bound the Rust sentence would carry the whole URL
+    /// where Python carries the head plus the marker — the same class of
+    /// divergence as an invented `details` block.
+    #[test]
+    fn a_long_x_api_v2_failure_is_truncated_like_the_shipped_engine() {
+        let mut facts = input();
+        facts.auth_mode = "api_v2".to_string();
+        facts.bearer_token = Some("token-value".to_string());
+        // A URL long enough that httpx's `HTTPStatusError` text exceeds 600
+        // characters, which is `truncate_error()`'s default limit.
+        let long = format!("http://127.0.0.1:1/{}", "segment/".repeat(90));
+        let transport = Scripted::new(vec![Attempt::Status {
+            code: 401,
+            body: r#"{"title":"Unauthorized"}"#.to_string(),
+        }]);
+        let probe = run(
+            IdentityPlan::Call {
+                request: Request::bearer(
+                    crate::platform::Platform::X,
+                    long.clone(),
+                    Secret::new("token-value"),
+                ),
+                refreshable: false,
+                auth_mode: "api_v2".to_string(),
+                kind: CallKind::XApiV2,
+                disabled: false,
+            },
+            &transport,
+        );
+        let error = probe.error().expect("a failure sentence");
+        assert!(
+            error.ends_with(" chars]"),
+            "the shipped marker is missing: {error}"
+        );
+        assert!(
+            error.chars().count() < 700,
+            "the sentence was not bounded: {} chars",
+            error.chars().count()
+        );
+        assert!(!error.contains(&long), "the whole URL survived the bound");
     }
 
     /// A 2xx with `data.id` is authenticated and carries the four shipped

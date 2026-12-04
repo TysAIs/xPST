@@ -552,7 +552,7 @@ pub const DEVIATIONS: &[&str] = &[
      state, the watchdog buckets and the summary line are byte-compared), every other `auth_status` \
      row sets the variable so it pins a live verdict, and \
      `crates/xpst-cli/tests/auth_status_gate.rs` pins the gate against the real binary — the byte \
-     harness alone cannot, because it masks exactly the fields the gate changes. Ten \
+     harness alone cannot, because it masks exactly the fields the gate changes. Eleven \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \
@@ -643,7 +643,12 @@ pub const DEVIATIONS: &[&str] = &[
      `a_self_hosted_pds_is_probed_at_its_own_host`, \
      `the_service_base_is_normalised_like_the_shipped_engine` and \
      `every_bluesky_failure_carries_the_auth_mode_detail` in `crates/xpst-verify/src/identity.rs`, \
-     and by the `auth_status_bluesky_self_hosted_pds` fixture row.",
+     and by the `auth_status_bluesky_self_hosted_pds` fixture row. (11) The X API v2 failure \
+     sentence is bounded by `truncate_error()` exactly as the shipped `check_health()` bounds it: \
+     httpx's `HTTPStatusError` text names the URL, so a long one is cut on a word boundary and \
+     carries the shipped `… [+N chars]` marker. Pinned by \
+     `a_long_x_api_v2_failure_is_truncated_like_the_shipped_engine` in \
+     `crates/xpst-verify/src/identity.rs`.",
     "`wizard`'s interactive executor (`run_wizard()`, which opens a browser and runs live health \
      checks) is not ported. `--json` and a non-TTY stdin — the agent contract, and the only path \
      the harness exercises — are byte-identical; an interactive terminal gets the transaction \
