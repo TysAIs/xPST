@@ -234,6 +234,7 @@ fn run(
     env: &[(String, String)],
     config_dir: &std::path::Path,
     cwd: Option<&Path>,
+    row_clock: Option<&str>,
 ) -> (i32, String, String) {
     let mut command = Command::new(binary);
     command.args(argv).env("XPST_CONFIG_DIR", config_dir);
@@ -261,6 +262,13 @@ fn run(
             name,
             value.replace("PROFILE", &profile.path().display().to_string()),
         );
+    }
+    // A `window_clock` row pins both engines' clocks to the instant it was
+    // captured at (`XPST_NOW_MS`, milliseconds since the epoch). Without it the
+    // posting window is read off the runner's wall clock and the `deferral`
+    // key's presence drifts with the hour — the defect this pin exists for.
+    if let Some(instant) = row_clock {
+        command.env("XPST_NOW_MS", instant);
     }
     let output = command.output().expect("the rust binary runs");
     (
@@ -978,8 +986,16 @@ fn every_recorded_scenario_matches_the_python_engine() {
             .get("cwd")
             .and_then(Value::as_str)
             .map(|_| profile.path().to_path_buf());
-        let (code, stdout, stderr) =
-            run(binary(), &profile, &argv, &env, &config_dir, cwd.as_deref());
+        let row_clock = row.get("window_clock").and_then(Value::as_str);
+        let (code, stdout, stderr) = run(
+            binary(),
+            &profile,
+            &argv,
+            &env,
+            &config_dir,
+            cwd.as_deref(),
+            row_clock,
+        );
         let compare = row["compare"].as_str().expect("compare mode");
 
         match compare {
@@ -1131,6 +1147,7 @@ fn a_fresh_profile_is_created_with_the_same_config_the_python_engine_writes() {
         &[],
         profile.path(),
         None,
+        None,
     );
     assert_eq!(code, 0, "status must not fail on a fresh profile: {stderr}");
     let written = std::fs::read_to_string(profile.path().join("config.yaml"))
@@ -1179,6 +1196,7 @@ fn schedule_list_never_writes_into_the_profile() {
         ],
         &[],
         profile.path(),
+        None,
         None,
     );
     assert_eq!(code, 0, "{stderr}");

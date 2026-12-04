@@ -19,6 +19,7 @@ Usage:
 """
 
 import hashlib
+import os
 import random
 import time
 from datetime import datetime, timedelta, timezone
@@ -207,7 +208,27 @@ class AntiBotProtection:
 
         Returns:
             Current datetime in local timezone.
+
+        ``XPST_NOW_MS`` pins the clock (milliseconds since the Unix epoch) so a
+        parity fixture can record the posting window's closed branch at a chosen
+        instant instead of at whatever hour the capture happened to run. It is
+        the same override ``publish_jobs._env_now_ms`` already honours, and it
+        is read here — the one place the window asks the clock — so every
+        consumer (``should_post_now``, ``next_posting_time``, ``get_status``)
+        moves together. Unset or unparseable means the real clock.
         """
+        override = os.environ.get("XPST_NOW_MS")
+        if override:
+            try:
+                pinned = datetime.fromtimestamp(int(override) / 1000, timezone.utc)
+            except (ValueError, OverflowError, OSError):
+                pinned = None
+            if pinned is not None:
+                if self._timezone_offset is not None:
+                    from datetime import timedelta
+
+                    return pinned + timedelta(hours=self._timezone_offset)
+                return pinned.astimezone()
         if self._timezone_offset is not None:
             utc_now = datetime.now(timezone.utc)
             from datetime import timedelta

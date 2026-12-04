@@ -991,6 +991,15 @@ WRITER_CALLS = [
     ("xpst_disconnect", {"platform": "messenger"}),
 ]
 
+#: The instant the `post_dry_run` scenario pins both engines' clocks to:
+#: 2026-12-04T03:00Z, milliseconds since the Unix epoch. `TZ=UTC` makes that
+#: 03:00 local — outside the 8:00-23:00 posting window — so the composition
+#: evaluates the same branch on every runner instead of only during CI's hour.
+#: Both engines honour `XPST_NOW_MS` (Python's `anti_bot._get_local_time`, the
+#: Rust engine's `xpst_publish::now`).
+WINDOW_CLOCK_MS = "1796353200000"
+
+
 SCENARIOS = [
     # `XPST_MEDIA_ROOTS` is a fixed media root so the `xpst_suggest_caption`
     # rows are a function of a path whose words are identical on both engines.
@@ -1057,16 +1066,18 @@ SCENARIOS = [
     # `xpst_post`'s dry run. The tool is consent-gated (it posts to real
     # accounts without `dry_run`), so the scenario allows mutations and the
     # calls carry `"dry_run": true` — the consent tier is a property of the
-    # tool, not of one call. `TZ` is pinned to a zone where the posting window
-    # is CLOSED at capture time, so the document is the one with the deferral
-    # note; the tool's document does not carry it, but the composition still
-    # evaluates the window.
+    # tool, not of one call. The clock is pinned (`XPST_NOW_MS`) so the posting
+    # window is evaluated at a chosen instant rather than at whatever hour the
+    # capture ran: the tool's document does not carry the `deferral` note, but
+    # the composition still evaluates the window, and a row that depended on
+    # the runner's hour would pass for nine hours a day.
     {
         "name": "post_dry_run",
         "env": {
             "XPST_MCP_ALLOW_MUTATIONS": "1",
             "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
             "TZ": "UTC",
+            "XPST_NOW_MS": WINDOW_CLOCK_MS,
         },
     },
     # `xpst_auth_status` on a profile that HOLDS credentials, so the tool's
@@ -1231,7 +1242,6 @@ def network_probe_env(env: dict[str, str]):
 #: value, and a row's seeded token document names it as its `token_uri` through
 #: the `<DEAD_ENDPOINT>` token.
 DEAD_ENDPOINT = "http://127.0.0.1:1"
-
 
 def dead_endpoint_env(env: dict[str, str]) -> None:
     """Point every provider host at [`DEAD_ENDPOINT`].

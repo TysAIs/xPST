@@ -229,6 +229,39 @@ pub struct Composition {
     pub confirmed: Result<ConfirmedSummary, ConfirmError>,
     /// The limits decision per destination, from the dry-run gate.
     pub gate: Vec<(String, GateDecision)>,
+    /// Blocks the shipped engine can produce that this engine cannot, each with
+    /// the reason it cannot.
+    ///
+    /// The dry-run contract requires that a block the Rust engine cannot
+    /// reproduce is reported `unavailable` with a named reason — never invented
+    /// and never silently dropped. Today the list is empty on every reachable
+    /// path (the loudness check IS ported, `xpst-media::loudness`, so the one
+    /// candidate is covered), and it is carried as a field rather than a comment
+    /// so a future gap has somewhere honest to land. A test pins that it is
+    /// empty for a media request, which is the row that would notice.
+    pub unavailable: Vec<Unavailable>,
+}
+
+/// One block the Rust engine cannot produce, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unavailable {
+    /// The shipped engine's block code (`MEDIA_SPEC_LOUDNESS`, …).
+    pub code: String,
+    /// The destination it would have been reported for.
+    pub platform: String,
+    /// Why this engine cannot produce it.
+    pub reason: String,
+}
+
+impl Unavailable {
+    /// The report line: `unavailable: <code> on <platform> — <reason>`.
+    #[must_use]
+    pub fn message(&self) -> String {
+        format!(
+            "unavailable: {} on {} — {}",
+            self.code, self.platform, self.reason
+        )
+    }
 }
 
 impl Composition {
@@ -506,6 +539,10 @@ pub fn compose(
         pipeline_plan,
         confirmed,
         gate: gate_rows,
+        // Every block the shipped engine can produce on this path is ported
+        // (`xpst-media::loudness` covers the one that shells out), so nothing is
+        // reported unavailable. A future gap appends here with its reason.
+        unavailable: Vec::new(),
     }
 }
 

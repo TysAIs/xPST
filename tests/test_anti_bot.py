@@ -298,3 +298,54 @@ class TestAntiBotStatus:
         assert status["daily_limits"]["instagram"] == 5
         assert status["daily_limits"]["youtube"] == 3
         assert status["daily_limits"]["x"] == 10
+
+
+class TestPinnedClock:
+    """`XPST_NOW_MS` pins the posting window's clock.
+
+    The parity fixture records the window's closed branch, which is only
+    reproducible at a chosen instant; both engines read this variable (the Rust
+    engine's `xpst_publish::now`), so the pin has to be the same seam on both
+    sides. Unset or unparseable means the real clock.
+    """
+
+    def test_a_pinned_instant_is_read_in_utc(self, monkeypatch):
+        monkeypatch.setenv("XPST_NOW_MS", "1796353200000")  # 2026-12-04T03:00Z
+        monkeypatch.setenv("TZ", "UTC")
+        # `astimezone()` reads the process zone, which Python caches at start.
+        time.tzset()
+        try:
+            ab = AntiBotProtection()
+            local = ab._get_local_time()
+            assert local.hour == 3
+            assert ab.should_post_now() is False
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+    def test_a_pinned_instant_inside_the_window_allows_posting(self, monkeypatch):
+        monkeypatch.setenv("XPST_NOW_MS", "1796392800000")  # 2026-12-04T14:00Z
+        monkeypatch.setenv("TZ", "UTC")
+        time.tzset()
+        try:
+            ab = AntiBotProtection()
+            assert ab.should_post_now() is True
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+    def test_a_pinned_instant_honours_the_timezone_offset(self, monkeypatch):
+        monkeypatch.setenv("XPST_NOW_MS", "1796353200000")  # 03:00Z
+        ab = AntiBotProtection(timezone_offset=14)
+        assert ab._get_local_time().hour == 17
+
+    def test_an_unparseable_pin_falls_back_to_the_real_clock(self, monkeypatch):
+        monkeypatch.setenv("XPST_NOW_MS", "not-a-number")
+        ab = AntiBotProtection()
+        # The real clock, not the epoch: a 1970 stamp would be the bug.
+        assert ab._get_local_time().year >= 2026
+
+    def test_an_unset_pin_uses_the_real_clock(self, monkeypatch):
+        monkeypatch.delenv("XPST_NOW_MS", raising=False)
+        ab = AntiBotProtection()
+        assert ab._get_local_time().year >= 2026

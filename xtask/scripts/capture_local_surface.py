@@ -3279,18 +3279,26 @@ SCENARIOS = [
     # ── post --dry-run ─────────────────────────────────────────────────────
     # The dry run is the first surface that composes the ported decisions into
     # the pipeline's plan/confirm, so these rows are the behaviour proof: the
-    # document is byte-compared, not just its shape. `TZ` is pinned to a zone
-    # where the posting window is CLOSED at capture time (the harness pins UTC,
-    # and the window is 8:00-23:00 local), so the `deferral` key is exercised
-    # rather than skipped — `post_dry_run_inside_window` overrides it to prove
-    # the other branch.
+    # document is byte-compared, not just its shape.
+    #
+    # The posting window is read off the wall clock, so every row that can carry
+    # a `deferral` note pins the clock (`window_clock`): both engines read
+    # `XPST_NOW_MS` (Python's `anti_bot._get_local_time`, the Rust engine's
+    # `xpst_publish::now`), and the row records the instant it was captured at.
+    # Without the pin the same command records the note at 03:00 and answers
+    # without it at 09:00 — which is how `post_dry_run_inside_window` went red on
+    # a replay at 18:03 UTC while CI (which ran inside 8-23 UTC) stayed green.
+    # The note's own bytes are pinned by `crates/xpst-publish/src/window.rs`'s
+    # unit tests; the rows pin the document around it.
     {
         # A fresh profile: one destination (X, the format route's default for a
         # text post), no credential, so the plan is not ready and the blocker is
-        # the missing cookie file.
+        # the missing cookie file. The clock is pinned OUTSIDE the window, so the
+        # queued-deferral note is part of the compared document.
         "name": "post_dry_run_text_fresh_profile",
         "argv": ["post", "--dry-run", "--json", "--text", "hello world"],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3323,6 +3331,7 @@ SCENARIOS = [
         },
         "executable": ["bin/ffprobe"],
         "env": {"XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3331,6 +3340,7 @@ SCENARIOS = [
         "name": "post_dry_run_caption_too_long",
         "argv": ["post", "--dry-run", "--json", "--text", "a" * 300],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3351,6 +3361,7 @@ SCENARIOS = [
             "tiktok",
         ],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3368,25 +3379,35 @@ SCENARIOS = [
             "private",
         ],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
-        # Inside the posting window there is no deferral note at all. The zone
-        # is chosen so the local hour is inside 8:00-23:00 whatever the UTC
-        # clock says at capture time: `Etc/GMT-14` is UTC+14, so a UTC hour of
-        # 9..22 lands inside the window and 0..8 / 23 lands at 14..22 / 13.
+        # Inside the posting window there is no deferral note at all. The clock
+        # is pinned to 2026-12-04T14:00Z and the zone to `Etc/GMT-14` (UTC+14),
+        # so the local hour is 04:00 the NEXT day — inside 8:00-23:00 — and the
+        # `deferral` key is absent rather than masked. The zone is the row's own
+        # (a scenario `env` wins over the harness pin), so the branch is a
+        # property of the pinned instant, not of when the capture ran.
         "name": "post_dry_run_inside_window",
         "argv": ["post", "--dry-run", "--json", "--text", "hello"],
         "seed": {},
         "env": {"TZ": "Etc/GMT-14"},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
         # A paused deployment REFUSES instead of queueing, and the note says so.
+        # The clock is pinned OUTSIDE the window, because `_deferral_dry_run_note`
+        # returns None inside it BEFORE it reads the pause reason — a capture that
+        # ran at 09:00 recorded no `deferral` at all and the row proved nothing
+        # about pausing. Pinned outside, the document carries the paused shape
+        # (`paused: true`, `deferred_would_apply: false`, `reason: posting_paused`).
         "name": "post_dry_run_paused",
         "argv": ["post", "--dry-run", "--json", "--text", "hello"],
         "seed": {},
         "env": {"XPST_POSTING_PAUSED": "1"},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3394,6 +3415,7 @@ SCENARIOS = [
         "name": "post_dry_run_now_flag",
         "argv": ["post", "--dry-run", "--json", "--text", "hello", "--now"],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3430,6 +3452,7 @@ SCENARIOS = [
             "x=short copy",
         ],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3437,6 +3460,7 @@ SCENARIOS = [
         "name": "post_dry_run_all",
         "argv": ["post", "--dry-run", "--json", "--text", "hello", "--all"],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     {
@@ -3453,6 +3477,7 @@ SCENARIOS = [
             "youtube",
         ],
         "seed": {},
+        "window_clock": True,
         "compare": "stdout",
     },
     # ── verify-media ───────────────────────────────────────────────────────
@@ -5044,6 +5069,11 @@ def env_for(scenario: dict, profile: Path) -> dict[str, str]:
         env["PYTHONUSERBASE"] = user_base
     for name, value in scenario.get("env", {}).items():
         env[name] = value.replace("PROFILE", str(profile))
+    # A `window_clock` row pins both engines' clocks to the instant it records.
+    # Applied after the scenario's own `env` so a row cannot accidentally
+    # override the pin it is compared under.
+    if scenario.get("window_clock"):
+        env["XPST_NOW_MS"] = window_clock()
     return env
 
 
@@ -5584,6 +5614,33 @@ def program_name(text: str) -> str:
     return text.replace("python -m xpst", "xpst")
 
 
+#: The instant a `window_clock` row is evaluated at: 2026-12-04T03:00Z.
+#:
+#: The harness pins `TZ=UTC`, so this is 03:00 local — OUTSIDE the 8:00-23:00
+#: posting window, which is the branch that carries a `deferral` note. A row that
+#: wants the other branch overrides `TZ` (see `post_dry_run_inside_window`, whose
+#: `Etc/GMT-14` puts this instant at 17:00 — inside the window).
+WINDOW_CLOCK = "2026-12-04T03:00:00Z"
+
+
+def window_clock() -> str:
+    """The epoch a `window_clock` row pins both engines' clocks to.
+
+    The posting window is read off the wall clock, so a row that records a
+    `deferral` note is only reproducible at a chosen instant: captured at 03:00
+    it records the note, replayed at 09:00 the same command answers without one.
+    Both engines honour `XPST_NOW_MS` (milliseconds since the Unix epoch) —
+    Python's `anti_bot._get_local_time` and the Rust engine's
+    `xpst_publish::now` — so the capture and the replay pin the same instant and
+    the row records it, which is what stops a replay from silently drifting.
+    """
+    from datetime import datetime
+
+    return str(
+        int(datetime.fromisoformat(WINDOW_CLOCK.replace("Z", "+00:00")).timestamp() * 1000)
+    )
+
+
 def run_scenario(scenario: dict, python: str) -> dict:
     observed = observe(scenario, [python, "-m", "xpst"])
     record = {
@@ -5666,6 +5723,13 @@ def run_scenario(scenario: dict, python: str) -> dict:
             )
         else:
             record["stdout"] = observed["stdout_normalized"]
+        if scenario.get("window_clock"):
+            # The instant the row was captured at, so the replay pins the same
+            # clock instead of trusting the runner's hour. The `deferral` note
+            # stays in the recorded bytes: with the clock pinned it is
+            # deterministic, so the byte comparison covers the note itself
+            # (including the paused shape) rather than masking it away.
+            record["window_clock"] = window_clock()
         return record
     if scenario["compare"] == "text":
         # The config-error path is Rich text on stdout plus a RichHandler block

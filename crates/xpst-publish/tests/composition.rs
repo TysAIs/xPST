@@ -194,3 +194,77 @@ fn the_frozen_plan_carries_one_intent_per_publishing_destination() {
     assert!(confirmed.refused.is_empty());
     assert!(!confirmed.plan_id.is_empty());
 }
+
+/// The dry-run contract's escape hatch: a block the shipped engine can produce
+/// that this engine cannot must be reported `unavailable` with a named reason,
+/// never invented and never silently dropped.
+///
+/// Today the list is empty on every reachable path — the loudness check, the one
+/// block that shells out, is ported (`xpst-media::loudness`) — so this test pins
+/// the *shape* of the report and the fact that a media request produces no
+/// phantom entry. A future gap that appends to the list keeps this green and
+/// shows up in the CLI's text report as `unavailable: <code> on <platform> — …`.
+#[test]
+fn a_media_request_reports_no_unavailable_block() {
+    let dir = profile("unavailable");
+    std::fs::write(dir.join("clip.mp4"), "x".repeat(64)).expect("seed media");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let limits = xpst_limits::LimitsStore::empty_at(0);
+    let request = PostRequest {
+        body: "hello clip".to_owned(),
+        media_paths: vec![dir.join("clip.mp4").display().to_string()],
+        ..PostRequest::default()
+    };
+    let composition = compose(&host, &request, 0, &account, &limits, PlanShape::MCP);
+    assert!(
+        composition.unavailable.is_empty(),
+        "a media request reported an unavailable block: {:?}",
+        composition
+            .unavailable
+            .iter()
+            .map(xpst_publish::Unavailable::message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// The report line names the code, the destination and the reason, so a reader
+/// can tell "this engine cannot check it" from "the check passed".
+#[test]
+fn an_unavailable_block_names_its_code_destination_and_reason() {
+    let missing = xpst_publish::Unavailable {
+        code: "MEDIA_SPEC_LOUDNESS".to_owned(),
+        platform: "x".to_owned(),
+        reason: "no ffmpeg on this host".to_owned(),
+    };
+    assert_eq!(
+        missing.message(),
+        "unavailable: MEDIA_SPEC_LOUDNESS on x — no ffmpeg on this host"
+    );
+}
+
+/// `XPST_NOW_MS` pins the clock both surfaces read, and an unset or unparseable
+/// value falls back to the real clock rather than to the epoch.
+#[test]
+fn the_clock_honours_the_pinned_instant_and_falls_back() {
+    let pinned = |name: &str| (name == "XPST_NOW_MS").then(|| "1796353200000".to_owned());
+    assert_eq!(
+        xpst_publish::now(&pinned).as_millisecond(),
+        1_796_353_200_000
+    );
+
+    let garbage = |name: &str| (name == "XPST_NOW_MS").then(|| "not-a-number".to_owned());
+    let real = xpst_publish::now(&garbage);
+    // The fallback is the real clock: within a minute of `Timestamp::now()`.
+    let drift = (real.as_millisecond() - jiff::Timestamp::now().as_millisecond()).abs();
+    assert!(
+        drift < 60_000,
+        "an unparseable pin did not fall back: {drift} ms"
+    );
+
+    let unset = |_: &str| None;
+    let real = xpst_publish::now(&unset);
+    let drift = (real.as_millisecond() - jiff::Timestamp::now().as_millisecond()).abs();
+    assert!(drift < 60_000, "an unset pin did not fall back: {drift} ms");
+}

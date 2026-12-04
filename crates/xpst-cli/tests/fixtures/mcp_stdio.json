@@ -3586,6 +3586,7 @@
         "XPST_MCP_ALLOW_MUTATIONS": "1",
         "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
         "TZ": "UTC",
+        "XPST_NOW_MS": "1796353200000",
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
         "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
         "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp"
