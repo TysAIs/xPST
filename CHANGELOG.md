@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The unified publish job model, and the plan it belongs to.** `docs/PUBLISHING-PLATFORM-PLAN.md`
+  maps a best-in-class hosted cross-posting API's documented behaviour onto xPST build
+  targets in priority order, with the five structural advantages xPST must hold as explicit
+  design principles: local-first and self-hostable, completion events instead of polling,
+  analytics beyond xPST's own posts, REST/MCP/CLI surface parity, and unmetered local
+  generation. The first slice is implemented behind tests: one `PublishRequest` with a typed
+  destination target and per-destination validation (unknown destination, unsupported content
+  type, over-limit caption, unhonourable visibility, wrong media transport — each refused with
+  the number or reason that caused it, never truncated or defaulted); a durable job state
+  machine (`queued`/`scheduled` → `publishing` → `published`/`failed`, with the platform's own
+  error preserved verbatim and `published` requiring evidence); per-platform daily caps
+  enforced in the scheduler path from the existing envelope table plus the operator's
+  `config.rate_limits` override, where a cap DEFERS a job to the instant a slot frees and never
+  drops it; and a ledger (`publish_jobs.json`) that is atomic, lock-guarded and fails closed on
+  corruption. The capability is served as `xpst_publish_job` (create / status / list / cancel)
+  from the same document builder in `xpst-surface`, with the Rust engine carrying the model in
+  a new `xpst-jobs` crate and the tool ported in `xpst-mcp`. Nothing in the slice publishes:
+  the provider call stays behind the existing seam, and the tests drive it with a fake.
 - **`refresh-tokens` in the Rust engine (71 of 88 leaf commands).** The first CLI
   command that makes a live request, and the design's tranche 9. The decision
   half lives in `xpst-auth::refresh` — which platforms are due (a known expiry

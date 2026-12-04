@@ -359,6 +359,14 @@ fn write_atomic(path: &Path, state: &State) -> Result<(), StateError> {
 /// in the destination directory (a rename across filesystems is not atomic) and
 /// is removed if anything before the rename fails, so a disk-full write cannot
 /// leave litter behind.
+///
+/// **The file is owner-only (0600) on Unix.** Every document this primitive
+/// writes — `state.json`, `schedule.json`, the publish-job ledger — carries
+/// account details, captions and media paths, and the shipped Python engine
+/// writes all of them 0600 (`tempfile.NamedTemporaryFile` is 0600, and
+/// `write_text_atomic` chmods explicitly). Creating the temp file with the
+/// process umask instead would publish them world-readable on a default 022
+/// host, which is a privacy regression, not a cosmetic difference.
 pub fn write_atomic_bytes(path: &Path, payload: &[u8]) -> Result<(), StateError> {
     let display = path.display().to_string();
     let dir = path.parent().ok_or_else(|| StateError::Io {
@@ -380,10 +388,14 @@ pub fn write_atomic_bytes(path: &Path, payload: &[u8]) -> Result<(), StateError>
         unique_suffix()
     ));
     let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&tmp_path)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp_path)?;
         file.write_all(payload)?;
         // Durability of the bytes must precede the rename, or a power loss can
         // leave the new name pointing at zero-filled blocks.

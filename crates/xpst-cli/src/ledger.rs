@@ -540,7 +540,19 @@ pub const DEVIATIONS: &[&str] = &[
     "`auth` is `implemented` for `auth status` and `auth api-token`; the per-platform OAuth flows \
      (`auth youtube`, `auth x`, ...) still answer `NOT_IMPLEMENTED`, because each one needs a \
      browser or a device-code exchange. `auth status` is the first command in the Rust engine that \
-     opens a socket: one identity request per platform, no retries, no token refresh. Eight \
+     opens a socket: one identity request per platform, no retries, no token refresh. The live probe \
+     is an explicit opt-in — `XPST_AUTH_STATUS_LIVE=1` — because a status read is what a script or a \
+     dashboard calls on a timer; without it the report is the offline one, where a credentialed \
+     provider answers the named `unverified` placeholder and nothing opens a socket. The opt-in is \
+     an environment variable rather than a flag because the command must answer to the same name and \
+     flags as the Python CLI (`cargo xtask parity` fails on an extra one); the shipped command \
+     probes unconditionally, so Python ignores the variable. The \
+     `auth_status_offline_without_the_opt_in` fixture row pins the gate (the sentence, the `details` \
+     block and the badge are masked because Python answers the real verdict; the platform set, the \
+     state, the watchdog buckets and the summary line are byte-compared), every other `auth_status` \
+     row sets the variable so it pins a live verdict, and \
+     `crates/xpst-cli/tests/auth_status_gate.rs` pins the gate against the real binary — the byte \
+     harness alone cannot, because it masks exactly the fields the gate changes. Eight \
      divergences are named rather than hidden. (1) A credential whose shape the read-only identity \
      endpoint cannot use — X's browser cookie session, Instagram's instagrapi session — is \
      `unsupported` with a sentence saying so, where Python probes it through the library that owns \

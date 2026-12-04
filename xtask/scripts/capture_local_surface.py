@@ -1699,6 +1699,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "mask": [
             "checked_at",
@@ -1732,6 +1733,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "mask": [
             "checked_at",
@@ -1765,6 +1767,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "mask": [
             "checked_at",
@@ -1854,6 +1857,106 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The opt-in gate itself: a profile that HOLDS a credential, run WITHOUT
+        # `XPST_AUTH_STATUS_LIVE`. The Rust engine must not probe — the provider
+        # answers the named `unverified` placeholder (`probe_class: unverified`,
+        # a `probe_error` naming the reason, `probe_retryable: true`, badge
+        # `unknown`) and no socket opens.
+        #
+        # Python has no such gate (the shipped command probes unconditionally),
+        # so it answers the real verdict for the same profile. The row therefore
+        # masks the places the two engines legitimately differ — the sentence,
+        # the `details` block, the badge and the token state — and byte-compares
+        # everything else: the platform set, the state, the watchdog buckets and
+        # the summary line.
+        #
+        # Masking is also why this row cannot be the gate's only guard: with
+        # `live_probe_opted_in()` forced to `true` the whole harness stays green,
+        # because every field the gate changes is masked here. The gate is pinned
+        # against the real binary by `crates/xpst-cli/tests/auth_status_gate.rs`.
+        "name": "auth_status_offline_without_the_opt_in",
+        "argv": ["auth", "status", "--json"],
+        "seed": {
+            "config.yaml": (
+                "version: 4\n"
+                "accounts:\n"
+                "  youtube:\n"
+                "    enabled: true\n"
+                "    token_file: PROFILE/credentials/youtube_token.json\n"
+            ),
+            # A token document with no access token: Python decides it locally
+            # (`YouTube credentials expired or invalid`) without a request, so
+            # the row is hermetic on both sides even though only one of them is
+            # gated.
+            "credentials/youtube_token.json": '{"refresh_token": "r"}',
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+        },
+        "mask": [
+            "checked_at",
+            "checked_at_iso",
+            "check_age_seconds",
+            "generated_at",
+            "generated_at_iso",
+            "platforms.youtube.error",
+            "platforms.youtube.badge",
+            "platforms.youtube.badge_label",
+            "platforms.youtube.badge_reason",
+            "platforms.youtube.posting_error",
+            "platforms.youtube.probe_class",
+            "platforms.youtube.probe_error",
+            "platforms.youtube.probe_retryable",
+            "platforms.youtube.details",
+            "platforms.youtube.token_state",
+            "platforms.youtube.badge_action",
+            "platforms.youtube.roles.source.error",
+            "platforms.youtube.role_status.source.error",
+            "platforms.youtube.roles.source.details",
+            "platforms.youtube.role_status.source.details",
+            "platforms.youtube.roles.video_destination.error",
+            "platforms.youtube.role_status.video_destination.error",
+            "platforms.youtube.roles.video_destination.details",
+            "platforms.youtube.role_status.video_destination.details",
+            "platforms.youtube.roles.analytics.error",
+            "platforms.youtube.role_status.analytics.error",
+            "platforms.youtube.roles.analytics.details",
+            "platforms.youtube.role_status.analytics.details",
+            "providers.youtube.error",
+            "providers.youtube.badge",
+            "providers.youtube.badge_label",
+            "providers.youtube.badge_reason",
+            "providers.youtube.posting_error",
+            "providers.youtube.probe_class",
+            "providers.youtube.probe_error",
+            "providers.youtube.probe_retryable",
+            "providers.youtube.details",
+            "providers.youtube.token_state",
+            "providers.youtube.badge_action",
+            "providers.youtube.roles.source.error",
+            "providers.youtube.role_status.source.error",
+            "providers.youtube.roles.source.details",
+            "providers.youtube.role_status.source.details",
+            "providers.youtube.roles.video_destination.error",
+            "providers.youtube.role_status.video_destination.error",
+            "providers.youtube.roles.video_destination.details",
+            "providers.youtube.role_status.video_destination.details",
+            "providers.youtube.roles.analytics.error",
+            "providers.youtube.role_status.analytics.error",
+            "providers.youtube.roles.analytics.details",
+            "providers.youtube.role_status.analytics.details",
+            "badges.youtube",
+            "credential_health.needs_attention",
+            "credential_health.unverifiable",
+            "credential_health.entries",
+            "credential_health.summary_line",
+        ],
+        "compare": "stdout",
+    },
+    {
         # A DISABLED provider that still holds a credential, and that credential
         # is dead: the token document carries a refresh token but no access
         # token, so `_get_service_direct` raises the shipped sentence. The
@@ -1881,6 +1984,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "mask": [
             "checked_at",
@@ -1928,6 +2032,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "mask": [
             "checked_at",
@@ -1994,6 +2099,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "dead_endpoints": True,
         "mask": [
@@ -2049,6 +2155,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "dead_endpoints": True,
         "mask": [
@@ -2098,6 +2205,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "dead_endpoints": True,
         "mask": [
@@ -2163,6 +2271,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_AUTH_STATUS_LIVE": "1",
         },
         "dead_endpoints": True,
         "mask": [

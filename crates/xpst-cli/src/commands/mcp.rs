@@ -1,6 +1,6 @@
 //! `xpst mcp list` and `xpst mcp start` — the MCP tool surface.
 //!
-//! `start` is the product's primary agent surface: it serves the 46-tool
+//! `start` is the product's primary agent surface: it serves the 47-tool
 //! registry over stdio, in-process, through the same `xpst_mcp::serve_stdio`
 //! the `xpst-mcp` binary runs. A bare `xpst mcp` starts it too, because the
 //! shipped Click group is `invoke_without_command=True` and `python -m xpst mcp`
@@ -159,9 +159,9 @@ mod tests {
     #[test]
     fn the_registry_carries_every_python_tool_in_order() {
         let tools = tools().expect("registry parses");
-        assert_eq!(tools.len(), 46, "the Python surface has 46 tools");
+        assert_eq!(tools.len(), 47, "the Python surface has 47 tools");
         assert_eq!(tools[0].name, "xpst_run");
-        assert_eq!(tools[45].name, "xpst_chat");
+        assert_eq!(tools[46].name, "xpst_publish_job");
         assert!(tools.iter().all(|tool| tool.description.is_some()));
     }
 }

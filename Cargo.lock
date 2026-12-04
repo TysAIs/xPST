@@ -3992,6 +3992,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "xpst-jobs"
+version = "1.3.0"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+ "xpst-core",
+ "xpst-limits",
+ "xpst-state",
+]
+
+[[package]]
 name = "xpst-limits"
 version = "1.3.0"
 dependencies = [
@@ -4152,6 +4166,7 @@ dependencies = [
  "xpst-authflow",
  "xpst-config",
  "xpst-core",
+ "xpst-jobs",
  "xpst-limits",
  "xpst-media",
  "xpst-state",

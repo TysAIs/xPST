@@ -494,6 +494,14 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
             render: Render::Pretty,
         },
     ),
+    (
+        "xpst_publish_job",
+        Consent::Mutating,
+        Implementation::Ported {
+            handler: crate::tools::publish_job::run,
+            render: Render::Pretty,
+        },
+    ),
 ];
 
 /// A built registry: every entry paired with the Python definition it serves.

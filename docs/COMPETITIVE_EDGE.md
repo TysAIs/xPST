@@ -15,7 +15,7 @@ and all of the onboarding tax.
 
 | Product | Price (2026-08-24) | Open source? | Platforms claimed | Access reality | Agent/API surface |
 |---|---|---|---|---|---|
-| **xPST** | **Free, MIT OR Apache-2.0** | **Yes** | 7 publish destinations in code (YouTube, X, Instagram, Threads, Facebook Page, TikTok — official-API path pending review, browser-assist path live — and Rumble via partner key or honest manual handoff) + Messenger; 11 more designed in the matrix | Mixed, per destination and **stated**: public API, gated API, browser-assisted or manual handoff | **CLI + MCP (46 tools) + HTTP API + desktop (optional)** |
+| **xPST** | **Free, MIT OR Apache-2.0** | **Yes** | 7 publish destinations in code (YouTube, X, Instagram, Threads, Facebook Page, TikTok — official-API path pending review, browser-assist path live — and Rumble via partner key or honest manual handoff) + Messenger; 11 more designed in the matrix | Mixed, per destination and **stated**: public API, gated API, browser-assisted or manual handoff | **CLI + MCP (47 tools) + HTTP API + desktop (optional)** |
 | Content360 | $67 lifetime / "$47/mo soon" | No | ~15, mostly via Zapier-style relays | Closed SaaS OAuth through their apps | None (web app only) |
 | Postiz | Free self-host / cloud | AGPL | 9–15 | Their app, their review | Web UI, API |
 | Repurpose.io | $35/mo | No | 4–5 | Their app | None |
@@ -52,7 +52,7 @@ and all of the onboarding tax.
 
 1. **Truly open and free.** MIT OR Apache-2.0 — you own it, fork it, sell services
    around it. No seat pricing, no per-platform tier.
-2. **AI-agent-native.** 46 MCP tools (`xpst_post`, `xpst_preflight`, `xpst_health`,
+2. **AI-agent-native.** 47 MCP tools (`xpst_post`, `xpst_preflight`, `xpst_health`,
    `xpst_analytics`, scheduling incl. cancel, targeted failure retry, KB, transcripts,
    search). No competitor ships an MCP server.
 3. **Credentials stay yours.** Encrypted credential store locally (Fernet/scrypt by

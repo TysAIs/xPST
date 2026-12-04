@@ -436,7 +436,7 @@ xpst mcp
 
 ### Available Tools
 
-xPST exposes 46 MCP tools. See [MCP_TOOLS.md](MCP_TOOLS.md) for full schemas.
+xPST exposes 47 MCP tools. See [MCP_TOOLS.md](MCP_TOOLS.md) for full schemas.
 
 | Tool | Description |
 |------|-------------|
@@ -486,6 +486,7 @@ xPST exposes 46 MCP tools. See [MCP_TOOLS.md](MCP_TOOLS.md) for full schemas.
 | `xpst_setup_reset` | Reset the shared setup transaction and its recovery copies |
 | `xpst_stream` | Live-stream relay status: every platform's ingest path (api/manual/unsupporte… |
 | `xpst_chat` | Read-only live chat from Twitch, YouTube and Kick as ONE merged timeline. Eac… |
+| `xpst_publish_job` | The unified publish job: ONE request envelope with the destination as a field… |
 
 <!-- END GENERATED DOCS README TOOL INDEX -->
 
@@ -596,7 +597,7 @@ xpst/
 │   ├── sessions.py     # SessionManager (auth consolidation)
 │   ├── video.py        # FFmpeg encoding per platform
 │   └── platform.py     # Cross-platform paths
-├── mcp/                # MCP server (46 tools)
+├── mcp/                # MCP server (47 tools)
 │   └── server.py       # stdio MCP server with audit logging
 ├── dashboard/          # Web API dashboard
 │   ├── server.py       # FastAPI server

@@ -896,6 +896,522 @@ fn an_allowed_url_reaches_the_handler() {
     );
 }
 
+/// The CLI's `auth status --json` document and the MCP tool's body are the same
+/// document for the same profile, byte for byte.
+///
+/// This is the guard the two surfaces exist for. `xpst_auth_status` and
+/// `xpst auth status --json` are served from ONE builder
+/// (`xpst_surface::auth_status::build`) and ONE probe composition root
+/// (`xpst_surface::auth_status::live_probe`), so a change that gives either
+/// surface its own probe, its own credential facts or its own renderer shows up
+/// here as a byte difference instead of as two documents that quietly disagree.
+///
+/// **What is compared.** The whole document, after the deltas the SHIPPED
+/// engine has between the two surfaces are removed *by name* — each one is
+/// asserted to be present first, so a new delta cannot hide behind the
+/// normalisation:
+///
+/// | delta | CLI | tool |
+/// |---|---|---|
+/// | `providers` alias of `platforms` | yes | no |
+/// | `roles` vocabulary | yes | no |
+/// | per-platform `credentials_stored` | yes | no |
+/// | per-platform `auto_reply` (messenger) | no | yes |
+/// | `rumble` platform | no | yes |
+/// | credential-store label | `File Storage (fallback)` | `File Storage (encrypted fallback)` |
+/// | platform order | `CLI_PLATFORM_ORDER` | `PLATFORM_ORDER` + the rest |
+/// | per-platform key order | `credentials_stored`, `quota_remaining` first | `quota_remaining` (and `auto_reply`) last |
+///
+/// Every one of those is reproduced from the shipped Python (measured: the
+/// Python CLI and the Python MCP server differ in exactly this set on the same
+/// profile), so they are the contract, not drift. Everything else — every
+/// platform entry, every badge, the watchdog, the summary line — must be
+/// identical.
+///
+/// **The profile is bare on purpose.** No credential, no config section: the
+/// probe answers every provider offline, so the test opens no socket and is
+/// deterministic on a runner with no network. The credentialed shapes are
+/// covered by the `auth_status*` scenarios in `the_rust_server_speaks_the_python_wire`.
+///
+/// **The CLI runs twice, and the reason is measured, not assumed.** The tool's
+/// handler builds `QuotaManager(config.config_dir)` WITH the config, so it
+/// converges `quotas.json` to `config.rate_limits` and persists it (six rows:
+/// threads and facebook gain a number). `xpst auth status` builds the same
+/// manager WITHOUT the config, so it reads the ledger as it stands — on a fresh
+/// profile that is the four default rows, and threads/facebook answer `null`.
+/// The first CLI run therefore reports a different document than the tool; the
+/// second reads the ledger the tool converged and is the one compared. Comparing
+/// run #1 would pin a startup-order artifact instead of the report.
+///
+/// The convergence is pinned below (`the_tool_converges_the_quota_ledger_the_cli_reads`)
+/// so this test cannot pass by the two surfaces happening to agree on a profile
+/// where nothing was converged.
+#[test]
+fn the_cli_and_the_mcp_tool_serve_the_same_document() {
+    let dir = profile("cli-vs-mcp", &json!({}));
+    let root = dir.display().to_string();
+    let env = json!({
+        "XPST_FFMPEG_PATH": format!("{root}/bin/ffmpeg"),
+        "XPST_FFPROBE_PATH": format!("{root}/bin/ffprobe"),
+        "XPST_YTDLP_PATH": format!("{root}/bin/yt-dlp"),
+    });
+
+    let cli_document = |dir: &Path, env: &Value| -> Value {
+        let mut command = Command::new(binary());
+        command
+            .args(["auth", "status", "--json"])
+            .env("XPST_CONFIG_DIR", dir)
+            .env("HOME", dir)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("PYTHONHASHSEED", "0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        for (name, _) in std::env::vars() {
+            if name.starts_with("XPST_") {
+                command.env_remove(&name);
+            }
+        }
+        command.env("XPST_CONFIG_DIR", dir).env("HOME", dir);
+        for (name, value) in env.as_object().expect("env object") {
+            command.env(name, value.as_str().unwrap_or_default());
+        }
+        let output = command.output().expect("the CLI runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "`auth status --json` exits 0 whenever it produced its payload"
+        );
+        serde_json::from_slice(&output.stdout).expect("the CLI serves JSON")
+    };
+
+    // Run #1 materializes the first-run config; the MCP server reads that file.
+    let _first = cli_document(&dir, &env);
+
+    // The tool, over real stdio framing.
+    let mut server = Server::start(binary(), &["mcp", "start"], &dir, &env);
+    server.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "cli-vs-mcp", "version": "0"},
+        }),
+    );
+    let response = server.request(
+        2,
+        "tools/call",
+        json!({"name": "xpst_auth_status", "arguments": {}}),
+    );
+    let result = &response["result"];
+    assert!(
+        !result["isError"].as_bool().unwrap_or(false),
+        "xpst_auth_status answered an error: {}",
+        result["content"][0]["text"].as_str().unwrap_or_default()
+    );
+    let body = result["content"][0]["text"].as_str().expect("a text body");
+    let mcp: Value = serde_json::from_str(body).expect("the tool serves JSON");
+
+    // Run #2 reads the ledger the tool converged.
+    let cli = cli_document(&dir, &env);
+
+    // ---- the shipped per-surface deltas, removed by name -------------------
+    let mut cli = cli;
+    let mut mcp = mcp;
+    let cli_map = cli.as_object_mut().expect("the CLI document is an object");
+    assert!(
+        cli_map.shift_remove("providers").is_some(),
+        "the CLI document lost its `providers` alias"
+    );
+    assert!(
+        cli_map.shift_remove("roles").is_some(),
+        "the CLI document lost its `roles` vocabulary"
+    );
+    assert_eq!(
+        cli_map["credential_storage"],
+        json!("File Storage (fallback)"),
+        "the CLI's credential-store label drifted"
+    );
+    cli_map.insert("credential_storage".to_string(), json!("<STORE>"));
+
+    let mcp_map = mcp.as_object_mut().expect("the tool document is an object");
+    assert_eq!(
+        mcp_map["credential_storage"],
+        json!("File Storage (encrypted fallback)"),
+        "the tool's credential-store label drifted"
+    );
+    mcp_map.insert("credential_storage".to_string(), json!("<STORE>"));
+
+    // The top-level tail is ordered per surface too: the CLI appends the
+    // watchdog FIRST and then stamps `checked_at`/`checked_at_iso`, while the
+    // tool stamps first and appends the watchdog last (`_show_auth_status` vs
+    // `_handle_auth_status`). Pin both, then compare as a set.
+    let cli_keys: Vec<String> = cli_map.keys().cloned().collect();
+    assert_eq!(
+        cli_keys,
+        [
+            "credential_storage",
+            "stored_credentials",
+            "platforms",
+            "badges",
+            "credential_health",
+            "checked_at",
+            "checked_at_iso"
+        ],
+        "the CLI's top-level key order drifted from `_show_auth_status`"
+    );
+    let mcp_keys: Vec<String> = mcp_map.keys().cloned().collect();
+    assert_eq!(
+        mcp_keys,
+        [
+            "credential_storage",
+            "stored_credentials",
+            "platforms",
+            "badges",
+            "checked_at",
+            "checked_at_iso",
+            "credential_health"
+        ],
+        "the tool's top-level key order drifted from `_handle_auth_status`"
+    );
+
+    // The CLI's platform order is its own hardcoded list; the tool's is
+    // `token_state.PLATFORM_ORDER` plus whatever else the collector produced.
+    // Pin both orders, then compare the entries as a set.
+    let cli_order: Vec<String> = cli_map["platforms"]
+        .as_object()
+        .expect("CLI platforms")
+        .keys()
+        .cloned()
+        .collect();
+    let mcp_order: Vec<String> = mcp_map["platforms"]
+        .as_object()
+        .expect("tool platforms")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(
+        cli_order,
+        [
+            "youtube",
+            "x",
+            "instagram",
+            "tiktok",
+            "threads",
+            "facebook",
+            "messenger",
+            "bluesky",
+            "local"
+        ],
+        "the CLI's platform order drifted from `_show_auth_status`'s hardcoded list"
+    );
+    assert_eq!(
+        mcp_order,
+        [
+            "youtube",
+            "x",
+            "instagram",
+            "bluesky",
+            "tiktok",
+            "threads",
+            "facebook",
+            "messenger",
+            "rumble",
+            "local"
+        ],
+        "the tool's platform order drifted from `token_state.PLATFORM_ORDER`"
+    );
+
+    // The CLI's `credentials_stored` column, and the tool's `auto_reply` and
+    // `rumble` row, are the only per-platform deltas. The CLI PREPENDS its two
+    // columns (`credentials_stored`, `quota_remaining`) and the tool APPENDS
+    // `quota_remaining` (and `auto_reply`), so the key order is a per-surface
+    // property too — pinned here, then compared as a key-sorted map.
+    let cli_platforms = cli_map["platforms"].as_object_mut().expect("CLI platforms");
+    for (name, entry) in cli_platforms.iter_mut() {
+        let entry = entry.as_object_mut().expect("a platform entry");
+        let keys: Vec<&str> = entry.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys.get(..2),
+            Some(["credentials_stored", "quota_remaining"].as_slice()),
+            "the CLI's `{name}` entry no longer leads with its two columns"
+        );
+        assert!(
+            entry.shift_remove("credentials_stored").is_some(),
+            "the CLI's `{name}` entry lost `credentials_stored`"
+        );
+    }
+    let mcp_platforms = mcp_map["platforms"]
+        .as_object_mut()
+        .expect("tool platforms");
+    assert!(
+        mcp_platforms.shift_remove("rumble").is_some(),
+        "the tool's document lost its `rumble` row"
+    );
+    for (name, entry) in mcp_platforms.iter_mut() {
+        let entry = entry.as_object_mut().expect("a platform entry");
+        let keys: Vec<String> = entry.keys().cloned().collect();
+        let tail: &[&str] = if name == "messenger" {
+            assert!(
+                entry.shift_remove("auto_reply").is_some(),
+                "the tool's `messenger` entry lost `auto_reply`"
+            );
+            &["quota_remaining", "auto_reply"]
+        } else {
+            assert!(
+                !entry.contains_key("auto_reply"),
+                "the tool's `{name}` entry grew an `auto_reply`"
+            );
+            &["quota_remaining"]
+        };
+        let tail_start = keys.len() - tail.len();
+        let actual: Vec<&str> = keys[tail_start..].iter().map(String::as_str).collect();
+        assert_eq!(
+            actual, tail,
+            "the tool's `{name}` entry no longer ends with its own columns"
+        );
+    }
+
+    // From here the comparison is a SET comparison: each platform entry is
+    // rebuilt with sorted keys, so a key-order delta cannot masquerade as a
+    // value delta (and vice versa).
+    let sort_entry_keys = |document: &mut Value| {
+        let platforms = document["platforms"].as_object_mut().expect("platforms");
+        for entry in platforms.values_mut() {
+            let map = entry.as_object_mut().expect("a platform entry");
+            let mut sorted: Vec<(String, Value)> =
+                map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            sorted.sort_by(|a, b| a.0.cmp(&b.0));
+            map.clear();
+            for (key, value) in sorted {
+                map.insert(key, value);
+            }
+        }
+    };
+    sort_entry_keys(&mut cli);
+    sort_entry_keys(&mut mcp);
+
+    // The watchdog is built from the ordered platform map, so its `entries`
+    // and bucket lists follow each surface's order and the tool's list carries
+    // Rumble. Sort both by platform and drop the Rumble row from the tool's.
+    let canonical = |document: &mut Value, drop_rumble: bool| {
+        let health = document["credential_health"]
+            .as_object_mut()
+            .expect("the credential watchdog");
+        for bucket in [
+            "needs_attention",
+            "unverifiable",
+            "disabled_but_dead",
+            "not_applicable",
+            "ok",
+            "entries",
+        ] {
+            let list = health[bucket].as_array_mut().expect("a watchdog bucket");
+            if drop_rumble {
+                list.retain(|entry| entry["platform"] != json!("rumble"));
+            }
+            list.sort_by_key(|entry| entry["platform"].as_str().unwrap_or_default().to_string());
+        }
+        // `badges` follows the platform order too.
+        let badges = document["badges"].as_object_mut().expect("badges");
+        let mut sorted: Vec<(String, Value)> =
+            badges.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        badges.clear();
+        for (key, value) in sorted {
+            badges.insert(key, value);
+        }
+        // And `platforms` itself, so the comparison is a set comparison.
+        let platforms = document["platforms"].as_object_mut().expect("platforms");
+        let mut sorted: Vec<(String, Value)> = platforms
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        platforms.clear();
+        for (key, value) in sorted {
+            platforms.insert(key, value);
+        }
+    };
+    canonical(&mut cli, false);
+    canonical(&mut mcp, true);
+
+    // The top-level key order was pinned above, before the per-platform
+    // normalisation; from here the comparison is a set comparison, so sort the
+    // top level too.
+    for document in [&mut cli, &mut mcp] {
+        let map = document.as_object_mut().expect("a document");
+        let mut sorted: Vec<(String, Value)> =
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        map.clear();
+        for (key, value) in sorted {
+            map.insert(key, value);
+        }
+    }
+
+    // The wall clock, at any depth. The keys stay in the document.
+    const CLOCK: [&str; 7] = [
+        "checked_at",
+        "checked_at_iso",
+        "check_age_seconds",
+        "generated_at",
+        "generated_at_iso",
+        "expires_in_seconds",
+        "days_left",
+    ];
+    let cli = mask_keys(&serde_json::to_string(&cli).expect("render"), &CLOCK);
+    let mcp = mask_keys(&serde_json::to_string(&mcp).expect("render"), &CLOCK);
+    assert_eq!(
+        cli, mcp,
+        "the CLI document and the MCP tool body are not the same document"
+    );
+
+    // A vacuous pass would be two empty documents: pin that the comparison
+    // actually carried the report.
+    let parsed: Value = serde_json::from_str(&cli).expect("masked document is JSON");
+    let platforms = parsed["platforms"].as_object().expect("platforms");
+    assert!(
+        platforms.len() >= 8,
+        "the compared document carries {} platforms, not the whole catalog",
+        platforms.len()
+    );
+    assert!(
+        parsed["credential_health"]["entries"]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty()),
+        "the compared document carries no credential watchdog entries"
+    );
+    assert!(
+        parsed["credential_health"]["summary_line"]
+            .as_str()
+            .is_some_and(|line| !line.is_empty()),
+        "the compared document carries no watchdog summary line"
+    );
+}
+
+/// The tool converges the quota ledger, and the CLI reads it — the mechanism the
+/// byte comparison above depends on.
+///
+/// `xpst_auth_status` builds `QuotaManager(config.config_dir)` WITH the config,
+/// so it applies `config.rate_limits` to `quotas.json` and persists the result;
+/// `xpst auth status` builds the same manager WITHOUT the config and reads the
+/// ledger as it stands. On a fresh profile that difference is visible: the CLI
+/// answers `null` for threads and facebook (the four default rows), the tool
+/// answers a number (six rows), and the ledger on disk afterwards carries six.
+///
+/// Without this test the byte comparison could pass on a profile where nothing
+/// was converged and the two surfaces agreed for the wrong reason. It also pins
+/// the direction: the tool is the writer, the CLI is the reader.
+#[test]
+fn the_tool_converges_the_quota_ledger_the_cli_reads() {
+    let dir = profile("quota-converge", &json!({}));
+    let root = dir.display().to_string();
+    let env = json!({
+        "XPST_FFMPEG_PATH": format!("{root}/bin/ffmpeg"),
+        "XPST_FFPROBE_PATH": format!("{root}/bin/ffprobe"),
+        "XPST_YTDLP_PATH": format!("{root}/bin/yt-dlp"),
+    });
+
+    let cli_document = |dir: &Path, env: &Value| -> Value {
+        let mut command = Command::new(binary());
+        command
+            .args(["auth", "status", "--json"])
+            .env("XPST_CONFIG_DIR", dir)
+            .env("HOME", dir)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("PYTHONHASHSEED", "0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        for (name, _) in std::env::vars() {
+            if name.starts_with("XPST_") {
+                command.env_remove(&name);
+            }
+        }
+        command.env("XPST_CONFIG_DIR", dir).env("HOME", dir);
+        for (name, value) in env.as_object().expect("env object") {
+            command.env(name, value.as_str().unwrap_or_default());
+        }
+        let output = command.output().expect("the CLI runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "`auth status --json` exits 0"
+        );
+        serde_json::from_slice(&output.stdout).expect("the CLI serves JSON")
+    };
+
+    // Run #1 materializes the first-run config; nothing has converged the ledger.
+    let first = cli_document(&dir, &env);
+    assert!(
+        !dir.join("quotas.json").exists(),
+        "`auth status` must not write the quota ledger (it reads it without the config)"
+    );
+    for platform in ["threads", "facebook"] {
+        assert_eq!(
+            first["platforms"][platform]["quota_remaining"],
+            Value::Null,
+            "the CLI's `{platform}` row should read the four-row default ledger"
+        );
+    }
+
+    // The tool, over real stdio framing.
+    let mut server = Server::start(binary(), &["mcp", "start"], &dir, &env);
+    server.request(
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": {"name": "quota-converge", "version": "0"},
+        }),
+    );
+    let response = server.request(
+        2,
+        "tools/call",
+        json!({"name": "xpst_auth_status", "arguments": {}}),
+    );
+    let result = &response["result"];
+    assert!(
+        !result["isError"].as_bool().unwrap_or(false),
+        "xpst_auth_status answered an error: {}",
+        result["content"][0]["text"].as_str().unwrap_or_default()
+    );
+    let body = result["content"][0]["text"].as_str().expect("a text body");
+    let mcp: Value = serde_json::from_str(body).expect("the tool serves JSON");
+    for platform in ["threads", "facebook"] {
+        assert!(
+            mcp["platforms"][platform]["quota_remaining"].is_number(),
+            "the tool's `{platform}` row should read the converged ledger, got {}",
+            mcp["platforms"][platform]["quota_remaining"]
+        );
+    }
+
+    // The tool persisted the convergence, so the CLI's next read agrees.
+    let ledger: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("quotas.json")).expect("the tool wrote the ledger"),
+    )
+    .expect("the ledger is JSON");
+    let rows = ledger.as_object().expect("the ledger is an object");
+    assert_eq!(
+        rows.len(),
+        6,
+        "the converged ledger should carry the six `config.rate_limits` rows, got {:?}",
+        rows.keys().collect::<Vec<_>>()
+    );
+    let second = cli_document(&dir, &env);
+    for platform in ["threads", "facebook"] {
+        assert!(
+            second["platforms"][platform]["quota_remaining"].is_number(),
+            "the CLI's second read should see the converged `{platform}` row"
+        );
+    }
+}
+
 /// A bare `xpst mcp` starts the server, because the shipped Click group is
 /// `invoke_without_command=True` and `python -m xpst mcp` is the documented
 /// stdio entry point. The Rust group used to print usage instead.
