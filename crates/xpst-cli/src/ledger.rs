@@ -562,7 +562,12 @@ pub const DEVIATIONS: &[&str] = &[
      sentence reaches (the platform entry, its three role rows, `providers`, and the watchdog's \
      `needs_attention`/`entries`), so the rest of that document is still byte-compared. (2) A \
      provider with no identity endpoint in this slice (Threads, Facebook, Messenger, TikTok's \
-     posting half) keeps the `unverified` placeholder rather than a guessed verdict. (3) Rumble is \
+     posting half) keeps the `unverified` placeholder rather than a guessed verdict: \
+     `probe_class: unverified`, a `probe_error` naming the reason, `probe_retryable: true`, badge \
+     `unknown` — never green. The `auth_status_unverified_placeholder` fixture row seeds a stored \
+     Threads token and pins that shape (the badge, the state, the watchdog buckets and the summary \
+     line are byte-compared; the sentence and the `details` block are masked, because Python probes \
+     the uploader and answers `THREADS_NOT_CONFIGURED`). (3) Rumble is \
      reported by the MCP tool and not by the CLI, exactly as the shipped pair behaves: the CLI \
      iterates a hardcoded list that omits it, the tool iterates `PLATFORM_ORDER` plus whatever the \
      collector produced. (4) The probe contract's `proven live: N of M` is answered by the \
