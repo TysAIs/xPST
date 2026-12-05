@@ -292,3 +292,88 @@ pub fn window_at(now: jiff::Timestamp) -> PostingWindow {
 pub fn profile_dir(view: &ConfigView) -> PathBuf {
     view.config_dir().to_path_buf()
 }
+
+#[cfg(test)]
+mod tests {
+    //! The text report's `unavailable` line, pinned where it is observable.
+    //!
+    //! The byte comparison cannot see this line: `unavailable` is empty on every
+    //! reachable path today (the loudness check is ported), so no fixture row
+    //! carries it. The contract still requires that a block this engine cannot
+    //! produce is *named with its reason* rather than invented or dropped, so the
+    //! renderer is pinned here — the one place a future gap would show up.
+
+    use super::render_text;
+    use xpst_publish::compose::{Composition, Unavailable};
+    use xpst_publish::request::PostRequest;
+
+    /// A composition with nothing in it but the field under test.
+    fn empty_composition() -> Composition {
+        Composition {
+            detected_content_type: "text".to_owned(),
+            resolution: xpst_core::preflight::TargetResolution {
+                targets: vec!["x".to_owned()],
+                source: "format_route".to_owned(),
+                content_type: Some("text".to_owned()),
+                errors: Vec::new(),
+            },
+            content_request: xpst_surface::content_request::ContentRequest::default(),
+            content_verdict: serde_json::json!({"blockers": []}),
+            refusal_blockers: Vec::new(),
+            route_plan: xpst_core::preflight::RoutePlan {
+                content_type: Some("text".to_owned()),
+                source: "format_route".to_owned(),
+                destinations: Vec::new(),
+                errors: Vec::new(),
+                request_blockers: Vec::new(),
+            },
+            plan: Err("no plan".to_owned()),
+            visibility_advisories: Vec::new(),
+            pipeline_plan: xpst_core::plan::RoutePlan {
+                content_type: None,
+                accepted: Vec::new(),
+                destinations: Vec::new(),
+                request_blockers: Vec::new(),
+            },
+            confirmed: Ok(xpst_publish::compose::ConfirmedSummary {
+                plan_id: "plan".to_owned(),
+                intents: Vec::new(),
+                refused: Vec::new(),
+            }),
+            gate: Vec::new(),
+            unavailable: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_unavailable_block_is_named_in_the_text_report() {
+        let mut composition = empty_composition();
+        composition.unavailable.push(Unavailable {
+            code: "MEDIA_SPEC_LOUDNESS".to_owned(),
+            platform: "x".to_owned(),
+            reason: "no ffmpeg on this host".to_owned(),
+        });
+        let text = render_text(
+            &serde_json::json!({"effective_content_type": "text"}),
+            &PostRequest::default(),
+            &composition,
+        );
+        assert!(
+            text.contains("unavailable: MEDIA_SPEC_LOUDNESS on x — no ffmpeg on this host"),
+            "the report dropped the unavailable block:\n{text}"
+        );
+    }
+
+    #[test]
+    fn a_clean_composition_prints_no_unavailable_line() {
+        let text = render_text(
+            &serde_json::json!({"effective_content_type": "text"}),
+            &PostRequest::default(),
+            &empty_composition(),
+        );
+        assert!(
+            !text.contains("unavailable:"),
+            "a clean composition invented an unavailable line:\n{text}"
+        );
+    }
+}
