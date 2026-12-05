@@ -56,6 +56,14 @@ pub struct BlueskyPublisher<T: BlueskyTransport> {
     provider: BlueskyProvider<T>,
 }
 
+impl<T: BlueskyTransport + Clone> Clone for BlueskyPublisher<T> {
+    fn clone(&self) -> Self {
+        Self {
+            provider: self.provider.clone(),
+        }
+    }
+}
+
 impl<T: BlueskyTransport> BlueskyPublisher<T> {
     /// Wrap a provider.
     #[must_use]
@@ -137,6 +145,8 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
             PublishOutcome::Published(post) => ProviderOutcome::Published {
                 post_id: post.uri,
                 url: post.url,
+                cid: Some(post.cid),
+                handle: Some(self.provider.credentials().identifier.clone()),
             },
             PublishOutcome::Refused(refusal) => ProviderOutcome::Refused {
                 code: format!("BLUESKY_{}", refusal.code.as_str().to_uppercase()),
@@ -146,6 +156,7 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                 class: FailureClass::Permanent,
                 code: "BLUESKY_NEEDS_REAUTH".to_owned(),
                 detail: xpst_core::errors::truncate_error(&detail),
+                metadata: serde_json::json!({"code": "auth"}),
             },
             PublishOutcome::Unconfirmed(unconfirmed) => ProviderOutcome::Unknown {
                 detail: xpst_core::errors::truncate_error(&unconfirmed.detail),
@@ -171,6 +182,12 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                         },
                         code: format!("BLUESKY_{}", code.as_str().to_uppercase()),
                         detail,
+                        // The uploader's own machine code, which the MCP document
+                        // serves verbatim under `results.<p>.metadata`.
+                        metadata: serde_json::json!({
+                            "code": code.as_str(),
+                            "retry_after_s": retry_after_ms.map(|ms| ms / 1000),
+                        }),
                     }
                 }
             }
@@ -256,8 +273,15 @@ pub fn live_publisher(
         ));
     }
     if app_password.trim().is_empty() {
+        // The shipped uploader raises this sentence from `_create_session`, the
+        // upload service turns it into a failed `UploadResult`, and the run
+        // reports one failed row and exits 3. Reproduced verbatim so the live
+        // document matches — a different sentence here would be a different
+        // document for the same fact.
         return Err(AdapterError::Credential(
-            "no Bluesky app password is stored; run `xpst connect bluesky`".to_owned(),
+            "BLUESKY_NOT_CONFIGURED: no Bluesky handle/app password is stored. Run `xpst auth \
+             bluesky` (Settings on the desktop app) to connect the account."
+                .to_owned(),
         ));
     }
     let transport = xpst_provider_bluesky::atrium::AtriumTransport::new(service)
@@ -320,7 +344,7 @@ mod tests {
         let fake = FakeTransport::new();
         let publisher = publisher(fake);
         let outcome = publisher.publish(&intent("hello")).await;
-        let ProviderOutcome::Published { post_id, url } = outcome else {
+        let ProviderOutcome::Published { post_id, url, .. } = outcome else {
             panic!("expected a publish, got {outcome:?}");
         };
         let expected_rkey = delivery_rkey(PLATFORM, "content-hash-0001");

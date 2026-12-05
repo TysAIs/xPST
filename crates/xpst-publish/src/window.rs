@@ -21,7 +21,6 @@
 //!   — the schedule store is never written.
 
 use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
 use jiff::ZonedDateTime;
 
 /// The first hour a post may go out (inclusive).
@@ -38,6 +37,27 @@ pub const DEFERRABLE_ROUTES: [&str; 4] = ["video", "image", "carousel", "text"];
 
 /// `_TRUE_SPELLINGS` from `manual_defer.py`.
 const TRUE_SPELLINGS: [&str; 4] = ["1", "true", "yes", "on"];
+
+/// The zone the shipped engine's `datetime.now()` uses.
+///
+/// Python's `datetime.now()` is the **local** zone, and CPython honours `TZ`
+/// (after `tzset()`); jiff's `TimeZone::system()` reads `/etc/localtime` and
+/// ignores `TZ` entirely. A CI runner is `Etc/UTC` while the capture pins
+/// `TZ=America/Denver`, so the two engines would disagree about the hour, the
+/// schedule entry's `timezone` and every rendered offset — which is exactly how
+/// the deferred rows went red on a UTC runner while passing locally.
+///
+/// `TZ` wins when it names a zone the database knows; an unset or unknown `TZ`
+/// falls back to the system zone, which is what `tzset()` does.
+#[must_use]
+pub fn local_zone() -> jiff::tz::TimeZone {
+    std::env::var("TZ")
+        .ok()
+        .map(|name| name.trim().trim_start_matches(':').to_owned())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| jiff::tz::TimeZone::get(&name).ok())
+        .unwrap_or_else(jiff::tz::TimeZone::system)
+}
 
 /// The posting window, evaluated at one instant in one zone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +76,7 @@ impl PostingWindow {
     /// The window at `now` in the machine's zone (`datetime.now()`).
     #[must_use]
     pub fn local(now: jiff::Timestamp) -> Self {
-        Self::at(&now.to_zoned_datetime(TimeZone::system()))
+        Self::at(&now.to_zoned_datetime(local_zone()))
     }
 
     /// The hour the window was evaluated at, for a report that has to explain

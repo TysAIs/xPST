@@ -486,6 +486,8 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
         .then(ProviderOutcome::Published {
             post_id: "alpha-post-2".to_owned(),
             url: None,
+            cid: None,
+            handle: None,
         })
         .reconcile_once(ReconcileOutcome::unknown("the read-back timed out"))
         .reconcile_once(ReconcileOutcome::Absent);
@@ -635,6 +637,8 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
         .then(ProviderOutcome::Published {
             post_id: "gamma-post-2".to_owned(),
             url: None,
+            cid: None,
+            handle: None,
         });
     let publishers = PublisherSet::new().with(&alpha).with(&beta).with(&gamma);
     let mut pipeline = Pipeline::new(&mut gate, publishers).with_budget(RetryBudget::new(1));

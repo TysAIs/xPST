@@ -170,6 +170,24 @@ impl DestinationReport {
         }
     }
 
+    /// A report entry for a destination whose outcome is already known.
+    ///
+    /// Used by the live path for the one outcome the pipeline cannot produce: an
+    /// adapter that could not be built at all (a missing credential), which is a
+    /// per-destination failure rather than a preflight refusal.
+    #[must_use]
+    pub fn from_outcome(platform: impl Into<String>, outcome: DestinationOutcome) -> Self {
+        Self {
+            platform: platform.into(),
+            outcome: Some(outcome),
+            // The run did try: it could not build the adapter, which is a
+            // per-destination failure and must decide the exit code.
+            attempted_this_run: true,
+            attempts_this_run: 0,
+            state_write_error: None,
+        }
+    }
+
     /// The outcome word, or `"pending"` when nothing has happened yet.
     #[must_use]
     pub fn outcome_word(&self) -> &'static str {
@@ -187,6 +205,19 @@ pub struct PlanReport {
 }
 
 impl PlanReport {
+    /// A report built from entries a caller already has.
+    ///
+    /// Used by the live path for the one outcome the pipeline cannot produce: an
+    /// adapter that could not be built at all (a missing credential), which is a
+    /// per-destination failure rather than a preflight refusal.
+    #[must_use]
+    pub fn from_entries(plan_id: impl Into<String>, entries: Vec<DestinationReport>) -> Self {
+        Self {
+            plan_id: plan_id.into(),
+            entries,
+        }
+    }
+
     #[must_use]
     pub fn plan_id(&self) -> &str {
         &self.plan_id
@@ -476,6 +507,7 @@ impl<'a> Pipeline<'a> {
                         detail,
                         source: RefusalSource::Limits,
                         retry_after_ms,
+                        plan_state: None,
                     }),
                 );
                 plan.release(&platform, run.owner);
@@ -507,13 +539,20 @@ impl<'a> Pipeline<'a> {
             let outcome = publisher.publish(&intent).await;
             let attempts = plan.attempts(index);
             match outcome {
-                ProviderOutcome::Published { post_id, url } => {
+                ProviderOutcome::Published {
+                    post_id,
+                    url,
+                    cid,
+                    handle,
+                } => {
                     plan.settle(
                         index,
                         DestinationOutcome::Published(PublishedOutcome {
                             post_id,
                             url,
                             evidence: PublishEvidence::Provider,
+                            cid,
+                            handle,
                         }),
                     );
                     plan.release(&platform, run.owner);
@@ -550,6 +589,7 @@ impl<'a> Pipeline<'a> {
                             detail,
                             source: RefusalSource::Provider,
                             retry_after_ms: None,
+                            plan_state: None,
                         }),
                     );
                     plan.release(&platform, run.owner);
@@ -595,6 +635,7 @@ impl<'a> Pipeline<'a> {
                     class,
                     code,
                     detail,
+                    metadata,
                 } => {
                     let retry = report.attempts_this_run < self.budget.max_attempts()
                         && class == crate::outcome::FailureClass::Retryable;
@@ -610,6 +651,7 @@ impl<'a> Pipeline<'a> {
                             code,
                             detail,
                             attempts,
+                            metadata,
                         }),
                     );
                     plan.release(&platform, run.owner);

@@ -42,8 +42,9 @@ MCP dependency graph depends on any provider crate, and neither depends on
 4. **the source half** (`crates/xpst-source/src/lib.rs:1` is a five-line stub),
    without which `run`, `watch`, `backfill` and `schedule run` cannot exist.
 
-**Coverage today: 0 of 25 network surfaces are implemented; 8 are partial with a
-named gap; 17 are absent.** The fraction is stated in §1.4.
+**Coverage today: 2 of 25 network surfaces are implemented (`post` and
+`xpst_post`, both live on Bluesky); 6 are partial with a named gap; 17 are
+absent.** The fraction is stated in §1.4.
 
 ---
 
@@ -64,10 +65,11 @@ of this section.
 
 ### 1.2 The 16 network CLI commands
 
-Ledger source: `docs/technical/rust-parity-ledger.md:7` (**69 of 88** implemented
-on `main`; it read 67 when this branch was cut, and the two that moved —
-`dashboard` and `ui` — are the local stubs this card excludes). The 19 remaining
-stubs are enumerated in the table below. Dispatch: a command with no `IMPLEMENTED`
+Ledger source: `docs/technical/rust-parity-ledger.md:7` (**73 of 88** implemented
+on `main`; it read 69 when this section was written, and the four that moved —
+`dashboard`, `ui`, `post` and `xpst_post` — are the local stubs and the publish
+seam this card completes). The 15 remaining stubs are enumerated in the table
+below. Dispatch: a command with no `IMPLEMENTED`
 entry answers `NOT_IMPLEMENTED`
 (`crates/xpst-cli/src/lib.rs:162`, `crates/xpst-cli/src/exit.rs:23`).
 
@@ -81,7 +83,7 @@ entry answers `NOT_IMPLEMENTED`
 | 6 | `health` | `crates/xpst-limits/src/cooldowns.rs:60` (cooldown view), `crates/xpst-auth/src/canonical.rs:312` (auth table), `crates/xpst-state` (statistics) | `src/xpst/cli.py:2322` → `src/xpst/engine.py:1840` | **partial** | The command handler itself, plus five of the eight blocks Python assembles: source health, circuit breakers, quota status, stored-session ages (`src/xpst/cli.py:88`) and the network probe. Only `platforms`, `rate_limit_cooldowns` and `state` have Rust producers |
 | 7 | `messenger check-comments` | `crates/xpst-provider-meta/src/lib.rs:1` (five-line stub) | `src/xpst/cli.py:5128` → `src/xpst/platforms/messenger.py:528` | **absent** | The whole Meta messaging adapter (Graph `/me/messages`, comment scan, reply rules) |
 | 8 | `onboard` | `crates/xpst-surface/src/setup_transaction.rs` (the `setup`/`wizard` transaction, ported) | `src/xpst/cli.py:2894` → `src/xpst/connect.py:2013` | **partial** | `test_connections` (live) and the delegation to `connect`; the resumable transaction underneath is already ported and byte-compared |
-| 9 | `post` | `crates/xpst-core/src/plan.rs:1` (route plan), `crates/xpst-core/src/visibility.rs:1` (visibility), `crates/xpst-media/src/specs.rs:102` (ingest verdict), `crates/xpst-pipeline/src/pipeline.rs:281` (plan/confirm/publish) | `src/xpst/cli.py:1096` → `src/xpst/services/post_service.py:244`, `src/xpst/services/upload_service.py:94` | **partial** | The composition: media encode (no Rust encoder exists), `DestinationPublisher` adapters, the state sink, and the CLI handler. Every *decision* is ported; no *call* is wired |
+| 9 | `post` | `crates/xpst-publish/src/live.rs:1` (the composition root), `crates/xpst-publish/src/bluesky.rs:1` (the `DestinationPublisher`), `crates/xpst-publish/src/state_sink.rs:1` (`state.json`), `crates/xpst-publish/src/defer.rs:1` (the posting window) | `src/xpst/cli.py:1096` → `src/xpst/services/post_service.py:244`, `src/xpst/services/upload_service.py:94` | **implemented** (Bluesky) | Text posts publish through the pipeline and write `state.json`; the live document is replayed from `crates/xpst-publish/tests/fixtures/python_post_live.json`. Media encode (no Rust encoder exists) and the YouTube/X/Instagram adapters are tranche 6 |
 | 10 | `refresh-tokens` | `crates/xpst-authflow/src/flow.rs:285` (request params), `crates/xpst-auth/src/credentials.rs:150` (store write) | `src/xpst/cli.py:4268` → `src/xpst/token_refresh.py:350` | **absent** | The token-endpoint POST, the due-token selection, and the bounded retry/deadline policy |
 | 11 | `run` | `crates/xpst-pipeline/src/pipeline.rs:281` | `src/xpst/cli.py:641` → `src/xpst/engine.py:552` | **absent** | The source fetch (`crates/xpst-source/src/lib.rs:1` is a stub), the pidfile guard, and `post` |
 | 12 | `schedule run` | `crates/xpst-state/src/schedule.rs:61` (listing) | `src/xpst/cli.py:6710` → `src/xpst/schedule_manager.py:280` | **absent** | `get_due()` (no Rust equivalent — the schedule module lists, adds, pauses and resumes but never selects due entries) and `post` |
@@ -113,19 +115,20 @@ Registry source: `crates/xpst-mcp/src/registry.rs:137` (`ENTRIES`), counted by
 
 | Surface | Implemented | Partial | Absent | Total |
 |---|---|---|---|---|
-| CLI network commands | 0 | 5 (`auth`, `health`, `onboard`, `post`, `serve`) | 11 | **16** |
-| MCP network tools | 0 | 3 (`xpst_post`, `xpst_health`, `xpst_auth_status`) | 6 | **9** |
-| **Total** | **0** | **8** | **17** | **25** |
+| CLI network commands | 1 (`post`) | 4 (`auth`, `health`, `onboard`, `serve`) | 11 | **16** |
+| MCP network tools | 1 (`xpst_post`) | 2 (`xpst_health`, `xpst_auth_status`) | 6 | **9** |
+| **Total** | **2** | **6** | **17** | **25** |
 
-**0 of 25 network surfaces are implemented. 8 of 25 (32 %) have a ported component
-set with a named gap. 17 of 25 (68 %) are absent.**
+**2 of 25 network surfaces are implemented (`post` and `xpst_post`, live on
+Bluesky). 6 of 25 (24 %) have a ported component set with a named gap. 17 of 25
+(68 %) are absent.**
 
-The 8 partials are not evenly distributed: `post` alone accounts for 2 of them
-(CLI + MCP) and is the prerequisite for **8 of the 17 absent surfaces** — the CLI
-`run`, `watch`, `backfill`, `schedule run` and `failures retry`, and the MCP
-`xpst_run`, `xpst_backfill` and `xpst_failures_retry`. That is why `post` is
-tranches 4 and 6 rather than tranche 1: it is the highest-leverage single
-component in the plan, and it is also the one that spends money.
+The 6 partials are not evenly distributed: `post`'s completion is the
+prerequisite for **8 of the 17 absent surfaces** — the CLI `run`, `watch`,
+`backfill`, `schedule run` and `failures retry`, and the MCP `xpst_run`,
+`xpst_backfill` and `xpst_failures_retry`. That is why `post` was tranches 4 and
+5 rather than tranche 1: it is the highest-leverage single component in the plan,
+and it is also the one that spends money.
 
 ### 1.5 What is genuinely strong already
 

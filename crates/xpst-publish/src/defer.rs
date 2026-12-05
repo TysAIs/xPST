@@ -209,7 +209,7 @@ fn queue_entry(
     fire_at: &ZonedDateTime,
 ) -> Value {
     let operation_id = uuid::Uuid::new_v4().to_string();
-    let zone = jiff::tz::TimeZone::system();
+    let zone = crate::window::local_zone();
     let per_platform_captions: Vec<(String, String)> = request
         .caption_for
         .iter()
@@ -261,7 +261,7 @@ fn python_naive_isoformat(now_ms: i64) -> String {
     let Ok(stamp) = jiff::Timestamp::from_millisecond(now_ms) else {
         return String::new();
     };
-    let zoned = stamp.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let zoned = stamp.to_zoned_datetime(crate::window::local_zone());
     if zoned.subsec_nanosecond() / 1_000 == 0 {
         zoned.strftime("%Y-%m-%dT%H:%M:%S").to_string()
     } else {
@@ -289,7 +289,7 @@ pub fn iso_from_ms_public(ms: i64) -> String {
     let Ok(stamp) = jiff::Timestamp::from_millisecond(ms) else {
         return String::new();
     };
-    python_isoformat(&stamp.to_zoned_datetime(jiff::tz::TimeZone::system()))
+    python_isoformat(&stamp.to_zoned_datetime(crate::window::local_zone()))
 }
 
 #[cfg(test)]
