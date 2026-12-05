@@ -146,6 +146,16 @@ pub struct DeferredOutcome {
     pub resume_after_ms: i64,
     pub source: DeferSource,
     pub detail: String,
+    /// The provider's own machine metadata, when the deferral came from a
+    /// provider answer rather than from the gate.
+    ///
+    /// A 429 is the case that needs it: the shipped uploader's `UploadResult`
+    /// carries `{code: rate_limited, retry_after_s, status: 429}` and the MCP
+    /// document serves that object verbatim. The pipeline records the wait (it
+    /// is a wait for this engine) but must not lose the facts the uploader
+    /// reported, or the document cannot be reproduced. Empty for a pacing
+    /// deferral, which no provider answered.
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Nothing was attempted. `code` is stable and is what a caller branches on.
@@ -431,6 +441,7 @@ mod tests {
             resume_after_ms: 10,
             source: DeferSource::Pacing,
             detail: String::new(),
+            metadata: serde_json::Map::new(),
         })
     }
 

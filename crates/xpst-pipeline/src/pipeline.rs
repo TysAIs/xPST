@@ -520,6 +520,9 @@ impl<'a> Pipeline<'a> {
                         resume_after_ms: until_ms,
                         source: DeferSource::Pacing,
                         detail,
+                        // The gate answered, not a provider: no uploader
+                        // metadata exists for this wait.
+                        metadata: serde_json::Map::new(),
                     }),
                 );
                 plan.release(&platform, run.owner);
@@ -576,6 +579,7 @@ impl<'a> Pipeline<'a> {
                             resume_after_ms,
                             source: DeferSource::Provider,
                             detail,
+                            metadata: serde_json::Map::new(),
                         }),
                     );
                     plan.release(&platform, run.owner);
@@ -598,6 +602,7 @@ impl<'a> Pipeline<'a> {
                 ProviderOutcome::RateLimited {
                     retry_after_ms,
                     detail,
+                    metadata,
                 } => {
                     self.gate.note_rate_limit(
                         &platform,
@@ -613,6 +618,7 @@ impl<'a> Pipeline<'a> {
                             resume_after_ms: run.now_ms.saturating_add(wait),
                             source: DeferSource::RateLimit,
                             detail,
+                            metadata,
                         }),
                     );
                     plan.release(&platform, run.owner);

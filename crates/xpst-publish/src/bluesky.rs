@@ -156,7 +156,9 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                 class: FailureClass::Permanent,
                 code: "BLUESKY_NEEDS_REAUTH".to_owned(),
                 detail: xpst_core::errors::truncate_error(&detail),
-                metadata: serde_json::json!({"code": "auth"}),
+                // The shipped `UploadResult` for a 401 carries the uploader's
+                // `rejected` code, which the MCP document serves verbatim.
+                metadata: serde_json::json!({"code": "rejected"}),
             },
             PublishOutcome::Unconfirmed(unconfirmed) => ProviderOutcome::Unknown {
                 detail: xpst_core::errors::truncate_error(&unconfirmed.detail),
@@ -169,9 +171,22 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
             } => {
                 let detail = xpst_core::errors::truncate_error(&detail);
                 if code == FailureCode::RateLimited {
+                    // The shipped `_http_failure` builds the uploader's own
+                    // metadata for a 429 — `{code: rate_limited, retry_after_s,
+                    // status: 429}` — and the MCP document serves it verbatim.
+                    // `retry_after_s` is the provider's own number (null when it
+                    // sent no `Retry-After`), never a derived wait.
+                    let mut metadata = serde_json::Map::new();
+                    metadata.insert("code".to_owned(), serde_json::json!("rate_limited"));
+                    metadata.insert(
+                        "retry_after_s".to_owned(),
+                        serde_json::json!(retry_after_ms.map(|ms| ms / 1000)),
+                    );
+                    metadata.insert("status".to_owned(), serde_json::json!(429));
                     ProviderOutcome::RateLimited {
                         retry_after_ms,
                         detail,
+                        metadata,
                     }
                 } else {
                     ProviderOutcome::Failed {
@@ -405,12 +420,17 @@ mod tests {
         let ProviderOutcome::RateLimited {
             retry_after_ms,
             detail,
+            metadata,
         } = outcome
         else {
             panic!("expected a rate limit, got {outcome:?}");
         };
         assert_eq!(retry_after_ms, Some(30_000));
         assert!(detail.contains("RateLimitExceeded"), "{detail}");
+        // The uploader's own metadata, which the MCP document serves verbatim.
+        assert_eq!(metadata["code"], serde_json::json!("rate_limited"));
+        assert_eq!(metadata["retry_after_s"], serde_json::json!(30));
+        assert_eq!(metadata["status"], serde_json::json!(429));
     }
 
     #[tokio::test]

@@ -63,6 +63,10 @@ pub enum ProviderOutcome {
     RateLimited {
         retry_after_ms: Option<i64>,
         detail: String,
+        /// The uploader's own machine metadata for the answer
+        /// (`{code: rate_limited, retry_after_s, status: 429}`), which the MCP
+        /// document serves verbatim. Empty when the adapter reported none.
+        metadata: serde_json::Map<String, serde_json::Value>,
     },
     /// The call's result cannot be determined locally.
     Unknown { detail: String },

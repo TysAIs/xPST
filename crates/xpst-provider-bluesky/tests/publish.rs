@@ -380,18 +380,31 @@ async fn a_rejected_app_password_surfaces_as_needs_reauth() {
 }
 
 #[tokio::test]
-async fn a_session_that_expires_mid_post_surfaces_as_needs_reauth_and_is_dropped() {
+async fn a_session_that_expires_mid_post_is_the_uploaders_post_failure_and_is_dropped() {
     let fake = FakeTransport::new();
     fake.fail_create(TransportError::Unauthorized {
-        detail: "ExpiredToken: token expired".to_owned(),
+        detail: "createRecord answered HTTP 401 (ExpiredToken: token expired)".to_owned(),
     });
     let provider = provider(fake);
 
     let outcome = provider.publish_text("hello").await;
-    let PublishOutcome::NeedsReauth { detail } = outcome else {
-        panic!("expected needs_reauth, got {outcome:?}");
+    // The shipped `_http_failure` sentence for a 401, not the
+    // `BLUESKY_AUTH_FAILED` one a rejected login gets.
+    let PublishOutcome::Failed {
+        code,
+        retryable,
+        detail,
+        ..
+    } = outcome
+    else {
+        panic!("expected the uploader's post failure, got {outcome:?}");
     };
-    assert!(detail.contains("ExpiredToken"), "{detail}");
+    assert_eq!(code, xpst_provider_bluesky::FailureCode::Rejected);
+    assert!(!retryable);
+    assert_eq!(
+        detail,
+        "BLUESKY_POST_FAILED: HTTP 401 (ExpiredToken: token expired)"
+    );
 
     // The dead session is forgotten, so the next attempt logs in again.
     provider.transport().clear_failures();

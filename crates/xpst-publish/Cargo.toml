@@ -23,6 +23,12 @@ publish = false
 [dependencies]
 async-trait = "0.1"
 jiff.workspace = true
+# `describe_remediation` is three `re.search` expressions, and the hint is part
+# of the compared document. `regex` is already in the graph (atrium-api pulls it
+# in for `xpst-provider-bluesky`), so this adds no new dependency tree — and a
+# hand-rolled word split got `quotaexceeded` and `quota: limit` wrong in both
+# directions.
+regex = "1"
 serde_json.workspace = true
 # The content identity the pipeline's idempotency key is derived from, and the
 # `video_id` the state document keys on (`compute_content_hash`). `sha2` is

@@ -34,8 +34,6 @@
 //! id every later call takes — `xpst delete`, the readback, the reconcile — so
 //! this engine reports it. The ledger records the divergence.
 
-use std::path::Path;
-
 use serde_json::{json, Value};
 
 use xpst_pipeline::outcome::DestinationOutcome;
@@ -71,12 +69,7 @@ pub fn destination_row(platform: &str, state: &str, reason: Option<&str>) -> Val
 /// `Defer` is a `deferred` row. The pipeline records both as
 /// `DestinationOutcome::Deferred`, so the source decides the word.
 #[must_use]
-pub fn cli_platform_entry(
-    platform: &str,
-    outcome: &DestinationOutcome,
-    now_ms: i64,
-    config_dir: &Path,
-) -> Value {
+pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
     let mut entry = serde_json::Map::new();
     match outcome {
         DestinationOutcome::Published(published) => {
@@ -113,8 +106,7 @@ pub fn cli_platform_entry(
                 entry.insert("platform".to_owned(), json!(platform));
                 entry.insert("retryable".to_owned(), json!(true));
                 entry.insert("terminal".to_owned(), json!(false));
-                if let Some(hint) = remediation_hint(platform, &deferred.detail, now_ms, config_dir)
-                {
+                if let Some(hint) = remediation_hint(platform, &deferred.detail) {
                     entry.insert("hint".to_owned(), json!(hint));
                 }
             } else {
@@ -166,7 +158,7 @@ pub fn cli_platform_entry(
                 "terminal".to_owned(),
                 json!(failed.class.as_str() != "retryable"),
             );
-            if let Some(hint) = remediation_hint(platform, &failed.detail, now_ms, config_dir) {
+            if let Some(hint) = remediation_hint(platform, &failed.detail) {
                 entry.insert("hint".to_owned(), json!(hint));
             }
         }
@@ -174,30 +166,35 @@ pub fn cli_platform_entry(
     Value::Object(entry)
 }
 
-/// `describe_remediation`'s patterns a Bluesky failure can carry.
+/// `describe_remediation` — the shipped helper, ported against its own regexes.
 ///
-/// The shipped helper (`src/xpst/utils/errors.py:397`) recognises three
-/// families, in this order, and returns `None` when none matches — a caller
-/// falls back to the raw error rather than inventing advice. A Bluesky publish
-/// can produce the quota and re-auth families; the sentences are the shipped
-/// constants verbatim, because the hint is part of the compared document.
+/// `src/xpst/utils/errors.py:397` recognises three families, in this order, and
+/// returns `None` when none matches (a caller falls back to the raw error rather
+/// than inventing advice). The hint is part of the compared document, so the
+/// patterns are the shipped `re.search` expressions and the sentences are the
+/// shipped constants verbatim — a paraphrase is a divergence.
+///
+/// The three regexes, exactly as Python spells them:
+///
+/// * quota — `quota\s*(exceeded|reached|limit)|daily\s*(quota|limit)`
+/// * scope — `scope|permission|access\s*denied|unauthorized\s*client|forbidden`
+/// * re-auth — `token\s*(expired|invalid|revoked)|invalid_grant|session\s*expired|login\s*required|unauthorized|401|credentials?\s*expired`
+///
+/// `\s` is Unicode whitespace in Python, which is what `regex`'s `\s` is too, so
+/// the expressions are used as written rather than hand-rolled word splitting
+/// (which got `quotaexceeded` and `quota: limit` wrong in both directions).
 #[must_use]
-pub fn remediation_hint(
-    platform: &str,
-    message: &str,
-    now_ms: i64,
-    config_dir: &Path,
-) -> Option<String> {
+pub fn remediation_hint(platform: &str, message: &str) -> Option<String> {
     if message.is_empty() {
         return None;
     }
     let text = message.to_lowercase();
     // Quota: checked before auth — "quota exceeded" never means re-auth.
-    if quota_pattern(&text) {
-        return Some(quota_hint(now_ms, config_dir));
+    if QUOTA_PATTERN.is_match(&text) {
+        return Some(QUOTA_HINT.to_owned());
     }
     // Missing scope / permission.
-    if scope_pattern(&text) {
+    if SCOPE_PATTERN.is_match(&text) {
         return Some(
             SCOPE_HINTS
                 .iter()
@@ -207,123 +204,34 @@ pub fn remediation_hint(
         );
     }
     // Expired / revoked credentials.
-    if reauth_pattern(&text) {
+    if REAUTH_PATTERN.is_match(&text) {
         return Some(REAUTH_HINT.replace("{platform}", platform));
     }
     None
 }
 
 /// `re.search(r"quota\s*(exceeded|reached|limit)|daily\s*(quota|limit)", text)`.
-fn quota_pattern(text: &str) -> bool {
-    // `\s*` spans newlines too, so the words are split on any whitespace run.
-    let words: Vec<&str> = text.split_whitespace().collect();
-    for (index, word) in words.iter().enumerate() {
-        let bare = word.trim_matches(|ch: char| !ch.is_alphanumeric());
-        if bare == "quota" {
-            if let Some(next) = words.get(index + 1) {
-                let next = next.trim_matches(|ch: char| !ch.is_alphanumeric());
-                if matches!(next, "exceeded" | "reached" | "limit") {
-                    return true;
-                }
-            }
-        }
-        if bare == "daily" {
-            if let Some(next) = words.get(index + 1) {
-                let next = next.trim_matches(|ch: char| !ch.is_alphanumeric());
-                if matches!(next, "quota" | "limit") {
-                    return true;
-                }
-            }
-        }
-    }
-    // The shipped regex's second alternative is `daily\s*(quota|limit)` with no
-    // trailing word, so "daily quota" alone matches; the first alternative needs
-    // its verb. Both are covered above; this is the `quota limit` spelling with
-    // punctuation between the words ("quota: limit").
-    text.contains("quota limit") || text.contains("quota: limit")
-}
-
-/// `re.search(r"quota\s*(exceeded|reached|limit)|daily\s*(quota|limit)", text)`
-/// — the `describe_remediation` quota test, which is NOT the same regex as
+///
+/// This is `describe_remediation`'s quota test, which is NOT the same regex as
 /// `_FATAL_PATTERNS`' `daily\s*(quota|limit)\s*(exceeded|reached)`.
-#[cfg(test)]
-mod quota_pattern_tests {
-    use super::quota_pattern;
-
-    #[test]
-    fn the_shipped_quota_regex_is_reproduced() {
-        for text in [
-            "quota exceeded",
-            "quota reached",
-            "quota limit",
-            "daily quota",
-            "daily limit",
-            "quota: limit",
-            "QUOTA EXCEEDED",
-        ] {
-            assert!(quota_pattern(&text.to_lowercase()), "{text} must match");
-        }
-        for text in [
-            "rate limited",
-            "too many requests",
-            "invalid request",
-            "quota",
-            "daily",
-        ] {
-            assert!(
-                !quota_pattern(&text.to_lowercase()),
-                "{text} must not match"
-            );
-        }
-    }
-}
+static QUOTA_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"quota\s*(exceeded|reached|limit)|daily\s*(quota|limit)")
+        .expect("the shipped quota regex compiles")
+});
 
 /// `re.search(r"scope|permission|access\s*denied|unauthorized\s*client|forbidden", text)`.
-fn scope_pattern(text: &str) -> bool {
-    text.contains("scope")
-        || text.contains("permission")
-        || text.contains("access denied")
-        || text.contains("unauthorized client")
-        || text.contains("forbidden")
-}
+static SCOPE_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"scope|permission|access\s*denied|unauthorized\s*client|forbidden")
+        .expect("the shipped scope regex compiles")
+});
 
 /// `re.search(r"token\s*(expired|invalid|revoked)|invalid_grant|session\s*expired|login\s*required|unauthorized|401|credentials?\s*expired", text)`.
-fn reauth_pattern(text: &str) -> bool {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    for (index, word) in words.iter().enumerate() {
-        let bare = word.trim_matches(|ch: char| !ch.is_alphanumeric());
-        if bare == "token" {
-            if let Some(next) = words.get(index + 1) {
-                let next = next.trim_matches(|ch: char| !ch.is_alphanumeric());
-                if matches!(next, "expired" | "invalid" | "revoked") {
-                    return true;
-                }
-            }
-        }
-        if bare == "session" {
-            if let Some(next) = words.get(index + 1) {
-                if next.trim_matches(|ch: char| !ch.is_alphanumeric()) == "expired" {
-                    return true;
-                }
-            }
-        }
-        if bare == "login" {
-            if let Some(next) = words.get(index + 1) {
-                if next.trim_matches(|ch: char| !ch.is_alphanumeric()) == "required" {
-                    return true;
-                }
-            }
-        }
-        if bare == "credential" || bare == "credentials" {
-            if let Some(next) = words.get(index + 1) {
-                if next.trim_matches(|ch: char| !ch.is_alphanumeric()) == "expired" {
-                    return true;
-                }
-            }
-        }
-    }
-    text.contains("invalid_grant") || text.contains("unauthorized") || text.contains("401")
-}
+static REAUTH_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(
+        r"token\s*(expired|invalid|revoked)|invalid_grant|session\s*expired|login\s*required|unauthorized|401|credentials?\s*expired",
+    )
+    .expect("the shipped re-auth regex compiles")
+});
 
 /// `_SCOPE_HINTS` — the per-platform sentences, verbatim.
 const SCOPE_HINTS: [(&str, &str); 4] = [
@@ -356,38 +264,18 @@ const SCOPE_HINTS: [(&str, &str); 4] = [
 const DEFAULT_SCOPE_HINT: &str = "The access token is missing a required permission/scope. \
                                   Re-authorize the platform with: xpst connect <platform>";
 
-/// `_QUOTA_HINT`, with its one live number substituted.
+/// `_QUOTA_HINT`, verbatim.
 ///
-/// The shipped constant is an f-string: `{quota.get("youtube", {}).get("limit",
-/// 100)}` — the YouTube daily cap the quota ledger reports, defaulting to 100.
-/// A hint that hardcoded 100 would be wrong on a deployment whose cap differs,
-/// so the caller passes the instant and this reads the same ledger Python reads.
-fn quota_hint(now_ms: i64, config_dir: &Path) -> String {
-    let limit = youtube_daily_limit(now_ms, config_dir);
-    format!(
-        "Daily API quota is used up. Run `xpst quota` to see usage. YouTube uploads bill to \
-         their own videos.insert bucket — {limit} calls/day at 1 unit per call (Google Quota \
-         Calculator, updated 2026-11-12; uploads stopped drawing on the shared 10,000-unit pool \
-         on 2026-06-01), and xPST's own uploads/day cap may be the limit you hit first. A higher \
-         platform allowance requires Google's quota-increase form."
-    )
-}
-
-/// `quota.get("youtube", {}).get("limit", 100)` — the ledger's own number.
-fn youtube_daily_limit(now_ms: i64, config_dir: &Path) -> u64 {
-    let _ = now_ms;
-    let Ok(text) = std::fs::read_to_string(config_dir.join("quota.json")) else {
-        return 100;
-    };
-    let Ok(document) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return 100;
-    };
-    document
-        .get("youtube")
-        .and_then(|youtube| youtube.get("limit"))
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(100)
-}
+/// The shipped constant is a plain string: the `100 calls/day` is a literal, not
+/// an f-string over the quota ledger (the ledger's own `limit` is a different
+/// field, rendered by `xpst quota`). Substituting a live number here would make
+/// the hint disagree with the engine it is copied from.
+const QUOTA_HINT: &str = "Daily API quota is used up. Run `xpst quota` to see usage. YouTube \
+                          uploads bill to their own videos.insert bucket — 100 calls/day at 1 \
+                          unit per call (Google Quota Calculator, updated 2026-11-12; uploads \
+                          stopped drawing on the shared 10,000-unit pool on 2026-06-01), and \
+                          xPST's own uploads/day cap may be the limit you hit first. A higher \
+                          platform allowance requires Google's quota-increase form.";
 
 /// `_REAUTH_HINT`, with `{platform}` substituted.
 const REAUTH_HINT: &str = "Re-authorize the platform (takes under a minute; the new token is \
@@ -398,7 +286,7 @@ const REAUTH_HINT: &str = "Re-authorize the platform (takes under a minute; the 
 /// `exit_code` is inserted only when the run published nothing, exactly as the
 /// shipped command does (`if exit_code != EXIT_SUCCESS`).
 #[must_use]
-pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Value {
+pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
     match outcome {
         LiveOutcome::Window(verdict) => {
             let mut payload = verdict.to_payload();
@@ -429,7 +317,6 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Val
             video_id,
             caption,
             composition,
-            now_ms,
             ..
         } => {
             let mut payload = serde_json::Map::new();
@@ -437,10 +324,7 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Val
             payload.insert("caption".to_owned(), json!(caption));
             payload.insert("all_success".to_owned(), json!(false));
             payload.insert("partial_success".to_owned(), json!(false));
-            payload.insert(
-                "platforms".to_owned(),
-                Value::Object(platforms_map(states, *now_ms, config_dir)),
-            );
+            payload.insert("platforms".to_owned(), Value::Object(platforms_map(states)));
             payload.insert(
                 "content_type".to_owned(),
                 json!(composition.detected_content_type),
@@ -469,7 +353,6 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Val
             caption,
             captions,
             composition,
-            now_ms,
             ..
         } => {
             let mut payload = serde_json::Map::new();
@@ -485,7 +368,7 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Val
             payload.insert("partial_success".to_owned(), json!(status == "posted"));
             payload.insert(
                 "platforms".to_owned(),
-                Value::Object(platforms_from_report(report, *now_ms, config_dir)),
+                Value::Object(platforms_from_report(report)),
             );
             payload.insert(
                 "content_type".to_owned(),
@@ -531,7 +414,7 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32, config_dir: &Path) -> Val
 /// `results.<p>` is the whole `UploadResult` (`asdict`), which is why it carries
 /// `metadata` and the `outcome`/`status` pair the CLI's entry does not.
 #[must_use]
-pub fn live_mcp(outcome: &LiveOutcome, _config_dir: &Path) -> Value {
+pub fn live_mcp(outcome: &LiveOutcome) -> Value {
     match outcome {
         LiveOutcome::Window(verdict) => {
             let mut payload = verdict.to_payload();
@@ -599,7 +482,6 @@ pub fn live_mcp(outcome: &LiveOutcome, _config_dir: &Path) -> Value {
             caption,
             captions,
             composition,
-            now_ms,
             ..
         } => {
             let mut payload = serde_json::Map::new();
@@ -607,7 +489,7 @@ pub fn live_mcp(outcome: &LiveOutcome, _config_dir: &Path) -> Value {
             payload.insert("caption".to_owned(), json!(caption));
             payload.insert(
                 "results".to_owned(),
-                Value::Object(results_from_report(report, *now_ms)),
+                Value::Object(results_from_report(report)),
             );
             payload.insert(
                 "all_success".to_owned(),
@@ -645,17 +527,13 @@ pub fn live_mcp(outcome: &LiveOutcome, _config_dir: &Path) -> Value {
 }
 
 /// `platforms.<p>` for the CLI, from the pipeline's own report.
-fn platforms_from_report(
-    report: &PlanReport,
-    now_ms: i64,
-    config_dir: &Path,
-) -> serde_json::Map<String, Value> {
+fn platforms_from_report(report: &PlanReport) -> serde_json::Map<String, Value> {
     let mut platforms = serde_json::Map::new();
     for entry in report.entries() {
         if let Some(outcome) = entry.outcome.as_ref() {
             platforms.insert(
                 entry.platform.clone(),
-                cli_platform_entry(&entry.platform, outcome, now_ms, config_dir),
+                cli_platform_entry(&entry.platform, outcome),
             );
         }
     }
@@ -663,13 +541,13 @@ fn platforms_from_report(
 }
 
 /// `results.<p>` for the MCP tool, from the pipeline's own report.
-fn results_from_report(report: &PlanReport, now_ms: i64) -> serde_json::Map<String, Value> {
+fn results_from_report(report: &PlanReport) -> serde_json::Map<String, Value> {
     let mut results = serde_json::Map::new();
     for entry in report.entries() {
         if let Some(outcome) = entry.outcome.as_ref() {
             results.insert(
                 entry.platform.clone(),
-                mcp_result_entry(&entry.platform, outcome, now_ms),
+                mcp_result_entry(&entry.platform, outcome),
             );
         }
     }
@@ -677,20 +555,13 @@ fn results_from_report(report: &PlanReport, now_ms: i64) -> serde_json::Map<Stri
 }
 
 /// `platforms.<p>` for a run that attempted nothing: one entry per plan row.
-fn platforms_map(
-    states: &[Value],
-    now_ms: i64,
-    config_dir: &Path,
-) -> serde_json::Map<String, Value> {
+fn platforms_map(states: &[Value]) -> serde_json::Map<String, Value> {
     let mut platforms = serde_json::Map::new();
     for state in states {
         let Some(platform) = state.get("platform").and_then(Value::as_str) else {
             continue;
         };
-        platforms.insert(
-            platform.to_owned(),
-            cli_entry_from_state(state, now_ms, config_dir),
-        );
+        platforms.insert(platform.to_owned(), cli_entry_from_state(state));
     }
     platforms
 }
@@ -712,7 +583,7 @@ fn results_map(states: &[Value]) -> serde_json::Map<String, Value> {
 /// `_result_to_dict` renders `UploadResult`; a row the plan decided against is
 /// `skipped_unconnected_result` / `unsupported_format_result`, whose `success` is
 /// false, `outcome` is `failed` and `retryable` is `false`.
-fn cli_entry_from_state(state: &Value, now_ms: i64, config_dir: &Path) -> Value {
+fn cli_entry_from_state(state: &Value) -> Value {
     let platform = state.get("platform").and_then(Value::as_str).unwrap_or("");
     let word = state.get("state").and_then(Value::as_str).unwrap_or("");
     let reason = state.get("reason").cloned().unwrap_or(Value::Null);
@@ -746,7 +617,7 @@ fn cli_entry_from_state(state: &Value, now_ms: i64, config_dir: &Path) -> Value 
             // `_result_to_dict` adds the hint for any failed row carrying an
             // error, so a plan row that matches a known family gets one too.
             if let Some(text) = reason.as_str() {
-                if let Some(hint) = remediation_hint(platform, text, now_ms, config_dir) {
+                if let Some(hint) = remediation_hint(platform, text) {
                     entry.insert("hint".to_owned(), json!(hint));
                 }
             }
@@ -814,7 +685,7 @@ fn mcp_entry_from_state(state: &Value) -> Value {
 /// reported. Reproduced here so an agent that reads `metadata.rkey` (the record
 /// key it would need to delete the post) finds it.
 #[must_use]
-pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome, now_ms: i64) -> Value {
+pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
     let (success, status, post_id, post_url, error, retryable, metadata) = match outcome {
         DestinationOutcome::Published(published) => {
             let mut metadata = serde_json::Map::new();
@@ -862,14 +733,7 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome, now_ms: i6
                     Value::Null,
                     json!(deferred.detail),
                     Some(true),
-                    json!({
-                        "code": "rate_limited",
-                        "retry_after_s": deferred
-                            .resume_after_ms
-                            .checked_sub(now_ms)
-                            .map(|ms| ms / 1000),
-                        "status": 429,
-                    }),
+                    Value::Object(deferred.metadata.clone()),
                 )
             } else {
                 (
@@ -1221,8 +1085,6 @@ mod tests {
                 cid: Some("bafyrecord".to_owned()),
                 handle: Some("xpst-fake.example".to_owned()),
             }),
-            1_000,
-            Path::new("/nonexistent-profile"),
         );
         assert_eq!(entry["post_id"], json!("at://did/app.bsky.feed.post/abc"));
         assert_eq!(entry["success"], json!(true));
@@ -1237,9 +1099,8 @@ mod tests {
                 resume_after_ms: 1_000,
                 source: xpst_pipeline::outcome::DeferSource::Pacing,
                 detail: "pacing".to_owned(),
+                metadata: serde_json::Map::new(),
             }),
-            1_000,
-            Path::new("/nonexistent-profile"),
         );
         assert_eq!(entry["outcome"], json!("deferred"));
         assert_eq!(entry["success"], json!(false));
@@ -1247,28 +1108,30 @@ mod tests {
     }
 
     /// The shipped text path has no cooldown gate, so a 429 is the uploader's
-    /// own failure: `failed`, `retryable: true`, exit 4 — never a deferral.
+    /// own failure: `failed`, `retryable: true`, exit 4 — never a deferral. The
+    /// MCP document serves the uploader's own metadata verbatim, and
+    /// `retry_after_s` is the provider's number, not a derived wait.
     #[test]
     fn a_provider_rate_limit_is_the_uploaders_failure() {
+        let mut metadata = serde_json::Map::new();
+        metadata.insert("code".to_owned(), json!("rate_limited"));
+        metadata.insert("retry_after_s".to_owned(), json!(900));
+        metadata.insert("status".to_owned(), json!(429));
         let outcome = DestinationOutcome::Deferred(xpst_pipeline::outcome::DeferredOutcome {
             resume_after_ms: 901_000,
             source: xpst_pipeline::outcome::DeferSource::RateLimit,
             detail: "BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900)"
                 .to_owned(),
+            metadata,
         });
-        let entry = cli_platform_entry(
-            "bluesky",
-            &outcome,
-            1_000,
-            Path::new("/nonexistent-profile"),
-        );
+        let entry = cli_platform_entry("bluesky", &outcome);
         assert_eq!(entry["outcome"], json!("failed"));
         assert_eq!(entry["status"], json!("failed"));
         assert_eq!(entry["retryable"], json!(true));
         assert_eq!(entry["terminal"], json!(false));
         assert_eq!(failure_exit_code(&outcome), Some(4));
 
-        let result = mcp_result_entry("bluesky", &outcome, 1_000);
+        let result = mcp_result_entry("bluesky", &outcome);
         assert_eq!(result["outcome"], json!("failed"));
         assert_eq!(result["retryable"], json!(true));
         assert_eq!(result["metadata"]["code"], json!("rate_limited"));
@@ -1277,11 +1140,10 @@ mod tests {
     }
 
     /// The shipped `describe_remediation` families, in its order, with its
-    /// sentences. The hint is part of the compared document, so a paraphrase is
-    /// a divergence — this pins the text, not just the presence.
+    /// sentences and its own regexes. The hint is part of the compared document,
+    /// so a paraphrase is a divergence — this pins the text, not just presence.
     #[test]
     fn the_remediation_hint_is_the_shipped_sentence() {
-        let profile = Path::new("/nonexistent-profile");
         // A 429 is NOT the quota family: the shipped regex needs `quota` plus a
         // verb, and "RateLimitExceeded" is not one. So a throttled post gets no
         // hint at all — which is what the captured document shows.
@@ -1290,16 +1152,22 @@ mod tests {
                 "bluesky",
                 "BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900). \
                  RateLimitExceeded: Too many requests",
-                1_000,
-                profile,
             ),
             None
         );
 
-        let quota = remediation_hint("bluesky", "YouTube quota exceeded", 1_000, profile)
+        // Pinned as a LITERAL, not against `QUOTA_HINT`: comparing the constant
+        // to itself would pass with the sentence rewritten.
+        let quota = remediation_hint("bluesky", "YouTube quota exceeded")
             .expect("a quota failure is the quota family");
-        assert!(quota.starts_with("Daily API quota is used up."), "{quota}");
-        assert!(quota.contains("100 calls/day"), "{quota}");
+        assert_eq!(
+            quota,
+            "Daily API quota is used up. Run `xpst quota` to see usage. YouTube uploads bill to \
+             their own videos.insert bucket — 100 calls/day at 1 unit per call (Google Quota \
+             Calculator, updated 2026-11-12; uploads stopped drawing on the shared 10,000-unit \
+             pool on 2026-06-01), and xPST's own uploads/day cap may be the limit you hit first. \
+             A higher platform allowance requires Google's quota-increase form."
+        );
 
         // The re-auth family needs one of its markers; `BLUESKY_AUTH_FAILED`
         // alone is not one (the shipped regex lists `token expired`,
@@ -1309,8 +1177,6 @@ mod tests {
             "bluesky",
             "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password \
              (InvalidPassword: bad password). Session expired.",
-            1_000,
-            profile,
         )
         .expect("a session-expired failure is the re-auth family");
         assert_eq!(
@@ -1320,24 +1186,71 @@ mod tests {
         );
 
         // Quota is checked before auth: "quota exceeded" never means re-auth.
-        let both = remediation_hint(
-            "bluesky",
-            "quota exceeded and the token expired",
-            1_000,
-            profile,
-        )
-        .expect("the quota family wins");
+        let both = remediation_hint("bluesky", "quota exceeded and the token expired")
+            .expect("the quota family wins");
         assert!(both.starts_with("Daily API quota is used up."), "{both}");
 
         // No known family: no invented advice.
         assert_eq!(
-            remediation_hint(
-                "bluesky",
-                "InvalidRequest: record is too long",
-                1_000,
-                profile
-            ),
+            remediation_hint("bluesky", "InvalidRequest: record is too long"),
             None
+        );
+    }
+
+    /// The three shipped regexes, pinned on the inputs a hand-rolled word split
+    /// got wrong in both directions: `\s*` matches ZERO whitespace, so
+    /// `quotaexceeded` and `dailyquota` are the quota family, while `quota:
+    /// limit` is not (the colon is not whitespace). `access\s*denied` and
+    /// `token\s*expired` behave the same way.
+    #[test]
+    fn the_shipped_regexes_are_reproduced_exactly() {
+        for text in [
+            "quotaexceeded",
+            "quota  exceeded",
+            "quota\texceeded",
+            "dailyquota",
+            "quota limit",
+            "QUOTA EXCEEDED",
+        ] {
+            assert!(
+                remediation_hint("bluesky", text)
+                    .is_some_and(|hint| hint.starts_with("Daily API quota is used up.")),
+                "{text:?} must be the quota family"
+            );
+        }
+        for text in ["quota: limit", "quota-limit", "quota_limit", "rate limited"] {
+            assert_eq!(
+                remediation_hint("bluesky", text),
+                None,
+                "{text:?} must not be the quota family"
+            );
+        }
+        for text in ["accessdenied", "access  denied", "unauthorizedclient"] {
+            assert_eq!(
+                remediation_hint("bluesky", text),
+                Some(DEFAULT_SCOPE_HINT.to_owned()),
+                "{text:?} must be the scope family"
+            );
+        }
+        for text in ["tokenexpired", "sessionexpired", "loginrequired", "x401y"] {
+            assert_eq!(
+                remediation_hint("bluesky", text),
+                Some(
+                    "Re-authorize the platform (takes under a minute; the new token is stored \
+                     encrypted): xpst connect bluesky"
+                        .to_owned()
+                ),
+                "{text:?} must be the re-auth family"
+            );
+        }
+        // A per-platform scope sentence, and the default for one with none.
+        assert_eq!(
+            remediation_hint("youtube", "missing scope"),
+            Some(SCOPE_HINTS[0].1.to_owned())
+        );
+        assert_eq!(
+            remediation_hint("bluesky", "missing scope"),
+            Some(DEFAULT_SCOPE_HINT.to_owned())
         );
     }
 }

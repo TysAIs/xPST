@@ -448,6 +448,9 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "resume_after_ms": deferred.resume_after_ms,
             "source": deferred.source.as_str(),
             "detail": deferred.detail,
+            // The uploader's own metadata, so a resumed plan serves the same
+            // document the first attempt would have.
+            "metadata": deferred.metadata,
         }),
         DestinationOutcome::Refused(refused) => json!({
             "kind": "refused",
@@ -625,6 +628,13 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .unwrap_or(0),
             source: parse_defer_source(&text("source")?)?,
             detail: text("detail")?,
+            // A plan written before this field existed has no metadata; an
+            // absent object is an empty one, not a corrupt plan.
+            metadata: object
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
         })),
         "refused" => Ok(DestinationOutcome::Refused(RefusedOutcome {
             code: text("code")?,

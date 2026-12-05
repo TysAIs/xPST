@@ -332,4 +332,19 @@ pub trait BlueskyTransport: Send + Sync {
 
     /// Delete a record. Succeeds when the record is gone.
     async fn delete_post(&self, session: &Session, uri: &AtUri) -> Result<(), TransportError>;
+
+    /// The error the last `create_session` answered with, if it failed.
+    ///
+    /// `create_session` returns the same `TransportError` it was given, so the
+    /// class is already known at the call site — but the *shipped* uploader
+    /// distinguishes a rejected credential (`BLUESKY_AUTH_FAILED`, its own
+    /// sentence) from a session that expired mid-post (`BLUESKY_POST_FAILED:
+    /// HTTP 401`), and both arrive as `needs_reauth`. This is how the adapter
+    /// asks which one happened without re-classifying the text.
+    ///
+    /// The default answers `None`, so a transport that does not track it keeps
+    /// the conservative reading (a re-auth, worded by `publish`).
+    fn last_session_error(&self) -> Option<TransportError> {
+        None
+    }
 }

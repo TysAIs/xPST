@@ -91,6 +91,9 @@ struct FakeState {
     drafts: Vec<PostDraft>,
     posts: BTreeMap<String, PostRecordView>,
     duplicate_rkey_writes: usize,
+    /// The error the last `create_session` answered with, so the adapter can
+    /// tell a rejected credential from an expired session.
+    last_session_error: Option<TransportError>,
 }
 
 impl FakeState {
@@ -169,6 +172,7 @@ impl FakeTransport {
                 drafts: Vec::new(),
                 posts: BTreeMap::new(),
                 duplicate_rkey_writes: 0,
+                last_session_error: None,
             })),
         }
     }
@@ -297,7 +301,10 @@ impl BlueskyTransport for FakeTransport {
             identifier: identifier.to_owned(),
         });
         match state.fail_session.clone() {
-            Some(error) => Err(error),
+            Some(error) => {
+                state.last_session_error = Some(error.clone());
+                Err(error)
+            }
             None => Ok(Session {
                 did: FAKE_DID.to_owned(),
                 handle: FAKE_HANDLE.to_owned(),
@@ -408,5 +415,9 @@ impl BlueskyTransport for FakeTransport {
                 detail: format!("RecordNotFound: no record at {}", uri.to_uri()),
             }),
         }
+    }
+
+    fn last_session_error(&self) -> Option<TransportError> {
+        self.state().last_session_error.clone()
     }
 }
