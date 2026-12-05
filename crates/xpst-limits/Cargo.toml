@@ -19,6 +19,13 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# The Python-schema cooldown writer (`rate_cooldowns.json`) renders with the
+# workspace's one `json.dumps(indent=2)` emulation and writes through the
+# workspace's one atomic, 0600, lock-guarded document primitive. Both are below
+# this crate in the graph (`xpst-config` and `xpst-state` depend on nothing
+# here), so this adds no cycle and no new package.
+xpst-config.workspace = true
+xpst-state.workspace = true
 
 [dev-dependencies]
 # The parity fixture is JSON, and the cross-process tests re-exec this binary.

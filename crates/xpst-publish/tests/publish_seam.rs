@@ -1,0 +1,571 @@
+//! The publish seam, proven against the scripted fake transport.
+//!
+//! Every provider response in this file comes from `xpst-provider-bluesky`'s
+//! `FakeTransport` (or `AtriumTransport` over `xpst-provider`'s
+//! `RecordingAdapter`), so nothing here opens a socket and nothing posts to a
+//! real account. The five scenarios the card names:
+//!
+//! 1. a successful publish — one record, `state.json` written, the ledger row
+//!    flipped;
+//! 2. a 429 — deferred, and the cooldown recorded in **both** ledgers;
+//! 3. a lost answer — unconfirmed, reconciled, and exactly one post exists;
+//! 4. a duplicate — `skipped_duplicate`, never counted as a post;
+//! 5. a delete/readback round trip.
+//!
+//! Plus the posting window at 03:00 and 09:00 with an injected clock, and the
+//! paused deployment that queues nothing.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use xpst_provider_bluesky::fake::FakeTransport;
+use xpst_provider_bluesky::{BlueskyCredentials, TransportError};
+use xpst_publish::bluesky::BlueskyPublisher;
+use xpst_publish::live::{publish_live, LiveContext, LiveOutcome};
+use xpst_publish::request::PostRequest;
+use xpst_publish::window::PostingWindow;
+use xpst_surface::config_view::ConfigView;
+use xpst_surface::preflight::Host;
+
+/// A scratch profile with Bluesky enabled and an app password stored.
+fn profile(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("seam-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("credentials")).expect("create profile");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://bsky.social\n",
+    )
+    .expect("seed config");
+    let store = xpst_auth::credentials::CredentialStore::new(&dir);
+    store
+        .store("bluesky_app_password", "app-password-for-tests")
+        .expect("store app password");
+    dir
+}
+
+fn view(dir: &Path) -> ConfigView {
+    let document = xpst_config::ConfigDocument::read(&dir.join("config.yaml"))
+        .expect("read config")
+        .raw()
+        .clone();
+    let env = |_: &str| None;
+    ConfigView::load(&document, dir, &env).expect("config view")
+}
+
+fn account(_: &str) -> String {
+    "default".to_owned()
+}
+
+fn text_request(body: &str) -> PostRequest {
+    PostRequest {
+        body: body.to_owned(),
+        content_type: Some("text".to_owned()),
+        // The destination set is explicit: the format route would resolve every
+        // enabled destination, and this profile enables only Bluesky, so naming
+        // it keeps the test about the seam rather than about routing.
+        platforms: Some(vec!["bluesky".to_owned()]),
+        ..PostRequest::default()
+    }
+}
+
+/// 2026-12-04T16:00:00Z — 09:00 in America/Denver, INSIDE the 8–23 window.
+const INSIDE_WINDOW_MS: i64 = 1_796_400_000_000;
+/// 2026-12-04T10:00:00Z — 03:00 in America/Denver, OUTSIDE the window.
+const OUTSIDE_WINDOW_MS: i64 = 1_796_378_400_000;
+
+/// The zone the window is evaluated in.
+///
+/// Pinned rather than read from the machine: the window is a property of the
+/// local hour, so a test that used `TimeZone::system()` would pass at 09:00 on
+/// one host and fail at 03:00 on another. `TZ` is set for the same reason — the
+/// schedule store and the cooldown ledger both render local wall clock.
+fn denver() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::get("America/Denver").expect("zone")
+}
+
+fn context<'a>(
+    host: &'a Host<'a>,
+    dir: &'a Path,
+    env: &'a dyn Fn(&str) -> Option<String>,
+    now_ms: i64,
+) -> LiveContext<'a> {
+    LiveContext {
+        host,
+        config_dir: dir,
+        env,
+        now_ms,
+        now: jiff::Timestamp::from_millisecond(now_ms)
+            .expect("stamp")
+            .to_zoned_datetime(denver()),
+        account: &account,
+        owner: "seam-test",
+        shape: xpst_publish::compose::PlanShape::CLI,
+    }
+}
+
+fn publisher(fake: FakeTransport) -> BlueskyPublisher<FakeTransport> {
+    BlueskyPublisher::with_transport(
+        fake,
+        BlueskyCredentials::new("xpst-fake.example", "app-password-for-tests"),
+    )
+}
+
+fn state_text(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("state.json")).unwrap_or_default()
+}
+
+/// A one-line description of a live outcome, for a failure message.
+fn describe(outcome: &LiveOutcome) -> String {
+    match outcome {
+        LiveOutcome::Window(verdict) => format!("window: {}", verdict.to_payload()),
+        LiveOutcome::Refused { blockers, .. } => format!("refused: {blockers:?}"),
+        LiveOutcome::NoDestinations { code, message } => {
+            format!("no destinations: {code}: {message}")
+        }
+        LiveOutcome::NothingToPublish { status, .. } => format!("nothing to publish: {status}"),
+        LiveOutcome::Published { status, .. } => format!("published: {status}"),
+        LiveOutcome::Failed { code, message } => format!("failed: {code}: {message}"),
+    }
+}
+
+// ── 1. A successful publish ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_successful_publish_writes_one_record_and_flips_the_state_row() {
+    let dir = profile("success");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("hello from the seam"), &publisher).await;
+    let LiveOutcome::Published {
+        report,
+        states,
+        status,
+        video_id,
+        ..
+    } = outcome
+    else {
+        panic!("expected a publish, got {}", describe(&outcome));
+    };
+    assert_eq!(status, "posted", "{states:?}");
+    assert_eq!(report.published(), vec!["bluesky"]);
+    assert_eq!(publisher.provider().transport().record_count(), 1);
+
+    // `state.json` carries the platform's own id under the canonical key.
+    let text = state_text(&dir);
+    assert!(text.contains("\"posted_to\""), "{text}");
+    assert!(text.contains("app.bsky.feed.post"), "{text}");
+    assert!(text.contains(&video_id), "{text}");
+
+    // The journal carries the plan, so a re-run resumes instead of re-posting.
+    // (The `.lock` file beside it is the advisory lock, not a second record.)
+    let plans: Vec<_> = std::fs::read_dir(dir.join("plans"))
+        .expect("plans dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    assert_eq!(plans.len(), 1, "one plan record");
+
+    // The limits ledger recorded the publish slot (the CLAIMING gate).
+    let ledger = std::fs::read_to_string(dir.join("rate_limits.json")).expect("ledger");
+    assert!(ledger.contains("bluesky|default"), "{ledger}");
+}
+
+// ── 2. A 429 ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_429_defers_and_records_the_cooldown_in_both_ledgers() {
+    let dir = profile("throttled");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    fake.fail_create(TransportError::RateLimited {
+        retry_after_s: Some(900),
+        detail: "RateLimitExceeded: too many requests".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("throttled"), &publisher).await;
+    let LiveOutcome::Published {
+        report,
+        states,
+        status,
+        rate_limits,
+        cooldown_write_error,
+        ..
+    } = outcome
+    else {
+        panic!("expected a report");
+    };
+    assert_eq!(status, "deferred", "{states:?}");
+    assert_eq!(report.deferred(), vec!["bluesky"]);
+    assert_eq!(report.counts().published, 0, "a deferral is not a post");
+    assert_eq!(report.counts().failures(), 0, "a deferral is not a failure");
+
+    // Both ledgers carry the strike.
+    assert_eq!(rate_limits.len(), 1);
+    assert_eq!(rate_limits[0].platform, "bluesky");
+    assert_eq!(rate_limits[0].pause_ms, 900_000, "Retry-After wins");
+    assert!(cooldown_write_error.is_none());
+    let python = std::fs::read_to_string(dir.join("rate_cooldowns.json")).expect("python ledger");
+    assert!(python.contains("\"strikes\": 1"), "{python}");
+    assert!(python.contains("RateLimitExceeded"), "{python}");
+    let rust = std::fs::read_to_string(dir.join("rate_limits.json")).expect("rust ledger");
+    assert!(rust.contains("bluesky|default"), "{rust}");
+
+    // Nothing was recorded as a post.
+    let text = state_text(&dir);
+    assert!(!text.contains("app.bsky.feed.post"), "{text}");
+}
+
+// ── 3. A lost answer ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_lost_answer_is_unconfirmed_then_reconciled_to_exactly_one_post() {
+    let dir = profile("lost");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    // The record is committed; the client never hears about it.
+    fake.lose_create_response(TransportError::Network {
+        detail: "connection reset after the request was written".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
+    let LiveOutcome::Published { report, states, .. } = outcome else {
+        panic!("expected a report");
+    };
+    assert_eq!(report.unconfirmed(), vec!["bluesky"], "{states:?}");
+    assert_eq!(report.counts().published, 0, "unconfirmed is not published");
+    assert_eq!(report.counts().failures(), 0, "unconfirmed is not failed");
+    assert_eq!(
+        publisher.provider().transport().record_count(),
+        1,
+        "the request did land"
+    );
+    // Nothing was written to state.json as a post: the outcome is not a fact yet.
+    assert!(!state_text(&dir).contains("app.bsky.feed.post"));
+
+    // A second run reconciles first: the record is found, so it is published
+    // with readback evidence and NO second createRecord.
+    let creates_before = publisher
+        .provider()
+        .transport()
+        .calls()
+        .iter()
+        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .count();
+    let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
+    let LiveOutcome::Published { report, states, .. } = outcome else {
+        panic!("expected a report on the reconcile pass");
+    };
+    assert_eq!(report.published(), vec!["bluesky"], "{states:?}");
+    let creates_after = publisher
+        .provider()
+        .transport()
+        .calls()
+        .iter()
+        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .count();
+    assert_eq!(
+        creates_after, creates_before,
+        "the reconcile pass must not create a second record"
+    );
+    assert_eq!(
+        publisher.provider().transport().record_count(),
+        1,
+        "exactly one post exists"
+    );
+    // And now it IS a fact.
+    assert!(state_text(&dir).contains("app.bsky.feed.post"));
+}
+
+// ── 4. A duplicate ─────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_duplicate_is_skipped_and_never_counted_as_a_post() {
+    let dir = profile("duplicate");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    // First run publishes.
+    let first = publish_live(&ctx, &text_request("same content"), &publisher).await;
+    assert!(matches!(first, LiveOutcome::Published { .. }));
+    assert_eq!(publisher.provider().transport().record_count(), 1);
+
+    // Second run: the plan is already complete, so the pipeline reports the
+    // standing outcome and calls nothing. `counts()` is the STANDING state (the
+    // destination is `posted` because the content is live); what proves this run
+    // published nothing is `attempted_this_run` and the transport's call count.
+    let second = publish_live(&ctx, &text_request("same content"), &publisher).await;
+    let LiveOutcome::Published { report, states, .. } = second else {
+        panic!("expected a report, got {}", describe(&second));
+    };
+    assert_eq!(states[0]["state"], Value::String("posted".into()));
+    assert_eq!(
+        report
+            .entries()
+            .iter()
+            .filter(|entry| entry.attempted_this_run)
+            .count(),
+        0,
+        "a completed plan is not re-attempted"
+    );
+    assert_eq!(
+        publisher.provider().transport().record_count(),
+        1,
+        "the second run must not create a second record"
+    );
+    assert_eq!(
+        publisher
+            .provider()
+            .transport()
+            .calls()
+            .iter()
+            .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+            .count(),
+        1,
+        "exactly one createRecord across both runs"
+    );
+}
+
+// ── 5. Delete / readback round trip ────────────────────────────────────────
+
+#[tokio::test]
+async fn a_delete_round_trip_flips_the_readback_to_not_found() {
+    let dir = profile("delete");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("delete me"), &publisher).await;
+    let LiveOutcome::Published { report, .. } = outcome else {
+        panic!("expected a publish");
+    };
+    let uri = match report.entries()[0].outcome.as_ref() {
+        Some(xpst_pipeline::outcome::DestinationOutcome::Published(published)) => {
+            published.post_id.clone()
+        }
+        other => panic!("expected a published outcome, got {other:?}"),
+    };
+
+    // Readback: the record is there.
+    let readback = publisher.provider().readback(&uri).await;
+    assert!(readback.is_verified(), "{readback:?}");
+
+    // Delete: confirmed gone.
+    let deleted = publisher.provider().delete(&uri).await;
+    assert!(deleted.is_deleted(), "{deleted:?}");
+
+    // Readback again: not found, and the fake holds nothing.
+    let readback = publisher.provider().readback(&uri).await;
+    assert_eq!(
+        readback.state,
+        xpst_provider_bluesky::ReadbackState::NotFound,
+        "{readback:?}"
+    );
+    assert_eq!(publisher.provider().transport().record_count(), 0);
+}
+
+// ── The posting window, with an injected clock ─────────────────────────────
+
+#[tokio::test]
+async fn at_three_am_the_post_is_queued_and_nothing_is_published() {
+    let dir = profile("window-3am");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, OUTSIDE_WINDOW_MS);
+    assert!(
+        !PostingWindow::at(&ctx.now).is_open(),
+        "the clock is outside"
+    );
+
+    let outcome = publish_live(&ctx, &text_request("midnight"), &publisher).await;
+    let LiveOutcome::Window(verdict) = outcome else {
+        panic!("expected a deferral");
+    };
+    assert!(!verdict.is_refusal());
+    let payload = verdict.to_payload();
+    assert_eq!(payload["deferred"], Value::Bool(true));
+    assert_eq!(
+        payload["reason"],
+        Value::String("outside_anti_bot_window".into())
+    );
+    assert!(payload["resume_after"]
+        .as_str()
+        .is_some_and(|text| text.contains("T08:00:00")));
+    // The entry is in the store and fires a minute past the opening.
+    let listing = xpst_state::schedule::listing(&dir);
+    assert_eq!(listing.entries.len(), 1);
+    assert!(listing.entries[0]["scheduled_time"]
+        .as_str()
+        .is_some_and(|text| text.contains("T15:01:00")));
+    // Nothing reached the provider.
+    assert_eq!(publisher.provider().transport().call_count(), 0);
+    assert!(!dir.join("state.json").exists());
+}
+
+#[tokio::test]
+async fn at_nine_am_the_post_publishes() {
+    let dir = profile("window-9am");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+    assert!(PostingWindow::at(&ctx.now).is_open(), "the clock is inside");
+
+    let outcome = publish_live(&ctx, &text_request("morning"), &publisher).await;
+    assert!(
+        matches!(outcome, LiveOutcome::Published { .. }),
+        "inside the window the post publishes"
+    );
+    assert_eq!(publisher.provider().transport().record_count(), 1);
+    assert!(!dir.join("schedule.json").exists(), "nothing was queued");
+}
+
+#[tokio::test]
+async fn a_paused_deployment_refuses_at_three_am_and_queues_nothing() {
+    let dir = profile("window-paused");
+    let config = view(&dir);
+    let env = |name: &str| (name == "XPST_POSTING_PAUSED").then(|| "1".to_owned());
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, OUTSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("paused"), &publisher).await;
+    let LiveOutcome::Window(verdict) = outcome else {
+        panic!("expected a refusal");
+    };
+    assert!(verdict.is_refusal());
+    let payload = verdict.to_payload();
+    assert_eq!(payload["paused"], Value::Bool(true));
+    assert_eq!(payload["deferred"], Value::Bool(false));
+    assert_eq!(payload["reason"], Value::String("posting_paused".into()));
+    assert!(!dir.join("schedule.json").exists(), "the store was written");
+    assert_eq!(publisher.provider().transport().call_count(), 0);
+}
+
+// ── The safety order ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_limits_refusal_short_circuits_the_provider() {
+    let dir = profile("limits-refuse");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    // A cooldown already on disk: the claiming gate must refuse, and the
+    // provider must never be called.
+    let mut ledger = xpst_limits::CooldownLedger::new();
+    ledger.record_hit(
+        "bluesky",
+        INSIDE_WINDOW_MS,
+        Some(3_600_000),
+        "earlier throttle",
+    );
+    ledger.save(&dir).expect("seed cooldown");
+    let mut store = xpst_limits::LimitsStore::open_at(&dir, INSIDE_WINDOW_MS).expect("store");
+    store
+        .record_hit(
+            xpst_limits::Platform::Bluesky,
+            "default",
+            INSIDE_WINDOW_MS,
+            xpst_limits::PlatformResponse::Throttled {
+                retry_after_ms: Some(3_600_000),
+                code: None,
+            },
+        )
+        .expect("seed rust ledger");
+
+    let outcome = publish_live(&ctx, &text_request("blocked"), &publisher).await;
+    let LiveOutcome::Published { report, states, .. } = outcome else {
+        panic!("expected a report");
+    };
+    assert_eq!(report.counts().published, 0, "{states:?}");
+    assert_eq!(
+        publisher.provider().transport().call_count(),
+        0,
+        "a limits refusal must not reach the provider"
+    );
+}
+
+#[tokio::test]
+async fn a_video_request_is_refused_before_any_upload() {
+    let dir = profile("video");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let request = PostRequest {
+        media_paths: vec![dir.join("clip.mp4").display().to_string()],
+        body: "a clip".to_owned(),
+        content_type: Some("video".to_owned()),
+        platforms: Some(vec!["bluesky".to_owned()]),
+        ..PostRequest::default()
+    };
+    std::fs::write(dir.join("clip.mp4"), b"not really a video").expect("seed media");
+    let outcome = publish_live(&ctx, &request, &publisher).await;
+    // Bluesky does not implement video, so the content contract refuses it
+    // before the pipeline is even built.
+    match outcome {
+        LiveOutcome::Refused { blockers, .. } => {
+            assert!(!blockers.is_empty(), "a refusal names its reason");
+        }
+        LiveOutcome::Published { report, states, .. } => {
+            assert_eq!(report.counts().published, 0, "{states:?}");
+        }
+        other => panic!(
+            "expected a refusal or a zero-publish report, got {}",
+            match other {
+                LiveOutcome::Window(_) => "window",
+                LiveOutcome::NoDestinations { .. } => "no destinations",
+                LiveOutcome::NothingToPublish { .. } => "nothing to publish",
+                LiveOutcome::Failed { .. } => "failed",
+                _ => "?",
+            }
+        ),
+    }
+    assert_eq!(
+        publisher.provider().transport().call_count(),
+        0,
+        "a refused video must not reach the PDS"
+    );
+}

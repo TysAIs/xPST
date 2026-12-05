@@ -265,6 +265,8 @@ pub enum StoreError {
     InvalidAsset(String),
     #[error("could not serialise rate-limit state: {0}")]
     Serialise(#[from] serde_json::Error),
+    #[error("could not write the cooldown ledger: {0}")]
+    CooldownWrite(#[from] xpst_state::StateError),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -3957,6 +3957,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tokio",
  "xpst-api",
  "xpst-auth",
  "xpst-authflow",
@@ -4015,6 +4016,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "xpst-config",
+ "xpst-state",
 ]
 
 [[package]]
@@ -4031,6 +4034,7 @@ dependencies = [
  "xpst-config",
  "xpst-core",
  "xpst-limits",
+ "xpst-provider-bluesky",
  "xpst-publish",
  "xpst-state",
  "xpst-store",
@@ -4137,14 +4141,21 @@ dependencies = [
 name = "xpst-publish"
 version = "1.3.0"
 dependencies = [
+ "async-trait",
  "jiff",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "xpst-auth",
  "xpst-config",
  "xpst-core",
  "xpst-limits",
  "xpst-pipeline",
+ "xpst-provider",
+ "xpst-provider-bluesky",
+ "xpst-state",
  "xpst-surface",
 ]
 

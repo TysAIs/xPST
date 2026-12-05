@@ -60,6 +60,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod cooldown_writer;
 pub mod cooldowns;
 pub mod decision;
 pub mod envelope;
@@ -67,6 +68,9 @@ pub mod jitter;
 pub mod store;
 
 pub use clock::{next_pacific_midnight_ms, now_ms, DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS};
+pub use cooldown_writer::{
+    family_for, family_members, pause_for_strikes, CooldownLedger, HitRecorded, COOLDOWN_FILE_NAME,
+};
 pub use cooldowns::{
     format_duration, report as cooldown_report, COOLDOWN_FILENAME, COOLDOWN_SEMANTICS,
 };

@@ -35,14 +35,26 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bluesky;
 pub mod compose;
+pub mod defer;
 pub mod dry_run;
+pub mod gate;
+pub mod live;
+pub mod report;
 pub mod request;
+pub mod state_sink;
 pub mod window;
 
+pub use bluesky::{live_publisher, AdapterError, BlueskyPublisher, PLATFORM as BLUESKY_PLATFORM};
 pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
+pub use defer::{defer_manual_post, DeferContext, WindowVerdict};
 pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
+pub use gate::{DualLedgerGate, RecordedHit};
+pub use live::{publish_live, LiveContext, LiveOutcome, PUBLISHABLE};
+pub use report::{live_cli, live_exit_code, live_mcp};
 pub use request::{CliArguments, PostRequest, UsageError};
+pub use state_sink::StateDocumentSink;
 pub use window::{deferral_note, DeferralNote, PostingWindow};
 
 /// The clock a dry run reads, with the shipped `XPST_NOW_MS` override.

@@ -426,6 +426,7 @@ async fn a_throttled_pds_is_reported_as_retryable() {
         code,
         retryable,
         detail,
+        retry_after_ms,
     } = outcome
     else {
         panic!("expected a failure, got {outcome:?}");
@@ -436,6 +437,11 @@ async fn a_throttled_pds_is_reported_as_retryable() {
     assert!(
         detail.contains("30"),
         "the PDS's own window must survive into the message: {detail}"
+    );
+    assert_eq!(
+        retry_after_ms,
+        Some(30_000),
+        "the cooldown machine needs the number, not the sentence"
     );
 }
 

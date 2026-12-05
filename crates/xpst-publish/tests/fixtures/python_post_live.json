@@ -1,0 +1,612 @@
+{
+  "environment": {
+    "COLUMNS": "80",
+    "NO_COLOR": "1",
+    "TZ": "America/Denver"
+  },
+  "note": "Captured by xtask/scripts/capture_post_live.py from the shipped Python engine driving `xpst post` in-process against an httpx.MockTransport that emulates the five AT Protocol endpoints. The clock is pinned through XPST_NOW_MS and the zone through TZ=America/Denver; entry ids and every clock stamp are masked. Nothing here reached a network or a real account.",
+  "scenarios": [
+    {
+      "argv": [
+        "--text",
+        "hello from the seam",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": null,
+      "env": {
+        "TZ": "America/Denver"
+      },
+      "exit_code": 0,
+      "name": "post_live_text_published",
+      "now_ms": 1796400000000,
+      "pds": {
+        "calls": [
+          "POST com.atproto.server.createSession",
+          "POST com.atproto.repo.createRecord"
+        ],
+        "deleted": 0,
+        "records": 1
+      },
+      "schedule": null,
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": false
+      },
+      "state": {
+        "content_hashes": {},
+        "health": {
+          "last_check": "<STAMP>",
+          "last_wake_check": null,
+          "platforms": {
+            "instagram": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "threads": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "tiktok": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "x": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "youtube": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            }
+          },
+          "sources": {},
+          "total_processed": 1
+        },
+        "posted_videos": {
+          "text-f9eb096a": {
+            "caption": "hello from the seam",
+            "content_hash": null,
+            "downloaded_at": "<STAMP>",
+            "last_attempt": "<STAMP>",
+            "posted_to": {
+              "bluesky": {
+                "id": "",
+                "timestamp": "<STAMP>",
+                "url": "https://bsky.app/profile/xpst-fake.example/post/3krecord1"
+              }
+            },
+            "source_platform": "local",
+            "source_url": ""
+          }
+        },
+        "version": 2
+      },
+      "stdout": {
+        "all_success": true,
+        "caption": "hello from the seam",
+        "content": {
+          "blockers": [],
+          "content_issues": [],
+          "content_type": "text",
+          "effective_content_type": "text",
+          "ok": true,
+          "overrides": {},
+          "route": "text",
+          "warnings": []
+        },
+        "content_type": "text",
+        "destinations": [
+          {
+            "connect_command": null,
+            "is_failure": false,
+            "platform": "bluesky",
+            "reason": null,
+            "resume_after": null,
+            "state": "posted"
+          }
+        ],
+        "partial_success": true,
+        "platforms": {
+          "bluesky": {
+            "error": null,
+            "outcome": "published",
+            "platform": "bluesky",
+            "post_id": null,
+            "post_url": "https://bsky.app/profile/xpst-fake.example/post/3krecord1",
+            "status": "published",
+            "success": true
+          }
+        },
+        "skipped_unconnected": [],
+        "status": "posted",
+        "video_id": "text-f9eb096a"
+      }
+    },
+    {
+      "argv": [
+        "--text",
+        "throttled",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": null,
+      "env": {
+        "TZ": "America/Denver"
+      },
+      "exit_code": 4,
+      "name": "post_live_text_rate_limited",
+      "now_ms": 1796400000000,
+      "pds": {
+        "calls": [
+          "POST com.atproto.server.createSession",
+          "POST com.atproto.repo.createRecord"
+        ],
+        "deleted": 0,
+        "records": 0
+      },
+      "schedule": null,
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": false
+      },
+      "state": {
+        "content_hashes": {},
+        "health": {
+          "last_check": null,
+          "last_wake_check": null,
+          "platforms": {
+            "instagram": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "threads": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "tiktok": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "x": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "youtube": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            }
+          },
+          "sources": {},
+          "total_processed": 0
+        },
+        "posted_videos": {},
+        "version": 2
+      },
+      "stdout": {
+        "all_success": false,
+        "caption": "throttled",
+        "content": {
+          "blockers": [],
+          "content_issues": [],
+          "content_type": "text",
+          "effective_content_type": "text",
+          "ok": true,
+          "overrides": {},
+          "route": "text",
+          "warnings": []
+        },
+        "content_type": "text",
+        "destinations": [
+          {
+            "connect_command": null,
+            "is_failure": true,
+            "platform": "bluesky",
+            "reason": "BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900). RateLimitExceeded: Too many requests",
+            "resume_after": null,
+            "state": "failed"
+          }
+        ],
+        "exit_code": 4,
+        "partial_success": false,
+        "platforms": {
+          "bluesky": {
+            "error": "BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900). RateLimitExceeded: Too many requests",
+            "outcome": "failed",
+            "platform": "bluesky",
+            "post_id": null,
+            "post_url": null,
+            "retryable": true,
+            "status": "failed",
+            "success": false,
+            "terminal": false
+          }
+        },
+        "skipped_unconnected": [],
+        "status": "failed",
+        "video_id": "text-b97630a8"
+      }
+    },
+    {
+      "argv": [
+        "--text",
+        "lost answer",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": null,
+      "env": {
+        "TZ": "America/Denver"
+      },
+      "exit_code": 1,
+      "name": "post_live_text_lost_answer",
+      "now_ms": 1796400000000,
+      "pds": {
+        "calls": [
+          "POST com.atproto.server.createSession",
+          "POST com.atproto.repo.createRecord"
+        ],
+        "deleted": 0,
+        "records": 1
+      },
+      "schedule": null,
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": false
+      },
+      "state": {
+        "content_hashes": {},
+        "health": {
+          "last_check": null,
+          "last_wake_check": null,
+          "platforms": {
+            "instagram": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "threads": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "tiktok": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "x": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "youtube": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            }
+          },
+          "sources": {},
+          "total_processed": 0
+        },
+        "posted_videos": {},
+        "version": 2
+      },
+      "stdout": {
+        "all_success": false,
+        "caption": "lost answer",
+        "content": {
+          "blockers": [],
+          "content_issues": [],
+          "content_type": "text",
+          "effective_content_type": "text",
+          "ok": true,
+          "overrides": {},
+          "route": "text",
+          "warnings": []
+        },
+        "content_type": "text",
+        "destinations": [
+          {
+            "connect_command": null,
+            "is_failure": true,
+            "platform": "bluesky",
+            "reason": "UNVERIFIED on bluesky: the previous attempt's outcome is still unknown after reconcile \u2014 refusing to retry and duplicate the post. bluesky has no read-back path for an unknown publish outcome | original error: BLUESKY_POST_FAILED: connection reset after the request was written",
+            "resume_after": null,
+            "state": "failed"
+          }
+        ],
+        "exit_code": 1,
+        "partial_success": false,
+        "platforms": {
+          "bluesky": {
+            "error": "UNVERIFIED on bluesky: the previous attempt's outcome is still unknown after reconcile \u2014 refusing to retry and duplicate the post. bluesky has no read-back path for an unknown publish outcome | original error: BLUESKY_POST_FAILED: connection reset after the request was written",
+            "outcome": "failed",
+            "platform": "bluesky",
+            "post_id": null,
+            "post_url": null,
+            "status": "failed",
+            "success": false
+          }
+        },
+        "skipped_unconnected": [],
+        "status": "failed",
+        "video_id": "text-4f15f971"
+      }
+    },
+    {
+      "argv": [
+        "--text",
+        "midnight",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": null,
+      "env": {
+        "TZ": "America/Denver"
+      },
+      "exit_code": 0,
+      "name": "post_live_text_deferred",
+      "now_ms": 1796378400000,
+      "pds": {
+        "calls": [],
+        "deleted": 0,
+        "records": 0
+      },
+      "schedule": [
+        {
+          "caption": "midnight",
+          "completed_at": null,
+          "content_type": "text",
+          "created_at": "<STAMP>",
+          "error": null,
+          "id": "<ID>",
+          "idempotency_key": "<ID>",
+          "operation_id": "<ID>",
+          "per_platform_captions": {},
+          "platforms": [
+            "bluesky"
+          ],
+          "post_results": {},
+          "repeat_rule": null,
+          "scheduled_time": "<STAMP>",
+          "status": "pending",
+          "timezone": "America/Denver",
+          "video_path": ""
+        }
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": false
+      },
+      "state": null,
+      "stdout": {
+        "content_type": "text",
+        "deferred": true,
+        "message": "Deferred: outside the posting window (8am-11pm). Queued as schedule entry <ID> to fire at 2026-12-04T08:01:00-07:00. Manage it with `xpst schedule`.",
+        "reason": "outside_anti_bot_window",
+        "resume_after": "<STAMP>",
+        "scheduled": {
+          "caption": "midnight",
+          "completed_at": null,
+          "content_type": "text",
+          "created_at": "<STAMP>",
+          "error": null,
+          "id": "<ID>",
+          "idempotency_key": "<ID>",
+          "operation_id": "<ID>",
+          "per_platform_captions": {},
+          "platforms": [
+            "bluesky"
+          ],
+          "post_results": {},
+          "repeat_rule": null,
+          "scheduled_time": "<STAMP>",
+          "scheduled_time_local": "<STAMP>",
+          "status": "pending",
+          "timezone": "America/Denver",
+          "video_path": ""
+        }
+      }
+    },
+    {
+      "argv": [
+        "--text",
+        "paused",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": null,
+      "env": {
+        "TZ": "America/Denver",
+        "XPST_POSTING_PAUSED": "1"
+      },
+      "exit_code": 1,
+      "name": "post_live_text_paused",
+      "now_ms": 1796378400000,
+      "pds": {
+        "calls": [],
+        "deleted": 0,
+        "records": 0
+      },
+      "schedule": null,
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": false
+      },
+      "state": null,
+      "stdout": {
+        "content_type": "text",
+        "deferred": false,
+        "exit_code": 1,
+        "message": "Posting is paused (XPST_POSTING_PAUSED is set): this post was NOT queued and nothing was uploaded. The schedule store was not written. Fire it deliberately with --now, or clear the pause to allow deferral.",
+        "paused": true,
+        "reason": "posting_paused"
+      }
+    },
+    {
+      "argv": [
+        "--text",
+        "blocked",
+        "--platforms",
+        "bluesky"
+      ],
+      "cooldowns": {
+        "bluesky": {
+          "clean_publishes_since_hit": 0,
+          "last_hit_iso": "<STAMP>",
+          "last_reason": "earlier throttle",
+          "strikes": 1,
+          "until_iso": "<STAMP>"
+        }
+      },
+      "env": {
+        "TZ": "America/Denver"
+      },
+      "exit_code": 0,
+      "name": "post_live_text_cooldown",
+      "now_ms": 1796400000000,
+      "pds": {
+        "calls": [
+          "POST com.atproto.server.createSession",
+          "POST com.atproto.repo.createRecord"
+        ],
+        "deleted": 0,
+        "records": 1
+      },
+      "schedule": null,
+      "seed": {
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "credentials": [
+          "bluesky_identifier",
+          "bluesky_app_password"
+        ],
+        "rate_cooldowns.json": true
+      },
+      "state": {
+        "content_hashes": {},
+        "health": {
+          "last_check": "<STAMP>",
+          "last_wake_check": null,
+          "platforms": {
+            "instagram": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "threads": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "tiktok": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "x": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            },
+            "youtube": {
+              "failures": 0,
+              "last_success": null,
+              "status": "ok"
+            }
+          },
+          "sources": {},
+          "total_processed": 1
+        },
+        "posted_videos": {
+          "text-6973dddd": {
+            "caption": "blocked",
+            "content_hash": null,
+            "downloaded_at": "<STAMP>",
+            "last_attempt": "<STAMP>",
+            "posted_to": {
+              "bluesky": {
+                "id": "",
+                "timestamp": "<STAMP>",
+                "url": "https://bsky.app/profile/xpst-fake.example/post/3krecord1"
+              }
+            },
+            "source_platform": "local",
+            "source_url": ""
+          }
+        },
+        "version": 2
+      },
+      "stdout": {
+        "all_success": true,
+        "caption": "blocked",
+        "content": {
+          "blockers": [],
+          "content_issues": [],
+          "content_type": "text",
+          "effective_content_type": "text",
+          "ok": true,
+          "overrides": {},
+          "route": "text",
+          "warnings": []
+        },
+        "content_type": "text",
+        "destinations": [
+          {
+            "connect_command": null,
+            "is_failure": false,
+            "platform": "bluesky",
+            "reason": null,
+            "resume_after": null,
+            "state": "posted"
+          }
+        ],
+        "partial_success": true,
+        "platforms": {
+          "bluesky": {
+            "error": null,
+            "outcome": "published",
+            "platform": "bluesky",
+            "post_id": null,
+            "post_url": "https://bsky.app/profile/xpst-fake.example/post/3krecord1",
+            "status": "published",
+            "success": true
+          }
+        },
+        "skipped_unconnected": [],
+        "status": "posted",
+        "video_id": "text-6973dddd"
+      }
+    }
+  ]
+}

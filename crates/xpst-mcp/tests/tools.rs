@@ -891,24 +891,33 @@ fn analytics_excludes_a_failed_collection_from_the_totals() {
     assert_eq!(payload["platforms"]["x"]["comments"], Value::Null);
 }
 
-/// `xpst_post`'s LIVE half is not ported: without `"dry_run": true` the tool
-/// answers a typed `not_implemented` naming the missing adapters, so an agent
-/// that forgets the flag gets a refusal rather than a publish it cannot make.
+/// `xpst_post`'s LIVE half is ported: without `"dry_run": true` the tool drives
+/// the same composition root the CLI's `post` uses. This test pins the one
+/// branch a protocol capture cannot record (the shipped handler would attempt a
+/// real upload): a profile with no Bluesky credential answers a handler error
+/// naming the missing credential, and nothing is published.
 ///
-/// The dry-run half is pinned by the protocol capture (`mcp_stdio.rs`); this is
-/// the one branch a capture cannot record, because the shipped handler would
-/// attempt a real upload.
+/// The behaviour proof against a scripted transport lives in
+/// `crates/xpst-publish/tests/publish_seam.rs`; this is the surface wiring.
 #[test]
-fn post_refuses_the_live_half() {
+fn post_live_half_refuses_without_a_credential() {
     let dir = profile("post_live");
     let error = registry()
         .dispatch(&ctx(&dir), "xpst_post", &json!({"text": "hello world"}))
-        .expect_err("the live half is not ported");
-    assert_eq!(error.code(), "not_implemented");
+        .expect_err("no Bluesky credential is stored");
+    assert_eq!(error.code(), "handler_error");
     let sentence = error.to_string();
-    assert!(sentence.contains("xpst_post"), "{sentence}");
-    assert!(sentence.contains("provider adapters"), "{sentence}");
-    assert!(sentence.contains("dry_run"), "{sentence}");
+    assert!(
+        sentence.contains("app password") || sentence.contains("identifier"),
+        "{sentence}"
+    );
+    // Nothing was published and nothing was written.
+    for absent in ["state.json", "schedule.json"] {
+        assert!(
+            !dir.join(absent).exists(),
+            "a refused live post wrote {absent}"
+        );
+    }
 }
 
 /// The dry-run half answers the tool's own document — not the CLI's — and

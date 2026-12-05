@@ -202,6 +202,13 @@ pub enum PublishOutcome {
         retryable: bool,
         /// What happened.
         detail: String,
+        /// How long the PDS asked us to wait, when it said (`Retry-After`).
+        ///
+        /// Carried separately from `detail` because the cooldown machine needs
+        /// the number, not the sentence: a caller that has to parse
+        /// `" (Retry-After: 30s)"` out of prose is one wording change away from
+        /// pacing on a guess.
+        retry_after_ms: Option<i64>,
     },
 }
 
@@ -390,7 +397,37 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         if let Err(refusal) = capabilities::check_text(text) {
             return PublishOutcome::Refused(refusal);
         }
-        self.publish(text, &[]).await
+        self.publish(text, &[], None).await
+    }
+
+    /// Publish a text-only post under a record key the caller derived.
+    ///
+    /// The key must be content-derived for the idempotency guarantee to hold —
+    /// [`crate::rkey::tid_from_parts`] over the delivery identity is the shape a
+    /// caller should use. Supplying it is what lets a *different process* ask
+    /// "did the attempt that may have landed write this record?" without having
+    /// to remember anything: the key is a function of the content, so the
+    /// candidate AT-URI is recomputable from the same inputs.
+    ///
+    /// A key that is not a valid TID is refused before the first network call,
+    /// because the PDS would reject it after the session exchange.
+    pub async fn publish_text_with_rkey(&self, text: &str, rkey: &str) -> PublishOutcome {
+        if let Err(refusal) = capabilities::check_text(text) {
+            return PublishOutcome::Refused(refusal);
+        }
+        if !rkey::is_tid(rkey) {
+            return PublishOutcome::Refused(capabilities::Refusal {
+                code: capabilities::RefusalCode::EmptyText,
+                message: format!(
+                    "BLUESKY_INVALID_RKEY: {rkey:?} is not a TID, so the PDS would reject the \
+                     record key after the session exchange. xPST refuses before the first \
+                     network call."
+                ),
+                measured: None,
+                limit: None,
+            });
+        }
+        self.publish(text, &[], Some(rkey)).await
     }
 
     /// Publish one image post, or a native multi-image post for 2–4 images.
@@ -416,7 +453,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 Err(refusal) => return PublishOutcome::Refused(refusal),
             }
         }
-        self.publish(caption, &prepared).await
+        self.publish(caption, &prepared, None).await
     }
 
     /// Ask the PDS whether a recorded post is still there.
@@ -512,7 +549,12 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         }
     }
 
-    async fn publish(&self, text: &str, images: &[PreparedImage<'_>]) -> PublishOutcome {
+    async fn publish(
+        &self,
+        text: &str,
+        images: &[PreparedImage<'_>],
+        supplied_rkey: Option<&str>,
+    ) -> PublishOutcome {
         let session = match self.authenticate().await {
             Ok(session) => session,
             Err(failure) => {
@@ -522,6 +564,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                         code: FailureCode::Network,
                         retryable,
                         detail: format!("BLUESKY_SESSION_UNAVAILABLE: {detail}"),
+                        retry_after_ms: None,
                     },
                 };
             }
@@ -543,7 +586,9 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         }
 
         let link_facets = facets::link_facets(text);
-        let rkey = record_key(text, &attachments, &link_facets);
+        let rkey = supplied_rkey
+            .map(str::to_owned)
+            .unwrap_or_else(|| record_key(text, &attachments, &link_facets));
         let draft = PostDraft {
             text: text.to_owned(),
             created_at: jiff::Timestamp::now()
@@ -628,10 +673,20 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             }
             _ => String::new(),
         };
+        let retry_after_ms = match &error {
+            TransportError::RateLimited {
+                retry_after_s: Some(wait),
+                ..
+            } => i64::try_from(*wait)
+                .ok()
+                .map(|seconds| seconds.saturating_mul(1000)),
+            _ => None,
+        };
         PublishOutcome::Failed {
             code,
             retryable: error.is_retryable(),
             detail: format!("BLUESKY_{action}_FAILED: {error}{wait}"),
+            retry_after_ms,
         }
     }
 

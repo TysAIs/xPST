@@ -14,6 +14,7 @@
 
 pub mod content;
 pub mod envelope;
+pub mod errors;
 pub mod ingest;
 pub mod json;
 pub mod plan;

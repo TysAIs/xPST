@@ -65,6 +65,19 @@ pub use transport::{
     PostRecordView, Session, TransportError,
 };
 
+/// The record key a delivery identity maps to, as a TID the PDS accepts.
+///
+/// This is the function a caller uses to make a publish idempotent *and*
+/// reconcilable from another process: the same `(platform, content_hash)` always
+/// names the same record, so the AT-URI a lost answer would have written is
+/// recomputable without remembering anything. It is the same derivation
+/// [`BlueskyProvider::publish_text`] uses internally, exposed so a caller can
+/// name the candidate before the first attempt.
+#[must_use]
+pub fn delivery_rkey(platform: &str, content_hash: &str) -> String {
+    rkey::tid_from_parts(&[capabilities::POST_COLLECTION, platform, content_hash])
+}
+
 // The shared vocabulary for the ambiguous outcome, re-exported so a caller of
 // this crate does not have to name a second crate to describe what it got back.
 pub use xpst_provider::{

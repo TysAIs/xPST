@@ -43,6 +43,10 @@ xpst-surface = { path = "../xpst-surface" }
 # The publish composition root: `xpst_post`'s dry run serves the same document
 # the CLI's `post --dry-run` builds, from one crate below both surfaces.
 xpst-publish = { version = "1.3.0", path = "../xpst-publish" }
+# The live `xpst_post` builds the Bluesky adapter through the composition root,
+# and the handler's generic bound names the transport trait. Same crate the
+# composition root already links, so no new dependency tree.
+xpst-provider-bluesky = { version = "1.3.0", path = "../xpst-provider-bluesky" }
 # `xpst_auth_status` is the first tool that opens a socket: the identity requests
 # and their classifier are `xpst-verify`'s, and the live `ProbeSource` that feeds
 # the canonical table lives there too.

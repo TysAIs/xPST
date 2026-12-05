@@ -56,9 +56,9 @@ fn unimplemented_command_says_so_on_a_tty_and_exits_nonzero() {
 
 #[test]
 fn unimplemented_command_emits_a_machine_readable_error() {
-    // `post` is implemented for `--dry-run` and answers a usage error without
-    // it, so the example stub is `run` — still unimplemented, and the shape
-    // this test pins is the dispatch layer's, not one command's.
+    // `post` is implemented (dry run and live), so the example stub is `run` —
+    // still unimplemented, and the shape this test pins is the dispatch layer's,
+    // not one command's.
     let (code, out, _err) = run(&["run", "--json"], false);
     assert_eq!(code, 1);
     let payload: serde_json::Value = serde_json::from_str(out.trim()).expect("valid JSON");
