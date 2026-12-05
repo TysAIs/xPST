@@ -41,6 +41,22 @@ use serde_json::{json, Map, Value};
 
 use crate::store::{ladder_pause_ms, StoreError};
 
+/// The zone the shipped engine's `datetime.now()` uses.
+///
+/// Python honours `TZ` (after `tzset()`); jiff's `TimeZone::system()` reads
+/// `/etc/localtime` and ignores it. A CI runner is `Etc/UTC` while the capture
+/// pins `TZ=America/Denver`, so a cooldown stamp rendered in the system zone
+/// would carry a different offset than the shipped engine's.
+#[must_use]
+pub fn local_zone() -> jiff::tz::TimeZone {
+    std::env::var("TZ")
+        .ok()
+        .map(|name| name.trim().trim_start_matches(':').to_owned())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| jiff::tz::TimeZone::get(&name).ok())
+        .unwrap_or_else(jiff::tz::TimeZone::system)
+}
+
 /// The file name the Python cooldown store persists under the config dir.
 pub const COOLDOWN_FILE_NAME: &str = "rate_cooldowns.json";
 
@@ -276,7 +292,7 @@ pub fn iso_from_ms(ms: i64) -> String {
     let Ok(stamp) = Timestamp::from_millisecond(ms) else {
         return String::new();
     };
-    let zoned = stamp.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let zoned = stamp.to_zoned_datetime(local_zone());
     let offset = zoned.strftime("%:z").to_string();
     if zoned.subsec_nanosecond() / 1_000 == 0 {
         format!("{}{offset}", zoned.strftime("%Y-%m-%dT%H:%M:%S"))
@@ -293,7 +309,7 @@ pub fn iso_from_ms(ms: i64) -> String {
 #[must_use]
 pub fn parse_iso_ms(text: &str) -> Option<i64> {
     let parsed: jiff::civil::DateTime = text.parse().ok()?;
-    let zone = jiff::tz::TimeZone::system();
+    let zone = local_zone();
     let zoned = zone.to_ambiguous_zoned_datetime(parsed).compatible().ok()?;
     Some(zoned.timestamp().as_millisecond())
 }

@@ -128,6 +128,22 @@ pub fn with_local_view(mut entry: Value) -> Value {
 
 /// `ScheduleManager.local_time(entry).isoformat()`.
 ///
+/// The zone the shipped engine's `datetime.now()` uses.
+///
+/// Python honours `TZ` (after `tzset()`); jiff's `TimeZone::system()` reads
+/// `/etc/localtime` and ignores it. A CI runner is `Etc/UTC` while the capture
+/// pins `TZ=America/Denver`, so a schedule entry rendered in the system zone
+/// would carry a different `scheduled_time_local` than the shipped engine's.
+#[must_use]
+pub fn local_zone() -> jiff::tz::TimeZone {
+    std::env::var("TZ")
+        .ok()
+        .map(|name| name.trim().trim_start_matches(':').to_owned())
+        .filter(|name| !name.is_empty())
+        .and_then(|name| jiff::tz::TimeZone::get(&name).ok())
+        .unwrap_or_else(jiff::tz::TimeZone::system)
+}
+
 /// `isoformat()` drops the fraction when the microsecond field is zero and
 /// prints exactly six digits otherwise — jiff's `%.f` trims trailing zeros
 /// (`.5` for half a second), which is a different string for the same instant.
@@ -138,7 +154,7 @@ fn local_time(entry: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty())
         .and_then(|name| jiff::tz::TimeZone::get(name).ok());
-    let system = jiff::tz::TimeZone::system();
+    let system = local_zone();
     let zone = entry_zone.unwrap_or(system.clone());
     let instant = parse_instant(raw)?;
     let zoned = instant.to_zoned_datetime(zone);
@@ -339,7 +355,7 @@ pub fn snapshots(dir: &Path) -> Vec<Value> {
         })
         .collect();
     paths.sort();
-    let system = jiff::tz::TimeZone::system();
+    let system = local_zone();
     paths
         .into_iter()
         .map(|path| {

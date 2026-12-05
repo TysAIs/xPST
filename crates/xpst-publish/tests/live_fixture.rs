@@ -349,7 +349,9 @@ fn mask_entry_id(text: &str) -> String {
 fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     let config = view(dir);
     // The scenario's own environment: `XPST_POSTING_PAUSED` is what makes the
-    // paused row a refusal, and the capture recorded it.
+    // paused row a refusal, and `TZ` is what makes the window, the schedule
+    // entry's zone and every rendered offset the capture's — the capture pins
+    // `TZ=America/Denver`, and a CI runner is `Etc/UTC`.
     let pinned: BTreeMap<String, String> = scenario["env"]
         .as_object()
         .map(|map| {
@@ -360,7 +362,20 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
                 .collect()
         })
         .unwrap_or_default();
-    let env = move |name: &str| pinned.get(name).cloned();
+    let env = {
+        let pinned = pinned.clone();
+        move |name: &str| pinned.get(name).cloned()
+    };
+    // `TZ` is process-wide and the zone helpers read it directly, so the replay
+    // sets it for the duration of the run and restores it afterwards.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous_tz = std::env::var("TZ").ok();
+    if let Some(tz) = pinned.get("TZ") {
+        std::env::set_var("TZ", tz);
+    }
     let host = Host::new(&config, dir, &env);
     let now_ms = scenario["now_ms"].as_i64().expect("a pinned clock");
     let context = LiveContext {
@@ -415,6 +430,10 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     } else {
         live_cli(&outcome, code)
     };
+    match previous_tz {
+        Some(value) => std::env::set_var("TZ", value),
+        None => std::env::remove_var("TZ"),
+    }
     (document, code, is_error)
 }
 

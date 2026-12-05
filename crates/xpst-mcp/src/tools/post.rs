@@ -72,7 +72,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
             env: &env,
             now_ms: now.as_millisecond(),
             account: &account,
-            now: now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+            now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
             // The tool passes neither knob, so it gets `PostPlanRequest`'s
             // defaults: transform plans AND the loudness pass.
             shape: xpst_publish::compose::PlanShape::MCP,
@@ -89,7 +89,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         config_dir: &config_dir,
         env: &env,
         now_ms: now.as_millisecond(),
-        now: now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+        now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
         account: &account,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,

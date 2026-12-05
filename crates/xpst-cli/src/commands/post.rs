@@ -124,7 +124,7 @@ pub fn run(
         env: &env,
         now_ms: now.as_millisecond(),
         account: &account,
-        now: now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+        now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
         // The CLI's dry run skips the transform plans and keeps the loudness
         // pass, exactly as `PostPlanRequest(include_transform=False)` does.
         shape: xpst_publish::compose::PlanShape::CLI,
@@ -204,7 +204,7 @@ fn run_live(
         config_dir,
         env,
         now_ms: now.as_millisecond(),
-        now: now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+        now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
         account: &account,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
