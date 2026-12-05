@@ -1,7 +1,7 @@
 //! rmcp tool surface, same tool names and schemas (P4).
 //!
 //! The product rule this crate implements: *every capability the UI has, the
-//! agent has.* The Python engine serves 46 MCP tools; the Rust surface must
+//! agent has.* The Python engine serves 47 MCP tools; the Rust surface must
 //! eventually serve the same names with the same semantics, and it may never
 //! claim a tool it does not implement.
 //!
@@ -19,7 +19,7 @@
 //!   `_guardrail_block`.
 //! * `tests/parity.rs` fails on drift against `src/xpst/mcp/server.py`.
 //!
-//! **The advertised set is all 46 tools, not the ported subset.** An agent's
+//! **The advertised set is all 47 tools, not the ported subset.** An agent's
 //! tool discovery has to be identical between the two servers, or a prompt that
 //! works against Python silently loses a capability here; what keeps that honest
 //! is the refusal, not the omission. A stub answers

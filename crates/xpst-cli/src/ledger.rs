@@ -441,7 +441,7 @@ pub const DEVIATIONS: &[&str] = &[
     "`diagnostics` writes a stored (uncompressed) ZIP with a fixed 1980-01-01 timestamp, so the \
      same content produces the same bytes. Python deflates and stamps the wall clock. Every \
      reader accepts both; the parity surface is the entries.",
-    "`mcp start` serves the same 46 tool definitions Python does, and a tool whose behaviour is \
+    "`mcp start` serves the same 47 tool definitions Python does, and a tool whose behaviour is \
      not ported answers a typed `not_implemented` refusal instead of disappearing from \
      `tools/list`. Advertising the full surface keeps an agent's tool discovery identical between \
      the two servers; the refusal is what keeps it honest. The `tools/list` `inputSchema` key \
