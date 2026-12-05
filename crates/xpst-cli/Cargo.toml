@@ -51,6 +51,10 @@ xpst-mcp = { version = "1.3.0", path = "../xpst-mcp" }
 # into the pipeline's plan/confirm. It lives below both surfaces (design §5.1),
 # so the CLI and the MCP tool serve one document.
 xpst-publish = { version = "1.3.0", path = "../xpst-publish" }
+# The live `post` drives the async pipeline from a synchronous command, so the
+# CLI names the runtime it builds. `xpst-mcp` already links tokio; this is the
+# same crate, not a second one.
+tokio = { version = "1", features = ["rt-multi-thread"] }
 xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
 # `auth status` is the first command that opens a socket: the identity requests
 # and their classifier are `xpst-verify`'s (one request, no retry, no refresh),

@@ -335,6 +335,17 @@ jobs:
           XPST_PYTHON=python python xtask/scripts/capture_local_surface.py \
             --check-with target/debug/xpst
 
+      # The live `post` path's fixture is captured from the shipped engine
+      # driving `xpst post` in-process against an `httpx.MockTransport` that
+      # emulates the five AT Protocol endpoints. Re-capturing it here proves the
+      # committed fixture is still what the Python engine produces — the same
+      # guard the local-surface fixture has, for the one path a subprocess
+      # harness cannot reach (the transport has to be injected).
+      - name: Live post fixture is current
+        run: |
+          python xtask/scripts/capture_post_live.py --write
+          git diff --exit-code -- crates/xpst-publish/tests/fixtures/python_post_live.json
+
       # The ledger is generated from the engine's own tables; this fails when
       # someone implements a command without regenerating the doc.
       - name: Parity ledger is current

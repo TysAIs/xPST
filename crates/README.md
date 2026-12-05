@@ -46,10 +46,14 @@ yet.
 
 ## Non-goals in P0
 
-* No writes to `state.json` or `schedule.json`. The single exception is the
-  first-run `config.yaml` that `status` materializes exactly as the Python loader
-  does on a profile that has none.
-* No posting, no scheduling, no network of any kind.
+* No writes to `state.json` or `schedule.json` on the read paths. The exceptions are
+  the first-run `config.yaml` that `status` materializes exactly as the Python loader
+  does on a profile that has none, and the live `post` path (tranche 5), which writes
+  `state.json`, the plan journal, the schedule store (a deferral) and both cooldown
+  ledgers — through the crates that own them, never by hand.
+* No posting on the read paths. `post --dry-run` plans and writes nothing; `post`
+  without `--dry-run` publishes through the pipeline, and its only adapter is Bluesky,
+  proven against the scripted fake transport (no test opens a socket).
 * No migrations applied — only detected, and only in memory.
 * `src-tauri/` is untouched and is **not** a workspace member; `xpst-app` is an empty
   placeholder until P4+ folds the shell in.

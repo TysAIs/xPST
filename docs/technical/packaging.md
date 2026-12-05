@@ -38,9 +38,9 @@ it was taken on for the same reason.
 
 | D-4 metric | Target | Measured | Verdict |
 |---|---|---|---|
-| Engine payload, one binary | ≤ 25 MiB | **10,020,840 B = 9.56 MiB** (`xpst`, 38.2 % of target) | met, 15.4 MiB spare |
-| Second shipped binary | n/a (not a D-4 row) | 7,343,208 B = 7.00 MiB (`xpst-mcp`) | — |
-| Install without media tools | ≤ 30 MiB | **17.36 MB across both binaries** (formal installer not built yet) | met on binaries alone |
+| Engine payload, one binary | ≤ 25 MiB | **10,564,840 B = 10.07 MiB** (`xpst`, 40.3 % of target) | met, 14.9 MiB spare |
+| Second shipped binary | n/a (not a D-4 row) | 9,054,440 B = 8.63 MiB (`xpst-mcp`) | — |
+| Install without media tools | ≤ 30 MiB | **19.62 MB across both binaries** (formal installer not built yet) | met on binaries alone |
 | Install with media tools | ≤ 120 MiB | not measurable by us — see §6, FFmpeg is not ours to ship | — |
 | Cold boot to usable | ≤ 1 s median | **326 ms median** for the engine process, cache dropped, on a host at load average 6.4 of 16 cores (2026-12-01); 288 ms for the same tree without the HTTP stack, so the delta is the larger binary's page-in, not a regression; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
 | Install path | one binary, no interpreter | `xpst` + its data dir only | met |
@@ -57,13 +57,13 @@ python3 scripts/measure_rust_boot.py --binary target/release/xpst --runs 20
 Output of the size gate:
 
 ```
-generated: 2026-12-04T13:22:05+00:00
-xpst: 10020840 bytes (9.56 MiB)
-  budget 10485760 bytes (10.00 MiB)  -> 95.6% used, 464920 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 38.23% of it
-xpst-mcp: 7343208 bytes (7.00 MiB)
-  budget 8388608 bytes (8.00 MiB)  -> 87.5% used, 1045400 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 28.01% of it
+generated: 2026-12-05T07:01:48+00:00
+xpst: 10564840 bytes (10.07 MiB)
+  budget 11534336 bytes (11.00 MiB)  -> 91.6% used, 969496 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 40.3% of it
+xpst-mcp: 9054440 bytes (8.63 MiB)
+  budget 9437184 bytes (9.00 MiB)  -> 95.9% used, 382744 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 34.54% of it
 size budget: PASS
 ```
 
@@ -192,7 +192,7 @@ Code by owning crate (symbol bytes, so it sums to slightly more than `.text`):
 The YAML parser is no longer a meaningful share: `granit_parser` 62,855 B plus
 `xpst_config` 61,557 B, against the 73,697 B the `unsafe_libyaml` + `serde_yaml`
 binding it replaced cost. That swap bought removal of the last unmaintained
-C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 9.56 MiB
+C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 10.07 MiB
 binary.
 
 The parity manifest is no longer the largest object: `crates/xpst-cli/src/parity/cli_parity.json`
@@ -222,8 +222,8 @@ reads the platform's `zoneinfo` database instead and only embeds one where the
 platform has none (Windows), which is why the Linux build lost 1,356,096 B and
 the Windows build gains a smaller bundle rather than inheriting a frozen table.
 
-`xpst` is at 93.9 % of its budget and `xpst-mcp` at 84.0 %, so the CLI is still
-the tight one: 643,352 bytes of headroom. It is written down so that the *next*
+`xpst` is at 91.6 % of its budget and `xpst-mcp` at 95.9 %, so the MCP binary is
+now the tight one: 382,744 bytes of headroom. It is written down so that the *next*
 dependency decision has a baseline to be measured against — and so that the next
 one is a deliberate raise with a measurement, not a surprise red lane.
 
@@ -238,8 +238,8 @@ Budgets and their derivation:
 
 | Binary | Measured | Budget | Multiple | Share of the 25 MiB target |
 |---|---|---|---|---|
-| `xpst` | 10,020,840 B | 10,485,760 B (10 MiB) | 1.05× | 38 % |
-| `xpst-mcp` | 7,343,208 B | 8,388,608 B (8 MiB) | 1.14× | 28 % |
+| `xpst` | 10,564,840 B | 11,534,336 B (11 MiB) | 1.09× | 40 % |
+| `xpst-mcp` | 9,054,440 B | 9,437,184 B (9 MiB) | 1.04× | 35 % |
 
 The rule is "double the measured number, round up to a whole MiB". Both ceilings
 have now departed from it, every time for a dependency rather than for engine

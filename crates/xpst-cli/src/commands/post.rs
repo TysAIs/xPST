@@ -1,26 +1,31 @@
-//! `xpst post` — the manual publish command, dry-run half.
+//! `xpst post` — the manual publish command.
 //!
 //! Parity target: `src/xpst/cli.py::post`. This module is the clap surface, the
-//! usage-error rendering and the plain-text renderer; the document itself is
-//! built by [`xpst_publish::dry_run_cli`], which both this command and the
-//! `xpst_post` MCP tool call.
+//! usage-error rendering and the plain-text renderer; the documents themselves
+//! are built by [`xpst_publish::dry_run_cli`] and [`xpst_publish::live_cli`],
+//! which the `xpst_post` MCP tool calls too.
 //!
-//! **Nothing publishes.** `--dry-run` runs plan → confirm → report and stops
-//! before any adapter. Without `--dry-run` the command answers a typed
-//! `not_implemented` naming the missing piece (the `DestinationPublisher`
-//! adapters, tranche 5) — it never falls through to a publish it cannot make.
+//! **The dry run publishes nothing; the live run publishes.** `--dry-run` runs
+//! plan → confirm → report and stops before any adapter. Without it the command
+//! builds the Bluesky adapter, runs the posting window (defer or refuse), and
+//! drives the pipeline's plan → confirm → publish with the claiming gate and the
+//! real `state.json` sink.
 //!
 //! **Exit codes.** A dry run exits 0 whenever it produced its document, and 1
 //! when the request is refused before any uploader would run (a content blocker,
 //! or a destination whose route cannot honour the requested visibility) — the
-//! shipped `sys.exit(EXIT_GENERAL)`. A request that resolves to no destination
-//! at all exits 2 with the canonical `NO_CONNECTED_ACCOUNTS` refusal, and a
-//! malformed invocation exits 2 with Click's usage error.
+//! shipped `sys.exit(EXIT_GENERAL)`. A live run exits with `post_exit_code`'s
+//! verdict: 0 when something published or the post was queued, 4 for a rate
+//! limit, 3 for auth, 10 when nothing was attemptable, 1 otherwise. A request
+//! that resolves to no destination at all exits 2 with the canonical
+//! `NO_CONNECTED_ACCOUNTS` refusal, and a malformed invocation exits 2 with
+//! Click's usage error.
 //!
 //! **Divergences, recorded in the ledger note:** text mode renders plain lines
-//! instead of Rich's coloured output (`--json` is the parity surface), and the
-//! usage-error program name is `xpst` where Click prints `python -m xpst` — the
-//! ledger's standing usage-error divergence.
+//! instead of Rich's coloured output (`--json` is the parity surface), the
+//! usage-error program name is `xpst` where Click prints `python -m xpst`, and a
+//! published Bluesky post reports its AT-URI as `post_id` where Python reports
+//! `null` (the normalizer drops it and keeps only the permalink).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -28,6 +33,8 @@ use std::path::PathBuf;
 use clap::ArgMatches;
 use xpst_config::output::{object, string, write_python_json, write_text};
 use xpst_publish::dry_run::{dry_run_cli, DryRunContext};
+use xpst_publish::live::{publish_live, LiveContext, LiveOutcome};
+use xpst_publish::report::{live_cli, live_exit_code};
 use xpst_publish::request::PostRequest;
 use xpst_publish::window::PostingWindow;
 use xpst_surface::preflight::Host;
@@ -89,10 +96,17 @@ pub fn run(
     let host = Host::new(&view, &config_dir, &env);
 
     if !dry_run {
-        // The live half is tranche 5: the adapters do not exist, so the command
-        // says so instead of pretending. The dry run is the whole of this
-        // tranche's behaviour.
-        return crate::not_implemented("post", global, leaf, out, err);
+        return run_live(
+            &view,
+            &config_dir,
+            &env,
+            &host,
+            &request,
+            json_mode,
+            quiet,
+            out,
+            err,
+        );
     }
 
     let now = xpst_publish::now(&env);
@@ -145,6 +159,197 @@ pub fn run(
         return exit::GENERAL;
     }
     exit::SUCCESS
+}
+
+/// The live half: build the adapter, run the window, publish through the
+/// pipeline, render the report.
+///
+/// The order is the safety order, and it is the shipped engine's:
+///
+/// 1. the destination set and the content verdict (inside `publish_live`);
+/// 2. the posting window — a deferral queues and returns before any adapter is
+///    built, so a deferred post never touches a provider;
+/// 3. the adapter (a missing credential is a refusal, not a crash);
+/// 4. the pipeline's plan → confirm → publish.
+#[allow(clippy::too_many_arguments)]
+fn run_live(
+    view: &ConfigView,
+    config_dir: &std::path::Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    host: &Host<'_>,
+    request: &PostRequest,
+    json_mode: bool,
+    quiet: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let now = xpst_publish::now(env);
+    let account = |platform: &str| {
+        let handle = view.python_text(platform, "username");
+        if handle.trim().is_empty() {
+            "default".to_owned()
+        } else {
+            handle
+        }
+    };
+    let owner = format!("xpst-cli:{}", std::process::id());
+    let context = LiveContext {
+        host,
+        config_dir,
+        env,
+        now_ms: now.as_millisecond(),
+        now: now.to_zoned_datetime(jiff::tz::TimeZone::system()),
+        account: &account,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::CLI,
+    };
+
+    // The adapter is built before the run so a missing credential is reported
+    // as a refusal rather than as a provider failure mid-pipeline. A deferral
+    // never reaches it, which is why the window runs first inside `publish_live`.
+    let service = view.python_text("bluesky", "service");
+    let identifier = {
+        let from_store = xpst_auth::credentials::CredentialStore::new(config_dir)
+            .retrieve("bluesky_identifier")
+            .unwrap_or_default();
+        if from_store.trim().is_empty() {
+            view.python_text("bluesky", "identifier")
+        } else {
+            from_store
+        }
+    };
+    let app_password = xpst_auth::credentials::CredentialStore::new(config_dir)
+        .retrieve("bluesky_app_password")
+        .unwrap_or_default();
+    let publisher = match xpst_publish::live_publisher(&service, &identifier, &app_password) {
+        Ok(publisher) => publisher,
+        Err(error) => {
+            let message = error.to_string();
+            if json_mode {
+                let payload = object(vec![
+                    ("ok", xpst_config::output::boolean(false)),
+                    (
+                        "error",
+                        object(vec![
+                            ("code", string("BLUESKY_NOT_CONFIGURED")),
+                            ("message", string(message.clone())),
+                        ]),
+                    ),
+                    ("status", string("refused")),
+                    (
+                        "blockers",
+                        xpst_config::output::array(vec![string(message.clone())]),
+                    ),
+                    (
+                        "exit_code",
+                        xpst_config::output::integer(exit::CONFIG_ERROR as i64),
+                    ),
+                ]);
+                let _ = write_python_json(out, &payload);
+            } else if !quiet {
+                let _ = write_text(err, &format!("Error: {message}"));
+            }
+            return exit::CONFIG_ERROR;
+        }
+    };
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = write_text(
+                err,
+                &format!("xpst post: cannot start the runtime: {error}"),
+            );
+            return exit::GENERAL;
+        }
+    };
+    let outcome = runtime.block_on(publish_live(&context, request, &publisher));
+    let code = live_exit_code(&outcome);
+
+    if json_mode {
+        let payload = live_cli(&outcome, code);
+        let _ = write_python_json_value(out, &payload);
+    } else if !quiet {
+        let _ = write_text(out, &render_live(&outcome));
+    }
+    code
+}
+
+/// The plain-text rendering of a live outcome.
+fn render_live(outcome: &LiveOutcome) -> String {
+    match outcome {
+        LiveOutcome::Window(verdict) => {
+            let payload = verdict.to_payload();
+            let message = payload
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if verdict.is_refusal() {
+                format!("Refused: {message}\n")
+            } else {
+                format!("Deferred: {message}\n")
+            }
+        }
+        LiveOutcome::Refused { blockers, .. } => {
+            let mut text = String::new();
+            for blocker in blockers {
+                text.push_str(&format!("Refused: {blocker}\n"));
+            }
+            text
+        }
+        LiveOutcome::NoDestinations { message, .. } => format!(
+            "Error: {message}\n  Nothing would be published, so xPST did not start a run.\n  \
+             {NO_DESTINATIONS_HINT}\n"
+        ),
+        LiveOutcome::NothingToPublish { states, .. } => {
+            let mut text = String::from("Nothing was published — no destination was ready.\n");
+            for state in states {
+                text.push_str(&format!(
+                    "  - {}: {}\n",
+                    state
+                        .get("platform")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(""),
+                    state
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                ));
+            }
+            text
+        }
+        LiveOutcome::Published {
+            report,
+            states,
+            status,
+            ..
+        } => {
+            let mut text = format!("Posting to: bluesky (status: {status})\n");
+            for entry in report.entries() {
+                text.push_str(&format!(
+                    "  - {}: {}\n",
+                    entry.platform,
+                    entry.outcome_word()
+                ));
+            }
+            for state in states {
+                if let Some(reason) = state.get("reason").and_then(serde_json::Value::as_str) {
+                    text.push_str(&format!(
+                        "    {}: {reason}\n",
+                        state
+                            .get("platform")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                    ));
+                }
+            }
+            text
+        }
+        LiveOutcome::Failed { message, .. } => format!("Error: {message}\n"),
+    }
 }
 
 /// `_refuse_no_destinations`: the canonical zero-destination refusal.
