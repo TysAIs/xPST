@@ -1,7 +1,7 @@
 """Tests for anti-bot protection module."""
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from xpst.anti_bot import (
@@ -307,37 +307,33 @@ class TestPinnedClock:
     reproducible at a chosen instant; both engines read this variable (the Rust
     engine's `xpst_publish::now`), so the pin has to be the same seam on both
     sides. Unset or unparseable means the real clock.
+
+    The assertions are zone-independent on purpose: `astimezone()` reads the
+    process zone, which a test cannot portably change (`time.tzset()` is POSIX
+    only), so the pinned instant is checked in UTC and the window branch is
+    driven through the constructor's own `timezone_offset`, which is the same
+    arithmetic `_get_local_time` applies to the pin.
     """
 
-    def test_a_pinned_instant_is_read_in_utc(self, monkeypatch):
+    def test_a_pinned_instant_is_read_as_that_instant(self, monkeypatch):
         monkeypatch.setenv("XPST_NOW_MS", "1796353200000")  # 2026-12-04T03:00Z
-        monkeypatch.setenv("TZ", "UTC")
-        # `astimezone()` reads the process zone, which Python caches at start.
-        time.tzset()
-        try:
-            ab = AntiBotProtection()
-            local = ab._get_local_time()
-            assert local.hour == 3
-            assert ab.should_post_now() is False
-        finally:
-            monkeypatch.undo()
-            time.tzset()
-
-    def test_a_pinned_instant_inside_the_window_allows_posting(self, monkeypatch):
-        monkeypatch.setenv("XPST_NOW_MS", "1796392800000")  # 2026-12-04T14:00Z
-        monkeypatch.setenv("TZ", "UTC")
-        time.tzset()
-        try:
-            ab = AntiBotProtection()
-            assert ab.should_post_now() is True
-        finally:
-            monkeypatch.undo()
-            time.tzset()
+        ab = AntiBotProtection()
+        local = ab._get_local_time()
+        assert local.astimezone(timezone.utc).hour == 3
+        assert local.astimezone(timezone.utc).minute == 0
 
     def test_a_pinned_instant_honours_the_timezone_offset(self, monkeypatch):
-        monkeypatch.setenv("XPST_NOW_MS", "1796353200000")  # 03:00Z
+        # 03:00Z + 14h = 17:00, inside the 8:00-23:00 window.
+        monkeypatch.setenv("XPST_NOW_MS", "1796353200000")
         ab = AntiBotProtection(timezone_offset=14)
         assert ab._get_local_time().hour == 17
+        assert ab.should_post_now() is True
+
+    def test_a_pinned_instant_outside_the_window_blocks_posting(self, monkeypatch):
+        # 03:00Z + 0h = 03:00, outside the window.
+        monkeypatch.setenv("XPST_NOW_MS", "1796353200000")
+        ab = AntiBotProtection(timezone_offset=0)
+        assert ab.should_post_now() is False
 
     def test_an_unparseable_pin_falls_back_to_the_real_clock(self, monkeypatch):
         monkeypatch.setenv("XPST_NOW_MS", "not-a-number")
