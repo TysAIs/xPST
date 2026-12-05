@@ -52,8 +52,14 @@ INSIDE_WINDOW_MS = 1_796_400_000_000
 #: 2026-12-04T10:00:00Z — 03:00 in America/Denver, OUTSIDE the window.
 OUTSIDE_WINDOW_MS = 1_796_378_400_000
 
+#: `monitoring.log_level: CRITICAL` silences the console handler (which writes to
+#: stderr, and on a runner with a TTY is interleaved into the captured stdout);
+#: `log_file` stays inside the scratch profile so nothing reaches `~/.xpst`.
 CONFIG = f"""\
 version: 4
+monitoring:
+  log_level: CRITICAL
+  log_file: PROFILE/logs/xpst.log
 accounts:
   youtube:
     enabled: false
@@ -148,7 +154,9 @@ def seed_profile(root: Path, name: str) -> Path:
     if profile.exists():
         shutil.rmtree(profile)
     (profile / "credentials").mkdir(parents=True, exist_ok=True)
-    (profile / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    (profile / "config.yaml").write_text(
+        CONFIG.replace("PROFILE", str(profile)), encoding="utf-8"
+    )
     from xpst.utils.credentials import CredentialStore
 
     store = CredentialStore(str(profile))
@@ -302,7 +310,7 @@ def run_scenario(root: Path, scenario: dict[str, Any]) -> dict[str, Any]:
             if key in {"XPST_POSTING_PAUSED", "TZ"} and value
         },
         "seed": {
-            "config.yaml": CONFIG,
+            "config.yaml": CONFIG.replace("PROFILE", "<PROFILE>"),
             "credentials": ["bluesky_identifier", "bluesky_app_password"],
             "rate_cooldowns.json": scenario.get("seed_cooldown", False),
         },

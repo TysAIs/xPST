@@ -30,7 +30,7 @@
       },
       "schedule": null,
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
@@ -156,7 +156,7 @@
       },
       "schedule": null,
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
@@ -269,7 +269,7 @@
       },
       "schedule": null,
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
@@ -398,7 +398,7 @@
         }
       ],
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
@@ -457,7 +457,7 @@
       },
       "schedule": null,
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
@@ -506,7 +506,7 @@
       },
       "schedule": null,
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
+        "config.yaml": "version: 4\nmonitoring:\n  log_level: CRITICAL\n  log_file: <PROFILE>/logs/xpst.log\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n    service: https://pds.example\n",
         "credentials": [
           "bluesky_identifier",
           "bluesky_app_password"
