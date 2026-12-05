@@ -127,8 +127,12 @@ decision made for one surface settles the other.
 `xpst-provider-bluesky`'s `fake` module plus `crates/xpst-publish/tests/fixtures/python_post_live.json`,
 captured from the shipped engine driving the real command against an `httpx.MockTransport`. `post`
 and `xpst_post` are now **implemented** for Bluesky: the live document is replayed byte for byte
-(`crates/xpst-publish/tests/live_fixture.rs`), and the three recorded divergences are the AT-URI
-`post_id`, the content-derived record key, and the cooldown gate on a text post. The remaining 19
+(`crates/xpst-publish/tests/live_fixture.rs`, 17 of the 20 captured rows — the two 429 rows included,
+because a provider 429 is the uploader's own failure on both sides), and the three recorded
+divergences are the AT-URI `post_id`, the content-derived record key, and the cooldown gate on a text
+post. The three rows whose *outcome* is a divergence are pinned Rust-side by
+`crates/xpst-publish/tests/live_branches.rs`, which also covers a rejected app password, a 5xx
+(unconfirmed, never retried), a limits refusal and the `NothingToPublish` document. The remaining 19
 commands still wait on the same three questions; the answers above are the template.
 
 What each command actually reaches:

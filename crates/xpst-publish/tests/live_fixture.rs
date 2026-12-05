@@ -426,9 +426,9 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     let code = live_exit_code(&outcome);
     let is_error = matches!(&outcome, LiveOutcome::Window(verdict) if verdict.is_refusal());
     let document = if scenario["surface"] == json!("mcp") {
-        live_mcp(&outcome)
+        live_mcp(&outcome, dir)
     } else {
-        live_cli(&outcome, code)
+        live_cli(&outcome, code, dir)
     };
     match previous_tz {
         Some(value) => std::env::set_var("TZ", value),
@@ -457,6 +457,38 @@ fn every_captured_live_document_is_reproduced() {
         "the fixture must carry every scenario (found {})",
         scenarios.len()
     );
+    // The replay must actually compare the rows it claims to. A `continue` that
+    // grows to cover a row is how a document stops being held, so the skip list
+    // is pinned here: exactly the three recorded-divergence rows, and every
+    // other row — the two 429s included — is compared.
+    let skipped: Vec<&str> = scenarios
+        .iter()
+        .filter_map(|scenario| scenario["name"].as_str())
+        .filter(|name| {
+            matches!(
+                *name,
+                "post_live_text_lost_answer"
+                    | "post_live_mcp_text_lost_answer"
+                    | "post_live_text_cooldown"
+            )
+        })
+        .collect();
+    assert_eq!(
+        skipped.len(),
+        3,
+        "the skip list is the three recorded divergences, not {skipped:?}"
+    );
+    for name in [
+        "post_live_text_rate_limited",
+        "post_live_mcp_text_rate_limited",
+    ] {
+        assert!(
+            scenarios
+                .iter()
+                .any(|scenario| scenario["name"] == json!(name)),
+            "{name} must be in the fixture"
+        );
+    }
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("live-fixture");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("scratch root");
@@ -464,19 +496,18 @@ fn every_captured_live_document_is_reproduced() {
     let mut failures: Vec<String> = Vec::new();
     for scenario in scenarios {
         let name = scenario["name"].as_str().expect("a name");
-        // The two rows whose *outcome* is a recorded divergence, not a document
+        // The rows whose *outcome* is a recorded divergence, not a document
         // difference: the shipped text path has no read-back for Bluesky, so a
         // lost answer is UNVERIFIED there and reconciled here, and its text path
         // has no cooldown gate, so a seeded cooldown publishes there and defers
         // here. Both are pinned by `publish_seam.rs` and named in the ledger; the
-        // replay compares everything else.
+        // replay compares everything else — including the two 429 rows, whose
+        // document is the uploader's own failure on both sides.
         if matches!(
             name,
             "post_live_text_lost_answer"
                 | "post_live_mcp_text_lost_answer"
                 | "post_live_text_cooldown"
-                | "post_live_text_rate_limited"
-                | "post_live_mcp_text_rate_limited"
         ) {
             continue;
         }

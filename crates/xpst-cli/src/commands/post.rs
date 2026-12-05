@@ -256,7 +256,7 @@ fn run_live(
     let code = live_exit_code(&outcome);
 
     if json_mode {
-        let payload = live_cli(&outcome, code);
+        let payload = live_cli(&outcome, code, config_dir);
         let _ = write_python_json_value(out, &payload);
     } else if !quiet {
         let _ = write_text(out, &render_live(&outcome));

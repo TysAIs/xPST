@@ -131,6 +131,9 @@ pub enum LiveOutcome {
         video_id: String,
         /// The caption the request carried.
         caption: String,
+        /// The instant the run was evaluated at, so a report can render a
+        /// remediation hint without re-reading a clock.
+        now_ms: i64,
     },
     /// The publish ran. `report` is the pipeline's own report.
     Published {
@@ -151,6 +154,9 @@ pub enum LiveOutcome {
         rate_limits: Vec<crate::gate::RecordedHit>,
         /// The cooldown-ledger write failure, if any.
         cooldown_write_error: Option<String>,
+        /// The instant the run was evaluated at, so a report can render a
+        /// provider's `Retry-After` without re-reading a clock.
+        now_ms: i64,
     },
     /// The publish could not start (a wiring or ownership problem).
     Failed { code: String, message: String },
@@ -363,6 +369,7 @@ where
             composition: Box::new(composition),
             states,
             status,
+            now_ms: context.now_ms,
         };
     }
 
@@ -510,6 +517,7 @@ where
                 captions: BTreeMap::new(),
                 rate_limits: Vec::new(),
                 cooldown_write_error: None,
+                now_ms: context.now_ms,
             };
         }
     };
@@ -570,6 +578,7 @@ where
         captions: sent_captions(&confirmed),
         rate_limits: gate.recorded().to_vec(),
         cooldown_write_error: gate.cooldown_write_error().map(str::to_owned),
+        now_ms: context.now_ms,
     }
 }
 
@@ -755,6 +764,16 @@ fn state_word(entry: &DestinationReport, refused_visibility: &[String]) -> &'sta
         Some(DestinationOutcome::Published(_) | DestinationOutcome::SkippedDuplicate(_)) => {
             "posted"
         }
+        // A provider rate limit is a FAILURE in the shipped engine's live
+        // document (`BLUESKY_RATE_LIMITED`, `retryable: true`, exit 4), not a
+        // deferral: the text path has no cooldown gate, so the uploader's own
+        // failure is what the run reports. A pacing deferral (the gate's own
+        // `Defer`) stays `deferred`.
+        Some(DestinationOutcome::Deferred(deferred))
+            if deferred.source == xpst_pipeline::outcome::DeferSource::RateLimit =>
+        {
+            "failed"
+        }
         Some(DestinationOutcome::Deferred(_)) => "deferred",
         Some(DestinationOutcome::Refused(refused)) => match refused.source {
             // A limits refusal is a cooldown: the shipped engine reports it as
@@ -791,6 +810,14 @@ fn reason_for(entry: &DestinationReport) -> Value {
 
 fn resume_after(entry: &DestinationReport) -> Value {
     match entry.outcome.as_ref() {
+        // A provider rate limit is a failure row in the shipped document, and a
+        // failure row carries no resume instant — the `Retry-After` lives in the
+        // uploader's metadata instead. A pacing deferral does carry one.
+        Some(DestinationOutcome::Deferred(deferred))
+            if deferred.source == xpst_pipeline::outcome::DeferSource::RateLimit =>
+        {
+            Value::Null
+        }
         Some(DestinationOutcome::Deferred(deferred)) => {
             Value::String(crate::defer::iso_from_ms_public(deferred.resume_after_ms))
         }
