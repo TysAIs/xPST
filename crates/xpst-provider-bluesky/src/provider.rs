@@ -442,6 +442,29 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         if let Err(refusal) = capabilities::check_text(text) {
             return PublishOutcome::Refused(refusal);
         }
+        // The session exchange happens before the record write, and the shipped
+        // uploader reports a rejected handle/app password as its own sentence
+        // (`BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password
+        // (InvalidPassword: …). Create a fresh app password …`) rather than as a
+        // generic `BLUESKY_POST_FAILED`. `publish` would fold it into
+        // `NeedsReauth` with the transport's wording, so the login is done here
+        // where the shipped sentence is available.
+        if let Err(failure) = self.authenticate().await {
+            return match failure {
+                AuthFailure::NeedsReauth { detail } => PublishOutcome::Failed {
+                    code: FailureCode::Rejected,
+                    retryable: false,
+                    detail,
+                    retry_after_ms: None,
+                },
+                AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
+                    code: FailureCode::Network,
+                    retryable,
+                    detail: format!("BLUESKY_SESSION_UNAVAILABLE: {detail}"),
+                    retry_after_ms: None,
+                },
+            };
+        }
         if !rkey::is_tid(rkey) {
             return PublishOutcome::Refused(capabilities::Refusal {
                 code: capabilities::RefusalCode::EmptyText,
@@ -795,11 +818,16 @@ fn record_key(
 impl AuthFailure {
     fn from_transport(error: TransportError) -> Self {
         if error.needs_reauth() {
+            // The shipped `_create_session` sentence, verbatim: it names the PDS's
+            // own error name and message, then the fix. `error.detail()` is the
+            // transport's `createSession answered HTTP 400 (InvalidPassword: …)`,
+            // so the name and message are lifted out of it.
+            let (code, message) = split_pds_error(error.detail());
             Self::NeedsReauth {
                 detail: format!(
-                    "BLUESKY_AUTH_FAILED: {} — create a fresh app password in Bluesky \
-                     Settings → App Passwords and re-connect the account.",
-                    error.detail()
+                    "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password \
+                     ({code}: {message}). Create a fresh app password in Bluesky Settings → \
+                     App Passwords and run `xpst auth bluesky` again."
                 ),
             }
         } else {
@@ -815,5 +843,29 @@ impl AuthFailure {
         match self {
             Self::NeedsReauth { detail } | Self::Unavailable { detail, .. } => detail,
         }
+    }
+}
+
+/// `(code, message)` out of a transport detail.
+///
+/// The transport words a PDS refusal `createSession answered HTTP 400
+/// (InvalidPassword: bad password)`; the shipped uploader reports the pair
+/// alone, so this lifts it back out. A detail with no parenthesised pair keeps
+/// the whole sentence as the message and an empty code, which is what Python's
+/// `_error_envelope` does when the body carries neither.
+fn split_pds_error(detail: &str) -> (String, String) {
+    let Some(open) = detail.find('(') else {
+        return (String::new(), detail.to_owned());
+    };
+    let Some(close) = detail.rfind(')') else {
+        return (String::new(), detail.to_owned());
+    };
+    if close <= open + 1 {
+        return (String::new(), detail.to_owned());
+    }
+    let inner = &detail[open + 1..close];
+    match inner.split_once(": ") {
+        Some((code, message)) => (code.to_owned(), message.to_owned()),
+        None => (inner.to_owned(), String::new()),
     }
 }

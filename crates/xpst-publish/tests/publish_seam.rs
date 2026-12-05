@@ -213,10 +213,36 @@ async fn a_429_defers_and_records_the_cooldown_in_both_ledgers() {
     else {
         panic!("expected a report");
     };
-    assert_eq!(status, "deferred", "{states:?}");
+    // The pipeline records the 429 as a deferral (it is a wait for this engine),
+    // but the shipped text path has no cooldown gate, so its document reports the
+    // uploader's own `BLUESKY_RATE_LIMITED` failure: `failed`, `retryable: true`,
+    // exit 4. The document is what a caller reads, so it says `failed`.
+    assert_eq!(status, "failed", "{states:?}");
     assert_eq!(report.deferred(), vec!["bluesky"]);
     assert_eq!(report.counts().published, 0, "a deferral is not a post");
     assert_eq!(report.counts().failures(), 0, "a deferral is not a failure");
+    assert_eq!(
+        states[0]["state"],
+        Value::String("failed".into()),
+        "{states:?}"
+    );
+    assert_eq!(states[0]["is_failure"], Value::Bool(true), "{states:?}");
+    assert_eq!(
+        xpst_publish::report::live_exit_code(&LiveOutcome::Published {
+            composition: Box::new(composition_for(&dir, &host, &env, &ctx)),
+            report: report.clone(),
+            states: states.clone(),
+            status: status.clone(),
+            video_id: "text-x".to_owned(),
+            caption: "throttled".to_owned(),
+            captions: Default::default(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: ctx.now_ms,
+        }),
+        4,
+        "a provider rate limit is the rate-limit exit family"
+    );
 
     // Both ledgers carry the strike.
     assert_eq!(rate_limits.len(), 1);
@@ -291,6 +317,7 @@ async fn a_lost_answer_is_unconfirmed_then_reconciled_to_exactly_one_post() {
             captions: Default::default(),
             rate_limits: Vec::new(),
             cooldown_write_error: None,
+            now_ms: ctx.now_ms,
         }),
         1,
         "an unconfirmed-only run exits 1, never 0"
@@ -748,6 +775,7 @@ async fn a_missing_credential_is_one_failed_row_and_exit_three() {
             captions: Default::default(),
             rate_limits: Vec::new(),
             cooldown_write_error: None,
+            now_ms: ctx.now_ms,
         }),
         3,
         "a missing credential is the auth family"

@@ -126,7 +126,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     };
 
     let outcome = block_on_publish(&context, &request, &mut build);
-    let payload = live_mcp(&outcome);
+    let payload = live_mcp(&outcome, &config_dir);
     // A paused deployment is an ERROR result on this surface: an agent that only
     // checks `isError` must not treat a refused post as a success (or as a
     // deferral it can wait on).
