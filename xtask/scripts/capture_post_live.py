@@ -274,6 +274,14 @@ def run_scenario(root: Path, scenario: dict[str, Any]) -> dict[str, Any]:
     for key, value in env.items():
         if value == "":
             os.environ.pop(key, None)
+    # `TZ` only takes effect for `datetime.now()` after `tzset()`. Without this
+    # the capture inherits the host's zone: on a machine already in
+    # America/Denver the 03:00 rows deferred by accident, and on a UTC runner
+    # the same rows published — which is exactly how the deferred and paused
+    # rows went red on CI while passing locally.
+    import time as _time
+
+    _time.tzset()
 
     try:
         runner = CliRunner()
@@ -289,6 +297,7 @@ def run_scenario(root: Path, scenario: dict[str, Any]) -> dict[str, Any]:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+        _time.tzset()
 
     payload: Any = None
     if result.stdout.strip():
