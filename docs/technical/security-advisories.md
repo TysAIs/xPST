@@ -138,7 +138,7 @@ The declared set is `xpst_mcp::SUPPORTED_PROTOCOL_VERSIONS`: the four
 `initialize`-handshake generations, stated explicitly so a later SDK bump cannot
 silently widen what this server claims to speak. Apart from the negotiated
 `protocolVersion` — the one field the table above moves — nothing else on the
-wire changed: the 46 `tools/list` schemas, the consent refusals and the tool
+wire changed: the 47 `tools/list` schemas, the consent refusals and the tool
 result shape (`isError` + `content[0].text`) are byte-identical under every
 negotiated version, and a capture diffed path by path across all five requested
 versions differed in exactly three paths, all of them `protocolVersion`.

@@ -93,7 +93,7 @@ entry answers `NOT_IMPLEMENTED`
 ### 1.3 The 9 network MCP tools
 
 Registry source: `crates/xpst-mcp/src/registry.rs:137` (`ENTRIES`), counted by
-`ported_count`/`stub_count` (`:552`, `:559`) and pinned at 46 tools by
+`ported_count`/`stub_count` (`:563`, `:570`) and pinned at 47 tools by
 `crates/xpst-mcp/tests/parity.rs:106`. A stub answers a typed
 `not_implemented` (`crates/xpst-mcp/src/lib.rs:1` module docs).
 

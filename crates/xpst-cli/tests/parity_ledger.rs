@@ -254,13 +254,50 @@ mod mcp_surface_note {
             "the `{PATH}` note states {count} ported tools but lists {}",
             names.len()
         );
-        // The other number in the same sentence ("the 46-tool surface") is a
+        // The other number in the same sentence ("the 47-tool surface") is a
         // separate literal and rots the same way.
         let surface = format!("the {}-tool surface", registry.len());
         assert!(
             note().contains(&surface),
             "the `{PATH}` note no longer says `{surface}`"
         );
+    }
+
+    /// The `ledger.rs` NOTES prose is a *third* literal, and it is the one a
+    /// reader of the generated document sees: `DEVIATIONS` is rendered into
+    /// `docs/technical/rust-parity-ledger.md` verbatim. It is not the
+    /// `implemented.rs` note above, so nothing pinned it — it said "the same 46
+    /// tool definitions" for a whole tranche after the registry grew to 47,
+    /// while every gate stayed green. Pin the rendered sentence to the registry.
+    #[test]
+    fn the_rendered_ledgers_mcp_note_states_the_registrys_size() {
+        let registry = xpst_mcp::registry();
+        let sentence = format!("the same {} tool definitions", registry.len());
+        let rendered = ledger::render();
+        assert!(
+            rendered.contains(&sentence),
+            "the rendered ledger no longer says `{sentence}`; the `{PATH}` NOTES \
+             literal in `crates/xpst-cli/src/ledger.rs` drifted from the registry \
+             ({} tools)",
+            registry.len()
+        );
+        // The committed document is the one a reader trusts, so hold it too —
+        // `the_committed_ledger_is_what_the_engine_renders` would catch a stale
+        // file, but only after this literal has already been fixed.
+        assert!(
+            committed().contains(&sentence),
+            "{} no longer says `{sentence}`; regenerate with `cargo xtask ledger --write`",
+            ledger::LEDGER_PATH
+        );
+        // And the stale figure must be gone from the rendered prose, not just
+        // absent from the one sentence: a second copy of "46 tool" anywhere in
+        // the deviations list is the same defect.
+        for line in ledger::DEVIATIONS {
+            assert!(
+                !line.contains("46 tool"),
+                "a ledger deviation still says `46 tool`: {line}"
+            );
+        }
     }
 
     #[test]

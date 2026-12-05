@@ -12,7 +12,7 @@
 //!    answer with a typed `not_implemented` error. There is no third state, so
 //!    the surface cannot advertise a capability it does not have.
 //!
-//! Dispatch is a registry lookup, not a match over 46 arms: adding a tool means
+//! Dispatch is a registry lookup, not a match over 47 arms: adding a tool means
 //! adding one row to [`ENTRIES`] and (if it is ported) one handler function.
 
 use std::sync::LazyLock;
