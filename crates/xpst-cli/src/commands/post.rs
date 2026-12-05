@@ -95,7 +95,7 @@ pub fn run(
         return crate::not_implemented("post", global, leaf, out, err);
     }
 
-    let now = jiff::Timestamp::now();
+    let now = xpst_publish::now(&env);
     let account = |platform: &str| {
         let handle = view.python_text(platform, "username");
         if handle.trim().is_empty() {
@@ -270,6 +270,11 @@ fn render_text(
     }
     for blocker in composition.merged_blockers() {
         text.push_str(&format!("  Blocked: {blocker}\n"));
+    }
+    // A block the shipped engine can produce that this engine cannot is named
+    // with its reason instead of being invented or dropped.
+    for missing in &composition.unavailable {
+        text.push_str(&format!("  {}\n", missing.message()));
     }
     let (would, total) = composition.would_publish();
     text.push_str(&format!("  would publish: {would} of {total}\n"));

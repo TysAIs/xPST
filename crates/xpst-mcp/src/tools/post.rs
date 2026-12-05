@@ -59,7 +59,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let config_dir = ctx.paths.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
     let host = Host::new(view, &config_dir, &env);
-    let now = jiff::Timestamp::now();
+    let now = xpst_publish::now(&env);
     let account = |platform: &str| {
         let handle = view.python_text(platform, "username");
         if handle.trim().is_empty() {

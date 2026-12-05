@@ -40,7 +40,27 @@ pub mod dry_run;
 pub mod request;
 pub mod window;
 
-pub use compose::{Composition, ConfirmedSummary, DryRunGate};
+pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
 pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
 pub use request::{CliArguments, PostRequest, UsageError};
 pub use window::{deferral_note, DeferralNote, PostingWindow};
+
+/// The clock a dry run reads, with the shipped `XPST_NOW_MS` override.
+///
+/// `publish_jobs._env_now_ms` already honours `XPST_NOW_MS` (milliseconds since
+/// the Unix epoch) so a test can pin the clock, and `xpst.anti_bot`'s
+/// `_get_local_time` reads the same variable — the posting window is the one
+/// decision in the dry run that depends on the wall clock, so a fixture that
+/// records it has to pin the instant rather than hope the capture ran at the
+/// right hour. Both surfaces call this instead of `Timestamp::now()` so the
+/// override reaches the window, the limits ledger and the pipeline together.
+///
+/// Unset or unparseable means the real clock, exactly as Python's
+/// `int(override)` fallback does.
+#[must_use]
+pub fn now(env: &dyn Fn(&str) -> Option<String>) -> jiff::Timestamp {
+    env("XPST_NOW_MS")
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .unwrap_or_else(jiff::Timestamp::now)
+}
