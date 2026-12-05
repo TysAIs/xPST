@@ -27,6 +27,27 @@ fn call(ctx: &ToolContext, tool: &str, args: Value) -> Value {
         .unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// [`call`] with the clock pinned through `XPST_NOW_MS`.
+///
+/// The live path reads the clock from the environment (the posting window, the
+/// limits ledger and the pipeline all take one instant), so a test that needs a
+/// specific hour sets it for the duration of the call. The variable is
+/// process-wide, so the guard serialises the tests that use it.
+fn call_at(ctx: &ToolContext, tool: &str, args: &Value, now_ms: i64) -> Value {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_NOW_MS").ok();
+    std::env::set_var("XPST_NOW_MS", now_ms.to_string());
+    let result = registry().dispatch(ctx, tool, args);
+    match previous {
+        Some(value) => std::env::set_var("XPST_NOW_MS", value),
+        None => std::env::remove_var("XPST_NOW_MS"),
+    }
+    result.unwrap_or_else(|err| panic!("{tool} failed: {err}"))
+}
+
 #[test]
 fn config_show_masks_secrets_and_keeps_the_python_projection() {
     let dir = profile("config_show");
@@ -894,23 +915,46 @@ fn analytics_excludes_a_failed_collection_from_the_totals() {
 /// `xpst_post`'s LIVE half is ported: without `"dry_run": true` the tool drives
 /// the same composition root the CLI's `post` uses. This test pins the one
 /// branch a protocol capture cannot record (the shipped handler would attempt a
-/// real upload): a profile with no Bluesky credential answers a handler error
-/// naming the missing credential, and nothing is published.
+/// real upload): a profile with no Bluesky credential answers the shipped
+/// engine's per-destination auth failure — one failed row, `isError: false`,
+/// exit family 3 — and nothing is published.
 ///
 /// The behaviour proof against a scripted transport lives in
-/// `crates/xpst-publish/tests/publish_seam.rs`; this is the surface wiring.
+/// `crates/xpst-publish/tests/publish_seam.rs` and
+/// `crates/xpst-publish/tests/live_fixture.rs`; this is the surface wiring.
 #[test]
-fn post_live_half_refuses_without_a_credential() {
+fn post_live_half_reports_a_missing_credential_per_destination() {
     let dir = profile("post_live");
-    let error = registry()
-        .dispatch(&ctx(&dir), "xpst_post", &json!({"text": "hello world"}))
-        .expect_err("no Bluesky credential is stored");
-    assert_eq!(error.code(), "handler_error");
-    let sentence = error.to_string();
-    assert!(
-        sentence.contains("app password") || sentence.contains("identifier"),
-        "{sentence}"
+    // Bluesky enabled with no stored app password: the shipped engine's
+    // per-destination auth failure, not a preflight refusal.
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://pds.example\n",
+    )
+    .expect("write config");
+    // The clock is pinned inside the posting window: outside it the window would
+    // queue the post before the adapter is ever built, which is correct but not
+    // what this test is about.
+    let payload = call_at(
+        &ctx(&dir),
+        "xpst_post",
+        &json!({"text": "hello world", "platforms": ["bluesky"]}),
+        1_796_400_000_000,
     );
+    let row = &payload["results"]["bluesky"];
+    assert_eq!(row["success"], json!(false));
+    assert_eq!(row["outcome"], json!("failed"));
+    assert_eq!(row["metadata"]["code"], json!("auth"));
+    let sentence = row["error"].as_str().expect("an error sentence");
+    assert!(
+        sentence.contains("BLUESKY_NOT_CONFIGURED"),
+        "the shipped uploader's own sentence: {sentence}"
+    );
+    assert_eq!(payload["status"], json!("failed"));
     // Nothing was published and nothing was written.
     for absent in ["state.json", "schedule.json"] {
         assert!(

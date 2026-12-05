@@ -251,12 +251,50 @@ async fn a_lost_answer_is_unconfirmed_then_reconciled_to_exactly_one_post() {
     let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
 
     let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
-    let LiveOutcome::Published { report, states, .. } = outcome else {
+    let LiveOutcome::Published {
+        report,
+        states,
+        status,
+        ..
+    } = outcome
+    else {
         panic!("expected a report");
     };
     assert_eq!(report.unconfirmed(), vec!["bluesky"], "{states:?}");
     assert_eq!(report.counts().published, 0, "unconfirmed is not published");
     assert_eq!(report.counts().failures(), 0, "unconfirmed is not failed");
+    // The document says the same thing: a `pending` row, a `failed` run word
+    // (nothing published, nothing settled), and a non-zero exit — a run that may
+    // have published must never read as a success.
+    assert_eq!(
+        states[0]["state"],
+        Value::String("pending".into()),
+        "{states:?}"
+    );
+    assert_eq!(states[0]["is_failure"], Value::Bool(false), "{states:?}");
+    assert_eq!(status, "failed", "{states:?}");
+    assert_eq!(
+        xpst_publish::report::live_exit_code(&LiveOutcome::Published {
+            composition: Box::new(xpst_publish::compose::compose(
+                &host,
+                &text_request("lost answer"),
+                ctx.now_ms,
+                ctx.account,
+                &xpst_limits::LimitsStore::empty_at(ctx.now_ms),
+                xpst_publish::compose::PlanShape::CLI,
+            )),
+            report: report.clone(),
+            states: states.clone(),
+            status: status.clone(),
+            video_id: "text-x".to_owned(),
+            caption: "lost answer".to_owned(),
+            captions: Default::default(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+        }),
+        1,
+        "an unconfirmed-only run exits 1, never 0"
+    );
     assert_eq!(
         publisher.provider().transport().record_count(),
         1,
@@ -517,6 +555,20 @@ async fn a_limits_refusal_short_circuits_the_provider() {
         panic!("expected a report");
     };
     assert_eq!(report.counts().published, 0, "{states:?}");
+    // A limits refusal is a cooldown, not a format problem: the shipped engine
+    // reports it `deferred` with the instant it lifts, and so does this.
+    assert_eq!(
+        states[0]["state"],
+        Value::String("deferred".into()),
+        "{states:?}"
+    );
+    assert_eq!(states[0]["is_failure"], Value::Bool(false), "{states:?}");
+    assert!(
+        states[0]["resume_after"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "the resume instant is reported: {states:?}"
+    );
     assert_eq!(
         publisher.provider().transport().call_count(),
         0,
@@ -568,4 +620,154 @@ async fn a_video_request_is_refused_before_any_upload() {
         0,
         "a refused video must not reach the PDS"
     );
+}
+
+// ── The window's precondition: would anything publish? ─────────────────────
+
+#[tokio::test]
+async fn at_three_am_a_video_nothing_could_publish_is_refused_not_queued() {
+    let dir = profile("window-video");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, OUTSIDE_WINDOW_MS);
+
+    let request = PostRequest {
+        media_paths: vec![dir.join("clip.mp4").display().to_string()],
+        body: "a clip".to_owned(),
+        content_type: Some("video".to_owned()),
+        platforms: Some(vec!["bluesky".to_owned()]),
+        ..PostRequest::default()
+    };
+    std::fs::write(dir.join("clip.mp4"), b"not really a video").expect("seed media");
+    let outcome = publish_live(&ctx, &request, &publisher).await;
+    // The content contract refuses a video to a text-only destination before the
+    // window is asked, so nothing is queued — a queue entry that can only fail
+    // when it fires is worse than a refusal.
+    assert!(
+        matches!(outcome, LiveOutcome::Refused { .. }),
+        "expected a refusal, got {}",
+        describe(&outcome)
+    );
+    assert!(
+        !dir.join("schedule.json").exists(),
+        "a post nothing could publish was queued"
+    );
+    assert_eq!(publisher.provider().transport().call_count(), 0);
+}
+
+#[tokio::test]
+async fn at_three_am_an_unconnected_destination_is_skipped_not_queued() {
+    let dir = profile("window-unconnected");
+    // Bluesky disabled: the plan says `skipped_unconnected`, so there is nothing
+    // to defer and nothing to publish.
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: false\n    identifier: xpst-fake.example\n\
+         \x20   service: https://bsky.social\n",
+    )
+    .expect("seed config");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, OUTSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
+    let LiveOutcome::NothingToPublish { states, status, .. } = outcome else {
+        panic!("expected a skip, got {}", describe(&outcome));
+    };
+    assert_eq!(status, "skipped", "{states:?}");
+    assert_eq!(
+        states[0]["state"],
+        Value::String("skipped_unconnected".into())
+    );
+    assert!(
+        !dir.join("schedule.json").exists(),
+        "an unconnected destination was queued"
+    );
+    assert_eq!(publisher.provider().transport().call_count(), 0);
+}
+
+// ── A missing credential is a per-destination auth failure ─────────────────
+
+#[tokio::test]
+async fn a_missing_credential_is_one_failed_row_and_exit_three() {
+    let dir = profile("no-credential");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    // The adapter cannot be built: the shipped uploader's own sentence, reported
+    // per destination, and the auth exit family.
+    let mut build = || Err(xpst_publish::live::NOT_CONFIGURED.to_owned());
+    let outcome = xpst_publish::live::publish_live_with::<FakeTransport, _>(
+        &ctx,
+        &text_request("hello"),
+        &mut build,
+    )
+    .await;
+    let LiveOutcome::Published { states, status, .. } = outcome else {
+        panic!("expected a report");
+    };
+    assert_eq!(status, "failed", "{states:?}");
+    assert_eq!(states[0]["state"], Value::String("failed".into()));
+    assert_eq!(states[0]["is_failure"], Value::Bool(true));
+    assert!(states[0]["reason"]
+        .as_str()
+        .is_some_and(|text| text.contains("BLUESKY_NOT_CONFIGURED")));
+    assert_eq!(
+        xpst_publish::report::live_exit_code(&LiveOutcome::Published {
+            composition: Box::new(composition_for(&dir, &host, &env, &ctx)),
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+                "plan",
+                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                    "bluesky",
+                    xpst_pipeline::outcome::DestinationOutcome::Failed(
+                        xpst_pipeline::outcome::FailedOutcome {
+                            class: xpst_pipeline::outcome::FailureClass::Permanent,
+                            code: "BLUESKY_NOT_CONFIGURED".to_owned(),
+                            detail: xpst_publish::live::NOT_CONFIGURED.to_owned(),
+                            attempts: 0,
+                            metadata: serde_json::json!({"code": "auth"}),
+                        },
+                    ),
+                )]
+            )),
+            states: states.clone(),
+            status: status.clone(),
+            video_id: "text-x".to_owned(),
+            caption: "hello".to_owned(),
+            captions: Default::default(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+        }),
+        3,
+        "a missing credential is the auth family"
+    );
+}
+
+/// A composition for a caller that needs one to build an outcome by hand.
+fn composition_for(
+    dir: &Path,
+    host: &Host<'_>,
+    env: &dyn Fn(&str) -> Option<String>,
+    ctx: &LiveContext<'_>,
+) -> xpst_publish::Composition {
+    let _ = (dir, host, env, ctx);
+    xpst_publish::compose::compose(
+        host,
+        &text_request("hello"),
+        ctx.now_ms,
+        ctx.account,
+        &xpst_limits::LimitsStore::empty_at(ctx.now_ms),
+        xpst_publish::compose::PlanShape::CLI,
+    )
 }

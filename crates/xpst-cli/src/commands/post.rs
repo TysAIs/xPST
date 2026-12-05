@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use clap::ArgMatches;
 use xpst_config::output::{object, string, write_python_json, write_text};
 use xpst_publish::dry_run::{dry_run_cli, DryRunContext};
-use xpst_publish::live::{publish_live, LiveContext, LiveOutcome};
+use xpst_publish::live::{LiveContext, LiveOutcome};
 use xpst_publish::report::{live_cli, live_exit_code};
 use xpst_publish::request::PostRequest;
 use xpst_publish::window::PostingWindow;
@@ -161,16 +161,22 @@ pub fn run(
     exit::SUCCESS
 }
 
-/// The live half: build the adapter, run the window, publish through the
-/// pipeline, render the report.
+/// The live half: run the window, publish through the pipeline, render the
+/// report.
 ///
 /// The order is the safety order, and it is the shipped engine's:
 ///
-/// 1. the destination set and the content verdict (inside `publish_live`);
-/// 2. the posting window — a deferral queues and returns before any adapter is
+/// 1. the destination set, the content verdict and the pre-upload refusals
+///    (inside `publish_live`);
+/// 2. the plan — *would anything publish?* — so a post nothing could publish is
+///    never queued;
+/// 3. the posting window — a deferral queues and returns before any adapter is
 ///    built, so a deferred post never touches a provider;
-/// 3. the adapter (a missing credential is a refusal, not a crash);
-/// 4. the pipeline's plan → confirm → publish.
+/// 4. the adapter, built **lazily**: a missing credential is not a preflight
+///    refusal, it is the uploader's own `BLUESKY_NOT_CONFIGURED` failure, which
+///    the shipped engine reports as one failed destination row and exits 3. A
+///    preflight refusal here would change both the document and the exit code;
+/// 5. the pipeline's plan → confirm → publish.
 #[allow(clippy::too_many_arguments)]
 fn run_live(
     view: &ConfigView,
@@ -204,9 +210,9 @@ fn run_live(
         shape: xpst_publish::compose::PlanShape::CLI,
     };
 
-    // The adapter is built before the run so a missing credential is reported
-    // as a refusal rather than as a provider failure mid-pipeline. A deferral
-    // never reaches it, which is why the window runs first inside `publish_live`.
+    // The adapter is built on first use, so the window and the plan run before
+    // any credential is read — exactly as the shipped engine builds its uploader
+    // only after the deferral and the plan.
     let service = view.python_text("bluesky", "service");
     let identifier = {
         let from_store = xpst_auth::credentials::CredentialStore::new(config_dir)
@@ -221,36 +227,14 @@ fn run_live(
     let app_password = xpst_auth::credentials::CredentialStore::new(config_dir)
         .retrieve("bluesky_app_password")
         .unwrap_or_default();
-    let publisher = match xpst_publish::live_publisher(&service, &identifier, &app_password) {
-        Ok(publisher) => publisher,
-        Err(error) => {
-            let message = error.to_string();
-            if json_mode {
-                let payload = object(vec![
-                    ("ok", xpst_config::output::boolean(false)),
-                    (
-                        "error",
-                        object(vec![
-                            ("code", string("BLUESKY_NOT_CONFIGURED")),
-                            ("message", string(message.clone())),
-                        ]),
-                    ),
-                    ("status", string("refused")),
-                    (
-                        "blockers",
-                        xpst_config::output::array(vec![string(message.clone())]),
-                    ),
-                    (
-                        "exit_code",
-                        xpst_config::output::integer(exit::CONFIG_ERROR as i64),
-                    ),
-                ]);
-                let _ = write_python_json(out, &payload);
-            } else if !quiet {
-                let _ = write_text(err, &format!("Error: {message}"));
-            }
-            return exit::CONFIG_ERROR;
-        }
+    let mut adapter: Option<Result<xpst_publish::BlueskyPublisher<_>, String>> = None;
+    let mut build = || {
+        adapter
+            .get_or_insert_with(|| {
+                xpst_publish::live_publisher(&service, &identifier, &app_password)
+                    .map_err(|error| error.to_string())
+            })
+            .clone()
     };
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -266,7 +250,9 @@ fn run_live(
             return exit::GENERAL;
         }
     };
-    let outcome = runtime.block_on(publish_live(&context, request, &publisher));
+    let outcome = runtime.block_on(xpst_publish::live::publish_live_with(
+        &context, request, &mut build,
+    ));
     let code = live_exit_code(&outcome);
 
     if json_mode {

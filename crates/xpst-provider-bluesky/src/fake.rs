@@ -126,8 +126,21 @@ fn content_cid(draft: &PostDraft) -> String {
 }
 
 /// A transport that answers from memory.
+///
+/// The state is behind an `Arc` so a clone is a second handle on the SAME
+/// scripted PDS: the live path builds its adapter lazily (after the window and
+/// after the plan), and a test that handed in a fake must still see the calls
+/// that adapter made.
 pub struct FakeTransport {
-    state: Mutex<FakeState>,
+    state: std::sync::Arc<Mutex<FakeState>>,
+}
+
+impl Clone for FakeTransport {
+    fn clone(&self) -> Self {
+        Self {
+            state: std::sync::Arc::clone(&self.state),
+        }
+    }
 }
 
 impl Default for FakeTransport {
@@ -144,7 +157,7 @@ impl FakeTransport {
     /// A fake whose every operation succeeds and which starts with no records.
     pub fn new() -> Self {
         Self {
-            state: Mutex::new(FakeState {
+            state: std::sync::Arc::new(Mutex::new(FakeState {
                 fail_session: None,
                 fail_upload: None,
                 fail_create: None,
@@ -156,7 +169,7 @@ impl FakeTransport {
                 drafts: Vec::new(),
                 posts: BTreeMap::new(),
                 duplicate_rkey_writes: 0,
-            }),
+            })),
         }
     }
 

@@ -1,5 +1,6 @@
-//! The live publish: one request → the posting window → the pipeline → the
-//! provider → `state.json`, in the order that keeps the account safe.
+//! The live publish: one request → the plan → the posting window → the
+//! pipeline → the provider → `state.json`, in the order that keeps the account
+//! safe.
 //!
 //! This is the composition tranche 4 stopped short of. It owns no decision of
 //! its own; it calls, in the shipped engine's order:
@@ -7,16 +8,25 @@
 //! 1. **The destination set** (`resolve_targets`, never an implied "all") and the
 //!    one content verdict — the same values the dry run reports, so the two
 //!    surfaces cannot disagree about what was asked for.
-//! 2. **The posting window, as a side effect** ([`crate::defer`]): outside
-//!    08:00–23:00 local the post is queued (or refused, on a paused deployment)
-//!    and nothing is published. This happens *before* the engine is built, as
-//!    Python does, so a deferred post never touches a provider.
-//! 3. **The pipeline's plan → confirm → publish** ([`xpst_pipeline::Pipeline`]),
+//! 2. **The pre-upload refusals** — a content blocker (a video to a text-only
+//!    destination) is refused before anything else happens, exactly as
+//!    `cli.py::post` does at `if refusal_blockers:`.
+//! 3. **The plan** (`build_route_plan`), which answers the question the window
+//!    needs: *would anything publish?* A destination that is disabled is
+//!    `skipped_unconnected` and one that cannot take the format is
+//!    `unsupported_format`; neither is attempted, and neither is queued.
+//! 4. **The posting window, as a side effect** ([`crate::defer`]): outside
+//!    08:00–23:00 local, with at least one destination the plan would publish
+//!    to, the post is queued (or refused, on a paused deployment) and nothing is
+//!    published. This happens *before* the adapter is built, as Python does, so
+//!    a deferred post never touches a provider — and a post nothing could
+//!    publish is never queued.
+//! 5. **The pipeline's plan → confirm → publish** ([`xpst_pipeline::Pipeline`]),
 //!    with the **claiming** gate ([`crate::gate::DualLedgerGate`]) and the real
 //!    [`crate::state_sink::StateDocumentSink`]. The pipeline owns the order
 //!    (limits decision → provider call → honest outcome → state write) and the
 //!    retry budget; this module only supplies the seams.
-//! 4. **The report**, in the shape the surface serves.
+//! 6. **The report**, in the shape the surface serves.
 //!
 //! ## What is deliberately different from the dry run
 //!
@@ -24,10 +34,10 @@
 //!   a live publish that used the advisory path would post without recording a
 //!   slot, which is how an account gets limited.
 //! * The plan is **journalled** (`plans/<plan-id>.json`) before the first
-//!   provider call, so a crash mid-publish resumes instead of re-publishing.
-//! * A destination the plan refused is **not** attempted, and a destination with
-//!   no registered publisher is a preflight refusal (`NoPublisher`) rather than a
-//!   half-executed plan.
+//!   provider call, so a crash mid-publish resumes instead of re-publishing —
+//!   and only when something is actually about to be attempted.
+//! * A destination with no registered publisher is a preflight refusal
+//!   (`NoPublisher`) rather than a half-executed plan.
 //!
 //! ## What is deliberately the same
 //!
@@ -37,6 +47,10 @@
 //! * An unconfirmed attempt is its own outcome (design risk #6): it keeps the
 //!   lease, is reconciled before any retry, and is never counted as a post or as
 //!   a failure.
+//! * A missing credential is a **per-destination auth failure**, not a preflight
+//!   refusal: the shipped engine builds its uploader, the uploader raises
+//!   `BLUESKY_NOT_CONFIGURED`, and the run reports one failed row and exits 3.
+//!   Refusing before the plan would change the document and the exit code.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -45,11 +59,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use xpst_core::ingest::DestinationCapability;
-use xpst_core::plan::{MediaMeasurement, RouteRequest};
+use xpst_core::plan::{DestinationState, MediaMeasurement, RouteRequest};
 use xpst_core::preflight::PreflightHost;
 use xpst_pipeline::intent::{ConfirmedPlan, MediaRef, PublicationContent};
 use xpst_pipeline::journal::{JournalSink, PlanJournal};
-use xpst_pipeline::outcome::{DestinationOutcome, PlanState};
+use xpst_pipeline::outcome::{DestinationOutcome, FailureClass, PlanState};
 use xpst_pipeline::pipeline::{DestinationReport, PlanReport, PublishContext, PublishError};
 use xpst_pipeline::provider::PublisherSet;
 use xpst_pipeline::Pipeline;
@@ -96,17 +110,27 @@ pub enum LiveOutcome {
         blockers: Vec<String>,
         /// The content verdict, for the payload.
         content: Value,
+        /// The destinations the request named, in request order.
+        platforms: Vec<String>,
+        /// The caption the request carried.
+        caption: String,
     },
     /// The plan resolved to no destination at all.
     NoDestinations { code: String, message: String },
     /// The plan says nothing will publish (every destination is unconnected or
-    /// cannot take this format). Not a failure.
+    /// cannot take this format). Not a failure: the shipped engine reports the
+    /// plan's own rows and exits 0 when every one of them is a skip.
     NothingToPublish {
         composition: Box<Composition>,
         /// The per-destination states, in the shipped vocabulary.
         states: Vec<Value>,
         /// `skipped`, `refused` or `failed`.
         status: String,
+        /// The `video_id` the shipped engine would have keyed on
+        /// (`<content_type>-plan`).
+        video_id: String,
+        /// The caption the request carried.
+        caption: String,
     },
     /// The publish ran. `report` is the pipeline's own report.
     Published {
@@ -118,6 +142,11 @@ pub enum LiveOutcome {
         status: String,
         /// The `video_id` the state document was keyed on.
         video_id: String,
+        /// The caption the request carried (the whole body, not a preview).
+        caption: String,
+        /// The copy each attempted destination actually received, when a
+        /// per-destination override was sent.
+        captions: BTreeMap<String, String>,
         /// The rate limits this run recorded, for the payload.
         rate_limits: Vec<crate::gate::RecordedHit>,
         /// The cooldown-ledger write failure, if any.
@@ -244,7 +273,31 @@ pub async fn publish_live<T>(
     publisher: &BlueskyPublisher<T>,
 ) -> LiveOutcome
 where
+    T: xpst_provider_bluesky::BlueskyTransport + Clone + 'static,
+{
+    publish_live_with(context, request, &mut || Ok::<_, String>(publisher.clone())).await
+}
+
+/// [`publish_live`] with a **lazily built** adapter.
+///
+/// The shipped engine builds its uploader after the window and after the plan, so
+/// a missing credential is the uploader's own `BLUESKY_NOT_CONFIGURED` failure —
+/// one failed destination row, exit 3 — and not a preflight refusal with a
+/// different document. A caller that has to read a credential store to build the
+/// adapter passes a builder; the builder is called at most once, and only when a
+/// destination is actually about to be attempted.
+///
+/// A builder that fails produces a `Failed { class: Permanent, code:
+/// BLUESKY_NOT_CONFIGURED }` for every destination the plan would publish to, and
+/// nothing reaches the provider.
+pub async fn publish_live_with<T, F>(
+    context: &LiveContext<'_>,
+    request: &PostRequest,
+    build: &mut F,
+) -> LiveOutcome
+where
     T: xpst_provider_bluesky::BlueskyTransport + 'static,
+    F: FnMut() -> Result<BlueskyPublisher<T>, String>,
 {
     // ── 1. The destination set and the one content verdict ─────────────────
     let composition = compose(
@@ -277,7 +330,43 @@ where
         return LiveOutcome::NoDestinations { code, message };
     }
 
-    // ── 2. The posting window, as a side effect ────────────────────────────
+    // ── 2. The pre-upload refusals ─────────────────────────────────────────
+    //
+    // `cli.py::post` refuses a content blocker before it builds an engine, before
+    // it asks the window and before it plans: a video to a text-only destination
+    // is refused with the refusal envelope, not queued and not attempted.
+    if !composition.refusal_blockers.is_empty() {
+        return LiveOutcome::Refused {
+            blockers: composition
+                .refusal_blockers
+                .iter()
+                .map(|issue| issue.message.clone())
+                .collect(),
+            content: composition.content_verdict.clone(),
+            platforms: composition.resolution.targets.clone(),
+            caption: request.body.clone(),
+        };
+    }
+
+    // ── 3. The plan: would anything publish? ───────────────────────────────
+    //
+    // The window's precondition is the shipped engine's `posting_targets`: a
+    // destination the plan decided against is never queued, because a queue entry
+    // for a destination that cannot take the content can only fail when it fires.
+    let posting_targets = composition.route_plan.posting_destinations();
+    if posting_targets.is_empty() {
+        let states = plan_states(&composition);
+        let status = outcome_state(&states);
+        return LiveOutcome::NothingToPublish {
+            video_id: format!("{}-plan", composition.detected_content_type),
+            caption: request.body.clone(),
+            composition: Box::new(composition),
+            states,
+            status,
+        };
+    }
+
+    // ── 4. The posting window, as a side effect ────────────────────────────
     let defer_context = DeferContext {
         config_dir: context.config_dir,
         env: context.env,
@@ -289,19 +378,7 @@ where
         return LiveOutcome::Window(verdict);
     }
 
-    // ── 3. The pre-upload refusals ─────────────────────────────────────────
-    if !composition.refusal_blockers.is_empty() {
-        return LiveOutcome::Refused {
-            blockers: composition
-                .refusal_blockers
-                .iter()
-                .map(|issue| issue.message.clone())
-                .collect(),
-            content: composition.content_verdict.clone(),
-        };
-    }
-
-    // ── 4. The pipeline's plan and confirm ─────────────────────────────────
+    // ── 5. The pipeline's plan and confirm ─────────────────────────────────
     let content_hash = content_identity(request, &route);
     let video_id = video_id_for(request, &route);
     let measurements: Vec<MediaMeasurement> = request
@@ -338,9 +415,6 @@ where
             }
         }
     };
-    let publishers = PublisherSet::new().with(publisher);
-    let mut pipeline = Pipeline::new(&mut gate, publishers);
-    let pipeline_plan = pipeline.plan(&pipeline_request, &capabilities);
 
     let mut publication = PublicationContent::new(content_hash.clone(), request.body.clone())
         .with_media(
@@ -355,12 +429,21 @@ where
             publication = publication.with_caption_for(platform.clone(), text.clone());
         }
     }
-    let mut confirmed = match pipeline.confirm(&pipeline_plan, &publication) {
-        Ok(confirmed) => confirmed,
-        Err(error) => {
-            return LiveOutcome::Failed {
-                code: "CONFIRM_REFUSED".to_owned(),
-                message: error.to_string(),
+
+    // The plan and the frozen intents need no adapter: `plan` is the route
+    // planner and `confirm` freezes the request. The adapter is built after both,
+    // so a credential problem is the uploader's own failure.
+    let mut confirmed = {
+        let publishers = PublisherSet::new();
+        let pipeline = Pipeline::new(&mut gate, publishers);
+        let pipeline_plan = pipeline.plan(&pipeline_request, &capabilities);
+        match pipeline.confirm(&pipeline_plan, &publication) {
+            Ok(confirmed) => confirmed,
+            Err(error) => {
+                return LiveOutcome::Failed {
+                    code: "CONFIRM_REFUSED".to_owned(),
+                    message: error.to_string(),
+                }
             }
         }
     };
@@ -386,7 +469,11 @@ where
         };
     }
 
-    // ── 5. Journal the plan, then publish ──────────────────────────────────
+    // ── 6. Journal the plan, then publish ──────────────────────────────────
+    //
+    // Only now: everything above can return without having reached a provider, and
+    // a journal record for a plan that never ran is a stale lease a later run
+    // would resume from.
     let journal = PlanJournal::open(context.config_dir);
     if let Err(error) = journal.confirm(&confirmed, context.now_ms) {
         return LiveOutcome::Failed {
@@ -399,6 +486,35 @@ where
     if let Ok(Some(stored)) = journal.load(confirmed.plan_id()) {
         confirmed = stored;
     }
+
+    // The adapter, built now — after the window and after the plan, as the
+    // shipped engine builds its uploader. A credential problem is the uploader's
+    // own failure, reported per destination, not a preflight refusal.
+    let publisher = match build() {
+        Ok(publisher) => publisher,
+        Err(message) => {
+            // `AdapterError`'s `Display` prefixes the platform (`bluesky: …`) for
+            // a log line; the document carries the uploader's own sentence, which
+            // has no prefix.
+            let message = message
+                .strip_prefix("bluesky: ")
+                .unwrap_or(&message)
+                .to_owned();
+            return LiveOutcome::Published {
+                composition: Box::new(composition),
+                report: Box::new(credential_failure_report(&confirmed, &message)),
+                states: credential_failure_states(&confirmed, &message),
+                status: "failed".to_owned(),
+                video_id,
+                caption: request.body.clone(),
+                captions: BTreeMap::new(),
+                rate_limits: Vec::new(),
+                cooldown_write_error: None,
+            };
+        }
+    };
+    let publishers = PublisherSet::new().with(&publisher);
+    let mut pipeline = Pipeline::new(&mut gate, publishers);
 
     let mut sink = match StateDocumentSink::open(
         context.config_dir,
@@ -450,6 +566,8 @@ where
         states,
         status,
         video_id,
+        caption: request.body.clone(),
+        captions: sent_captions(&confirmed),
         rate_limits: gate.recorded().to_vec(),
         cooldown_write_error: gate.cooldown_write_error().map(str::to_owned),
     }
@@ -538,9 +656,10 @@ impl xpst_pipeline::pipeline::StateSink for CompositeSink<'_> {
 ///
 /// `classify_upload_result`'s mapping, from the pipeline's outcomes: a publish is
 /// `posted`, a dedupe no-op is `posted` (the content is live), a deferral is
-/// `deferred`, a refusal is `refused_visibility` when the plan refused the
-/// visibility and `unsupported_format` otherwise, an unconfirmed attempt is
-/// `pending`, and a failure is `failed`.
+/// `deferred`, a refusal is `skipped_unconnected` when the plan said the account
+/// is not connected, `refused_visibility` when the plan refused the visibility,
+/// and `unsupported_format` otherwise; an unconfirmed attempt is `pending`, and a
+/// failure is `failed`.
 #[must_use]
 pub fn destination_states(report: &PlanReport, composition: &Composition) -> Vec<Value> {
     let refused_visibility: Vec<String> = composition
@@ -561,10 +680,74 @@ pub fn destination_states(report: &PlanReport, composition: &Composition) -> Vec
                 "reason": reason_for(entry),
                 "is_failure": state == "failed",
                 "resume_after": resume_after(entry),
-                "connect_command": Value::Null,
+                "connect_command": connect_command(entry, state),
             })
         })
         .collect()
+}
+
+/// The plan's own rows, for a run that attempts nothing.
+///
+/// `merge_plan_destinations`: every destination the plan decided against is
+/// reported with its canonical state, so an unconnected or unsupported
+/// destination is never a silent drop and never a fabricated upload failure.
+/// The reason is the plan's own sentence, prefixed with its code when the
+/// sentence does not already carry it — `classify_upload_result`'s rule.
+#[must_use]
+pub fn plan_states(composition: &Composition) -> Vec<Value> {
+    composition
+        .route_plan
+        .destinations
+        .iter()
+        .map(|item| {
+            let state = item.state.as_str();
+            // `merge_plan_destinations` builds the row from the engine's own
+            // helper, so an unconnected destination carries
+            // `skipped_unconnected_result`'s sentence — not the plan's
+            // `PLATFORM_DISABLED: …` line, which is a different document.
+            let reason = if state == "skipped_unconnected" {
+                Value::String(format!(
+                    "SKIPPED_UNCONNECTED: {} is not connected, so nothing was published there. \
+                     Connect it with `xpst connect {}`.",
+                    item.platform, item.platform
+                ))
+            } else if item.reason.is_empty() {
+                Value::Null
+            } else {
+                Value::String(plan_reason(item))
+            };
+            json!({
+                "platform": item.platform,
+                "state": state,
+                "reason": reason,
+                "is_failure": state == "failed",
+                "resume_after": Value::Null,
+                "connect_command": if state == "skipped_unconnected" {
+                    Value::String(format!("xpst connect {}", item.platform))
+                } else {
+                    Value::Null
+                },
+            })
+        })
+        .collect()
+}
+
+/// The plan's refusal sentence, in `classify_upload_result`'s shape.
+///
+/// `merge_plan_destinations` renders `detail = reason if reason.startswith(code)
+/// else f"{code}: {reason}"`, and the code is the first blocker's. A plan row
+/// with no blocker keeps its bare reason.
+fn plan_reason(item: &xpst_core::preflight::RouteDestination) -> String {
+    let code = item
+        .blockers
+        .first()
+        .map(|blocker| blocker.code.clone())
+        .unwrap_or_default();
+    if code.is_empty() || item.reason.starts_with(&code) {
+        item.reason.clone()
+    } else {
+        format!("{code}: {}", item.reason)
+    }
 }
 
 fn state_word(entry: &DestinationReport, refused_visibility: &[String]) -> &'static str {
@@ -573,13 +756,19 @@ fn state_word(entry: &DestinationReport, refused_visibility: &[String]) -> &'sta
             "posted"
         }
         Some(DestinationOutcome::Deferred(_)) => "deferred",
-        Some(DestinationOutcome::Refused(_)) => {
-            if refused_visibility.contains(&entry.platform) {
-                "refused_visibility"
-            } else {
-                "unsupported_format"
-            }
-        }
+        Some(DestinationOutcome::Refused(refused)) => match refused.source {
+            // A limits refusal is a cooldown: the shipped engine reports it as
+            // `deferred` with the instant it lifts, never as a format problem.
+            xpst_pipeline::outcome::RefusalSource::Limits => "deferred",
+            _ => match refused.plan_state {
+                // The plan's own verdict survives: a disabled account is a
+                // neutral skip (R3), not a format refusal.
+                Some(DestinationState::SkippedUnconnected) => "skipped_unconnected",
+                Some(DestinationState::RefusedVisibility) => "refused_visibility",
+                _ if refused_visibility.contains(&entry.platform) => "refused_visibility",
+                _ => "unsupported_format",
+            },
+        },
         Some(DestinationOutcome::Unconfirmed(_)) => "pending",
         Some(DestinationOutcome::Failed(_)) => "failed",
         None => "pending",
@@ -605,11 +794,37 @@ fn resume_after(entry: &DestinationReport) -> Value {
         Some(DestinationOutcome::Deferred(deferred)) => {
             Value::String(crate::defer::iso_from_ms_public(deferred.resume_after_ms))
         }
+        // A limits refusal carries the instant its cooldown lifts, and the
+        // shipped engine reports it on the same field.
+        Some(DestinationOutcome::Refused(refused))
+            if refused.source == xpst_pipeline::outcome::RefusalSource::Limits =>
+        {
+            refused
+                .retry_after_ms
+                .map(crate::defer::iso_from_ms_public)
+                .map_or(Value::Null, Value::String)
+        }
         _ => Value::Null,
     }
 }
 
+fn connect_command(entry: &DestinationReport, state: &str) -> Value {
+    if state == "skipped_unconnected" {
+        Value::String(format!("xpst connect {}", entry.platform))
+    } else {
+        Value::Null
+    }
+}
+
 /// `outcome_state`: one word for the whole run.
+///
+/// The shipped rule, verbatim: `posted` when something published and nothing
+/// failed or was refused, `partial` when something published and something did
+/// not, `deferred` when every destination is waiting, `skipped` when every one is
+/// unconnected, `refused` when something was refused and nothing failed, and
+/// `failed` otherwise. A `pending` row (an unconfirmed attempt) is not a skip and
+/// not a deferral, so a run that may have published reads `failed` — never a
+/// silent success.
 #[must_use]
 pub fn outcome_state(states: &[Value]) -> String {
     if states.is_empty() {
@@ -656,6 +871,10 @@ pub fn plan_state(report: &PlanReport) -> PlanState {
 }
 
 /// The `{platform: caption}` map a run actually sent, for the payload.
+///
+/// The shipped engine records the copy each destination received, so a
+/// per-destination override is visible in the outcome rather than only in the
+/// request. Only destinations that were attempted appear.
 #[must_use]
 pub fn sent_captions(confirmed: &ConfirmedPlan) -> BTreeMap<String, String> {
     confirmed
@@ -667,4 +886,54 @@ pub fn sent_captions(confirmed: &ConfirmedPlan) -> BTreeMap<String, String> {
                 .map(|intent| (record.platform().to_owned(), intent.caption.clone()))
         })
         .collect()
+}
+
+/// The message the shipped uploader raises when it has no credential.
+///
+/// `BlueskyUploader._create_session` raises `ValueError` with this sentence, the
+/// upload service turns it into a failed `UploadResult`, and the run reports one
+/// failed row and exits 3. Reproduced verbatim so the document matches.
+pub const NOT_CONFIGURED: &str = "BLUESKY_NOT_CONFIGURED: no Bluesky handle/app password is \
+                                  stored. Run `xpst auth bluesky` (Settings on the desktop app) \
+                                  to connect the account.";
+
+/// The per-destination states for a run whose adapter could not be built.
+fn credential_failure_states(confirmed: &ConfirmedPlan, message: &str) -> Vec<Value> {
+    confirmed
+        .destinations()
+        .iter()
+        .filter(|record| record.intent().is_some())
+        .map(|record| {
+            json!({
+                "platform": record.platform(),
+                "state": "failed",
+                "reason": message,
+                "is_failure": true,
+                "resume_after": Value::Null,
+                "connect_command": Value::Null,
+            })
+        })
+        .collect()
+}
+
+/// The report for a run whose adapter could not be built.
+fn credential_failure_report(confirmed: &ConfirmedPlan, message: &str) -> PlanReport {
+    let entries = confirmed
+        .destinations()
+        .iter()
+        .filter(|record| record.intent().is_some())
+        .map(|record| {
+            DestinationReport::from_outcome(
+                record.platform(),
+                DestinationOutcome::Failed(xpst_pipeline::outcome::FailedOutcome {
+                    class: FailureClass::Permanent,
+                    code: "BLUESKY_NOT_CONFIGURED".to_owned(),
+                    detail: message.to_owned(),
+                    attempts: 0,
+                    metadata: json!({"code": "auth"}),
+                }),
+            )
+        })
+        .collect();
+    PlanReport::from_entries(confirmed.plan_id(), entries)
 }

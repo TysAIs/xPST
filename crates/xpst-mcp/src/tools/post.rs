@@ -25,7 +25,7 @@ use serde_json::Value;
 use xpst_publish::dry_run::{
     dry_run_mcp, mcp_invalid_overrides, mcp_nothing_to_post, DryRunContext,
 };
-use xpst_publish::live::{publish_live, LiveContext, LiveOutcome};
+use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
 use xpst_publish::report::live_mcp;
 use xpst_publish::request::PostRequest;
 use xpst_surface::preflight::Host;
@@ -95,6 +95,11 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         shape: xpst_publish::compose::PlanShape::MCP,
     };
 
+    // The adapter is built on first use — after the window and after the plan —
+    // so a missing credential is the uploader's own `BLUESKY_NOT_CONFIGURED`
+    // failure (one failed destination row, `isError: false`), exactly as the
+    // shipped handler reports it. A preflight refusal here would change both the
+    // document and the error flag.
     let service = view.python_text("bluesky", "service");
     let identifier = {
         let from_store = xpst_auth::credentials::CredentialStore::new(&config_dir)
@@ -109,14 +114,18 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let app_password = xpst_auth::credentials::CredentialStore::new(&config_dir)
         .retrieve("bluesky_app_password")
         .unwrap_or_default();
-    let publisher =
-        xpst_publish::live_publisher(&service, &identifier, &app_password).map_err(|error| {
-            ToolError::Handler {
-                message: error.to_string(),
-            }
-        })?;
+    let mut adapter: Option<Result<xpst_publish::BlueskyPublisher<_>, String>> = None;
+    let mut build = || {
+        if adapter.is_none() {
+            adapter = Some(
+                xpst_publish::live_publisher(&service, &identifier, &app_password)
+                    .map_err(|error| error.to_string()),
+            );
+        }
+        adapter.as_ref().expect("just filled").clone()
+    };
 
-    let outcome = block_on_publish(&context, &request, &publisher);
+    let outcome = block_on_publish(&context, &request, &mut build);
     let payload = live_mcp(&outcome);
     // A paused deployment is an ERROR result on this surface: an agent that only
     // checks `isError` must not treat a refused post as a success (or as a
@@ -137,20 +146,21 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
 /// section first, which is what makes the nested runtime legal. Outside a
 /// runtime (a unit test calling the handler directly) there is nothing to hand
 /// over, so the plain `block_on` is used.
-fn block_on_publish<T>(
+fn block_on_publish<T, F>(
     context: &LiveContext<'_>,
     request: &PostRequest,
-    publisher: &xpst_publish::BlueskyPublisher<T>,
+    build: &mut F,
 ) -> LiveOutcome
 where
     T: xpst_provider_bluesky::BlueskyTransport + 'static,
+    F: FnMut() -> Result<xpst_publish::BlueskyPublisher<T>, String>,
 {
-    let run = || {
+    let mut run = || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("a current-thread runtime");
-        runtime.block_on(publish_live(context, request, publisher))
+        runtime.block_on(publish_live_with(context, request, build))
     };
     match tokio::runtime::Handle::try_current() {
         Ok(_) => tokio::task::block_in_place(run),

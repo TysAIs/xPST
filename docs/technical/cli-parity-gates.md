@@ -122,6 +122,15 @@ answer — `xpst auth status` and the MCP `xpst_auth_status` tool are the same p
 (`cli.py:2343` and `mcp/server.py:2236` both call `auth_status.collect_live_auth_status*`), so a
 decision made for one surface settles the other.
 
+**Tranche 5 answered the first two for `post`.** The client is `reqwest` 0.13 + rustls through
+`xpst-provider`'s `live-http` feature (no second client); the fixture is the scripted transport in
+`xpst-provider-bluesky`'s `fake` module plus `crates/xpst-publish/tests/fixtures/python_post_live.json`,
+captured from the shipped engine driving the real command against an `httpx.MockTransport`. `post`
+and `xpst_post` are now **implemented** for Bluesky: the live document is replayed byte for byte
+(`crates/xpst-publish/tests/live_fixture.rs`), and the three recorded divergences are the AT-URI
+`post_id`, the content-derived record key, and the cooldown gate on a text post. The remaining 19
+commands still wait on the same three questions; the answers above are the template.
+
 What each command actually reaches:
 
 - **`auth`** — `auth status` renders `collect_live_auth_status` (`auth_status.py:642`), whose

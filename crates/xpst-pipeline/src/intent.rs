@@ -595,6 +595,10 @@ pub fn confirm(
                     detail,
                     source: RefusalSource::Plan,
                     retry_after_ms: None,
+                    // The plan's own verdict, so a report can tell a neutral
+                    // skip (`skipped_unconnected`) from a refusal
+                    // (`unsupported_format`) — both are `RefusalSource::Plan`.
+                    plan_state: Some(verdict.state),
                 })),
                 attempts: 0,
                 lease: None,
@@ -620,6 +624,10 @@ pub(crate) fn readback_published(post_id: String, url: Option<String>) -> Publis
         post_id,
         url,
         evidence: PublishEvidence::Readback,
+        // A readback proves the record exists; it does not re-read the cid or
+        // the handle.
+        cid: None,
+        handle: None,
     }
 }
 

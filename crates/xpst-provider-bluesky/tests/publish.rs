@@ -433,9 +433,15 @@ async fn a_throttled_pds_is_reported_as_retryable() {
     };
     assert_eq!(code, FailureCode::RateLimited);
     assert!(retryable);
-    assert!(detail.contains("BLUESKY_POST_FAILED"), "{detail}");
+    // The shipped engine's sentence, not this crate's `Display`: Python renders
+    // `BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 30). …`
+    // and the live document's `error` field is compared against it.
     assert!(
-        detail.contains("30"),
+        detail.starts_with("BLUESKY_RATE_LIMITED: post was throttled by the PDS"),
+        "{detail}"
+    );
+    assert!(
+        detail.contains("(Retry-After: 30)"),
         "the PDS's own window must survive into the message: {detail}"
     );
     assert_eq!(

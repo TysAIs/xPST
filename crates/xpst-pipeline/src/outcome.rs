@@ -23,6 +23,8 @@
 
 use std::fmt;
 
+use xpst_core::plan::DestinationState;
+
 /// Whether an attempt that failed may be attempted again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureClass {
@@ -117,6 +119,18 @@ pub struct PublishedOutcome {
     pub post_id: String,
     pub url: Option<String>,
     pub evidence: PublishEvidence,
+    /// The platform's own content identifier, when it returned one.
+    ///
+    /// Bluesky's `createRecord` answers `{uri, cid}`; the cid is what a later
+    /// readback or delete can name, and it is the one field the shipped engine
+    /// reports in `results.<p>.metadata`. `None` for a destination that does not
+    /// have one (and for a readback, which only proves the record exists).
+    pub cid: Option<String>,
+    /// The account handle the post was published as.
+    ///
+    /// The shipped engine's `results.<p>.metadata.handle` carries it, and the
+    /// permalink is built from it. `None` when the destination did not report one.
+    pub handle: Option<String>,
 }
 
 /// The content is already live at this destination; nothing was posted.
@@ -142,6 +156,17 @@ pub struct RefusedOutcome {
     pub source: RefusalSource,
     /// Set when the refusal is a timeout that will lift (a cooldown, a cap).
     pub retry_after_ms: Option<i64>,
+    /// The plan's own verdict for this destination, when the refusal came from
+    /// the route plan.
+    ///
+    /// `RefusalSource::Plan` says *who* refused; this says *what the plan
+    /// decided*, and the two are not the same fact. A destination that is
+    /// disabled is `SkippedUnconnected` (a neutral skip, R3) while one that
+    /// cannot take the format is `UnsupportedFormat` (a refusal) — both arrive
+    /// here as `RefusalSource::Plan`, and a report that folded them together
+    /// would turn "you have not connected Bluesky" into "Bluesky cannot publish
+    /// this". `None` for a refusal the plan did not decide (limits, provider).
+    pub plan_state: Option<DestinationState>,
 }
 
 /// An attempt that failed. `attempts` is how many provider calls were spent.
@@ -151,6 +176,14 @@ pub struct FailedOutcome {
     pub code: String,
     pub detail: String,
     pub attempts: u32,
+    /// The uploader's own machine-readable metadata, when it reported any.
+    ///
+    /// The shipped `UploadResult.metadata` carries `{"code": "auth"}` for a
+    /// missing credential and `{"code": "rate_limited", "retry_after_s": 900,
+    /// "status": 429}` for a throttle; the MCP document serves it verbatim under
+    /// `results.<p>.metadata`, so it is a field of the outcome rather than a
+    /// report-time guess.
+    pub metadata: serde_json::Value,
 }
 
 /// An attempt whose result is unknown: it may have landed.
@@ -382,6 +415,8 @@ mod tests {
             post_id: "post-1".to_owned(),
             url: None,
             evidence: PublishEvidence::Provider,
+            cid: None,
+            handle: None,
         })
     }
 
@@ -405,6 +440,7 @@ mod tests {
             detail: String::new(),
             source,
             retry_after_ms: None,
+            plan_state: None,
         })
     }
 
@@ -414,6 +450,7 @@ mod tests {
             code: "CODE".to_owned(),
             detail: String::new(),
             attempts: 1,
+            metadata: serde_json::Value::Null,
         })
     }
 

@@ -78,6 +78,16 @@ pub struct AtriumTransport<A: HttpAdapter = ReqwestAdapter> {
     adapter: A,
 }
 
+impl<A: HttpAdapter + Clone> Clone for AtriumTransport<A> {
+    /// A second handle on the same service and client.
+    fn clone(&self) -> Self {
+        Self {
+            service: self.service.clone(),
+            adapter: self.adapter.clone(),
+        }
+    }
+}
+
 impl AtriumTransport<ReqwestAdapter> {
     /// A transport for `service` (e.g. `https://bsky.social` or `bsky.social`).
     ///

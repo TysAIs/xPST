@@ -340,6 +340,8 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
         .then(ProviderOutcome::Published {
             post_id: "alpha-post-takeover".to_owned(),
             url: None,
+            cid: None,
+            handle: None,
         });
     let publishers = PublisherSet::new().with(&alpha);
     let mut pipeline = Pipeline::new(&mut gate, publishers);

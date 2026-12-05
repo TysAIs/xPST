@@ -919,6 +919,20 @@ mod live {
         client: reqwest::Client,
     }
 
+    impl Clone for ReqwestAdapter {
+        /// A second handle on the same client.
+        ///
+        /// `reqwest::Client` is itself an `Arc` over a connection pool, so a
+        /// clone shares the pool and the TLS configuration — which is what makes
+        /// it safe for the live path to build its adapter lazily and hand a
+        /// clone to the pipeline.
+        fn clone(&self) -> Self {
+            Self {
+                client: self.client.clone(),
+            }
+        }
+    }
+
     impl ReqwestAdapter {
         /// Build an adapter from `config`.
         ///

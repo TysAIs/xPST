@@ -284,6 +284,8 @@ impl DestinationPublisher for FakePublisher {
         ProviderOutcome::Published {
             post_id: format!("{}-post-{call}", self.platform),
             url: None,
+            cid: None,
+            handle: None,
         }
     }
 

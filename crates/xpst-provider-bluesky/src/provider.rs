@@ -332,6 +332,24 @@ pub struct BlueskyProvider<T: BlueskyTransport> {
     session: Mutex<Option<Session>>,
 }
 
+impl<T: BlueskyTransport + Clone> Clone for BlueskyProvider<T> {
+    /// A second handle on the same account.
+    ///
+    /// The transport is cloned (a reqwest client is a handle, and the scripted
+    /// fake is a shared recorder), and the session cache starts empty: a clone
+    /// re-authenticates on first use rather than sharing a mutex across two
+    /// owners, which is what keeps `publish_live`'s "build the adapter lazily"
+    /// path free of interior-mutability surprises.
+    fn clone(&self) -> Self {
+        Self {
+            transport: self.transport.clone(),
+            credentials: self.credentials.clone(),
+            capabilities: self.capabilities,
+            session: Mutex::new(None),
+        }
+    }
+}
+
 impl<T: BlueskyTransport> BlueskyProvider<T> {
     /// Build a provider over `transport` with app-password credentials.
     pub fn new(transport: T, credentials: BlueskyCredentials) -> Self {
@@ -346,6 +364,15 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     /// The capability declaration this instance enforces.
     pub fn capabilities(&self) -> BlueskyCapabilities {
         self.capabilities
+    }
+
+    /// The credentials this instance publishes as.
+    ///
+    /// The identifier is the account handle (not a secret); the live report
+    /// carries it in `results.<p>.metadata.handle` and builds the permalink from
+    /// it, exactly as the shipped uploader does.
+    pub fn credentials(&self) -> &BlueskyCredentials {
+        &self.credentials
     }
 
     /// The transport, for tests and for inspecting recorded calls.
@@ -646,6 +673,14 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     }
 
     /// Translate a transport failure into the outcome a caller has to act on.
+    ///
+    /// The sentence is the shipped engine's, not this crate's: Python's
+    /// `BlueskyUploader._http_failure` renders
+    /// `BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900). RateLimitExceeded: Too many requests`
+    /// and `BLUESKY_POST_FAILED: HTTP 400 (InvalidRequest: …)`, and the live
+    /// document's `error`/`reason` fields are compared byte for byte against it.
+    /// The transport's own `Display` (`rate limited: …`) is a different sentence
+    /// for the same fact, so it is not used here.
     async fn outcome_for(&self, error: TransportError, action: &str) -> PublishOutcome {
         if error.needs_reauth() {
             self.forget_session_if_rejected(&error).await;
@@ -664,28 +699,47 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 FailureCode::Rejected
             }
         };
-        let wait = match &error {
+        let (detail, retry_after_ms) = match &error {
             TransportError::RateLimited {
-                retry_after_s: Some(wait),
-                ..
+                retry_after_s,
+                detail,
             } => {
-                format!(" (Retry-After: {wait}s)")
+                let suffix = retry_after_s
+                    .map(|wait| format!(" (Retry-After: {wait})"))
+                    .unwrap_or_default();
+                (
+                    format!(
+                        "BLUESKY_RATE_LIMITED: {} was throttled by the PDS{suffix}. {detail}",
+                        action.to_lowercase()
+                    ),
+                    retry_after_s
+                        .and_then(|wait| i64::try_from(wait).ok())
+                        .map(|seconds| seconds.saturating_mul(1000)),
+                )
             }
-            _ => String::new(),
-        };
-        let retry_after_ms = match &error {
-            TransportError::RateLimited {
-                retry_after_s: Some(wait),
-                ..
-            } => i64::try_from(*wait)
-                .ok()
-                .map(|seconds| seconds.saturating_mul(1000)),
-            _ => None,
+            TransportError::Upstream { status, detail } => (
+                format!(
+                    "BLUESKY_{}_FAILED: HTTP {status} ({detail})",
+                    action.to_uppercase()
+                ),
+                None,
+            ),
+            TransportError::Rejected { status, detail } => (
+                format!(
+                    "BLUESKY_{}_FAILED: HTTP {status} ({detail})",
+                    action.to_uppercase()
+                ),
+                None,
+            ),
+            other => (
+                format!("BLUESKY_{}_FAILED: {other}", action.to_uppercase()),
+                None,
+            ),
         };
         PublishOutcome::Failed {
             code,
             retryable: error.is_retryable(),
-            detail: format!("BLUESKY_{action}_FAILED: {error}{wait}"),
+            detail,
             retry_after_ms,
         }
     }

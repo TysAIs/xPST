@@ -35,6 +35,11 @@ pub enum ProviderOutcome {
     Published {
         post_id: String,
         url: Option<String>,
+        /// The platform's own content identifier, when it returned one.
+        cid: Option<String>,
+        /// The account handle the post was published as, when the platform
+        /// reported one.
+        handle: Option<String>,
     },
     /// The platform already holds this content; nothing was posted.
     Duplicate { existing_post_id: Option<String> },
@@ -50,6 +55,8 @@ pub enum ProviderOutcome {
         class: FailureClass,
         code: String,
         detail: String,
+        /// The uploader's own machine-readable metadata, when it reported any.
+        metadata: serde_json::Value,
     },
     /// The platform answered with a rate limit. Not a failure; the account has
     /// to wait, and the gate is told.
@@ -69,6 +76,7 @@ impl ProviderOutcome {
             class: FailureClass::Retryable,
             code: code.into(),
             detail: detail.into(),
+            metadata: serde_json::Value::Null,
         }
     }
 
@@ -79,6 +87,7 @@ impl ProviderOutcome {
             class: FailureClass::Permanent,
             code: code.into(),
             detail: detail.into(),
+            metadata: serde_json::Value::Null,
         }
     }
 }

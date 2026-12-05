@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 use xpst_core::content::coerce_content_type;
 use xpst_core::envelope::coerce_video_mode;
+use xpst_core::plan::DestinationState;
 
 use xpst_state::{JsonDocument, StateError};
 
@@ -435,6 +436,8 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "post_id": published.post_id,
             "url": published.url,
             "evidence": published.evidence.as_str(),
+            "cid": published.cid,
+            "handle": published.handle,
         }),
         DestinationOutcome::SkippedDuplicate(duplicate) => json!({
             "kind": "skipped_duplicate",
@@ -452,6 +455,7 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "detail": refused.detail,
             "source": refused.source.as_str(),
             "retry_after_ms": refused.retry_after_ms,
+            "plan_state": refused.plan_state.map(|state| state.as_str()),
         }),
         DestinationOutcome::Failed(failed) => json!({
             "kind": "failed",
@@ -459,6 +463,7 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "code": failed.code,
             "detail": failed.detail,
             "attempts": failed.attempts,
+            "metadata": failed.metadata,
         }),
         DestinationOutcome::Unconfirmed(unconfirmed) => json!({
             "kind": "unconfirmed",
@@ -601,6 +606,11 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
             post_id: text("post_id")?,
             url: object.get("url").and_then(Value::as_str).map(str::to_owned),
             evidence: parse_evidence(&text("evidence")?)?,
+            cid: object.get("cid").and_then(Value::as_str).map(str::to_owned),
+            handle: object
+                .get("handle")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })),
         "skipped_duplicate" => Ok(DestinationOutcome::SkippedDuplicate(DuplicateOutcome {
             existing_post_id: object
@@ -621,6 +631,10 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
             detail: text("detail")?,
             source: parse_refusal_source(&text("source")?)?,
             retry_after_ms: object.get("retry_after_ms").and_then(Value::as_i64),
+            plan_state: object
+                .get("plan_state")
+                .and_then(Value::as_str)
+                .and_then(parse_destination_state),
         })),
         "failed" => Ok(DestinationOutcome::Failed(FailedOutcome {
             class: parse_failure_class(&text("class")?)?,
@@ -630,6 +644,7 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .get("attempts")
                 .and_then(Value::as_u64)
                 .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX)),
+            metadata: object.get("metadata").cloned().unwrap_or(Value::Null),
         })),
         "unconfirmed" => Ok(DestinationOutcome::Unconfirmed(UnconfirmedOutcome {
             code: text("code")?,
@@ -674,6 +689,21 @@ fn parse_refusal_source(raw: &str) -> Result<RefusalSource, JournalError> {
         other => Err(JournalError::Corrupt {
             message: format!("unknown refusal source {other:?}"),
         }),
+    }
+}
+
+/// The plan's own verdict, from its stored word.
+///
+/// An unknown word is `None` rather than an error: the field is a report
+/// refinement, and a record written by an older engine simply does not carry it.
+fn parse_destination_state(raw: &str) -> Option<DestinationState> {
+    match raw {
+        "posted" => Some(DestinationState::Posted),
+        "skipped_unconnected" => Some(DestinationState::SkippedUnconnected),
+        "unsupported_format" => Some(DestinationState::UnsupportedFormat),
+        "refused_visibility" => Some(DestinationState::RefusedVisibility),
+        "failed" => Some(DestinationState::Failed),
+        _ => None,
     }
 }
 
