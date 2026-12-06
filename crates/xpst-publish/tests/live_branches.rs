@@ -80,6 +80,42 @@ fn denver() -> jiff::tz::TimeZone {
     jiff::tz::TimeZone::get("America/Denver").expect("zone")
 }
 
+/// Pin `TZ` for the duration of a test, restoring it afterwards.
+///
+/// The cooldown ledger renders its instants in the LOCAL zone (`local_zone()`
+/// honours `TZ`, exactly as CPython does), so a test that asserts a rendered
+/// instant has to pin the zone — a CI runner is `Etc/UTC` while a dev box is
+/// `America/Denver`, and the same instant renders differently in each. The lock
+/// is crate-wide (a `static` inside a function is one item for the whole crate)
+/// because `TZ` is process-wide and these tests run in parallel.
+fn pin_denver() -> TzGuard {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("TZ").ok();
+    std::env::set_var("TZ", "America/Denver");
+    TzGuard {
+        previous,
+        _lock: guard,
+    }
+}
+
+/// Restores `TZ` when the test ends.
+struct TzGuard {
+    previous: Option<String>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for TzGuard {
+    fn drop(&mut self) {
+        match self.previous.take() {
+            Some(value) => std::env::set_var("TZ", value),
+            None => std::env::remove_var("TZ"),
+        }
+    }
+}
+
 fn context<'a>(
     host: &'a Host<'a>,
     dir: &'a Path,
@@ -270,6 +306,7 @@ async fn a_server_error_is_unconfirmed_and_never_retried() {
 /// must not be confused: one is a wait, the other is a failure.
 #[tokio::test]
 async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
+    let _tz = pin_denver();
     let dir = profile("pacing");
     let config = view(&dir);
     let env = |_: &str| None;
@@ -300,6 +337,19 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
             },
         )
         .expect("seed rust ledger");
+    // The store stamps `until_ms` from the REAL clock, so pin it to the test's
+    // timeline (see `a_pacing_deferral_is_the_shipped_cooldown_document`).
+    let ledger_path = dir.join(xpst_limits::STATE_FILE_NAME);
+    let mut ledger: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger_path).expect("ledger"))
+            .expect("ledger JSON");
+    ledger["accounts"]["bluesky|default"]["until_ms"] = json!(INSIDE_WINDOW_MS + 3_600_000);
+    ledger["accounts"]["bluesky|default"]["last_hit_ms"] = json!(INSIDE_WINDOW_MS);
+    std::fs::write(
+        &ledger_path,
+        serde_json::to_string_pretty(&ledger).expect("ledger JSON"),
+    )
+    .expect("rewrite ledger");
 
     let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
     let (document, code) = cli(&outcome);
@@ -310,11 +360,12 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
     let row = &document["destinations"][0];
     assert_eq!(row["state"], json!("deferred"), "{document}");
     assert_eq!(row["is_failure"], json!(false), "{document}");
+    // The instant is `now + the gate's wait`, on the run's own timeline — a
+    // duration rendered as an epoch instant would name 1970.
+    let resume = row["resume_after"].as_str().expect("a resume instant");
     assert!(
-        row["resume_after"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty()),
-        "the resume instant is reported: {document}"
+        resume.starts_with("2026-12-04T10:00:00"),
+        "the resume instant is the pinned clock plus the wait: {resume}"
     );
     assert_eq!(
         publisher.provider().transport().call_count(),
@@ -324,9 +375,10 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
 
     // The MCP document: the `destinations` row is the deferral, but the
     // `results.<p>` entry is built from the plan's own row — a limits refusal is
-    // `unsupported_format_result`'s failure there (`failed`, `retryable: false`,
-    // no metadata), which is what the shipped `merge_plan_destinations` serves.
-    // The two documents disagree on purpose; this pins both halves.
+    // `unsupported_format_result`'s failure there (`failed`, `retryable: false`),
+    // which is what the shipped `merge_plan_destinations` serves. The two
+    // documents disagree on purpose; this pins both halves. The metadata is the
+    // shipped cooldown branch's own object, served verbatim.
     let document = mcp(&outcome);
     assert_eq!(document["status"], json!("deferred"), "{document}");
     assert_eq!(
@@ -338,7 +390,182 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
     assert_eq!(result["outcome"], json!("failed"), "{document}");
     assert_eq!(result["success"], json!(false), "{document}");
     assert_eq!(result["retryable"], json!(false), "{document}");
-    assert_eq!(result["metadata"], json!({}), "{document}");
+    let metadata = &result["metadata"];
+    assert_eq!(metadata["deferred"], json!(true), "{document}");
+    assert_eq!(metadata["cooldown"], json!(true), "{document}");
+    assert_eq!(metadata["dry_run"], json!(false), "{document}");
+    assert_eq!(
+        metadata["resume_after"], document["destinations"][0]["resume_after"],
+        "the metadata's instant is the row's: {document}"
+    );
+}
+
+// ── A pacing deferral: the shipped cooldown branch's own document ──────────
+
+/// A cooldown already on disk is the shipped `upload_to_platform` cooldown
+/// branch: `state: deferred`, `is_failure: false`, and a `resume_after` that is
+/// the cooldown ledger's own `until_iso` — a NAIVE local instant with
+/// `timespec="seconds"`, not the gate's instant rendered with an offset. The MCP
+/// document serves the branch's own metadata verbatim
+/// (`{deferred, cooldown, dry_run, resume_after, remaining_s}`), which is what
+/// the shipped `UploadResult` carries.
+///
+/// The shape was read off the shipped engine (`classify_upload_result`,
+/// `_result_to_dict`, `_serialize_result` over the branch's own `UploadResult`),
+/// not guessed: the capture never reaches this branch, because its text post has
+/// no cooldown gate.
+#[tokio::test]
+async fn a_pacing_deferral_is_the_shipped_cooldown_document() {
+    let _tz = pin_denver();
+    let dir = profile("pacing-document");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env);
+
+    // A cooldown that has not lifted yet, in BOTH ledgers: the claiming gate
+    // reads the Rust one, and the Python one is what the shipped engine reads.
+    let mut ledger = xpst_limits::CooldownLedger::new();
+    ledger.record_hit(
+        "bluesky",
+        INSIDE_WINDOW_MS,
+        Some(3_600_000),
+        "earlier throttle",
+    );
+    ledger.save(&dir).expect("seed cooldown");
+    let mut store = xpst_limits::LimitsStore::open_at(&dir, INSIDE_WINDOW_MS).expect("store");
+    store
+        .record_hit(
+            xpst_limits::Platform::Bluesky,
+            "default",
+            INSIDE_WINDOW_MS,
+            xpst_limits::PlatformResponse::Throttled {
+                retry_after_ms: Some(3_600_000),
+                code: None,
+            },
+        )
+        .expect("seed rust ledger");
+    // The store stamps `until_ms` from the REAL clock (`locked()` reloads with
+    // `now_ms()`), so a seeded hit would cool until 2026 rather than until the
+    // pinned instant. Rewrite the record's `until_ms` to the pinned timeline —
+    // the same state a hit recorded at `INSIDE_WINDOW_MS` would leave — so the
+    // gate's DEFER, the document's instant and `remaining_s` are all derived
+    // from the pinned clock, exactly as the shipped branch derives them from
+    // `datetime.now()`. (The record survives the reload's prune because its
+    // `until_ms` is non-zero.)
+    let until_ms = INSIDE_WINDOW_MS + 3_600_000;
+    let ledger_path = dir.join(xpst_limits::STATE_FILE_NAME);
+    let mut ledger: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger_path).expect("ledger"))
+            .expect("ledger JSON");
+    ledger["accounts"]["bluesky|default"]["until_ms"] = json!(until_ms);
+    ledger["accounts"]["bluesky|default"]["last_hit_ms"] = json!(INSIDE_WINDOW_MS);
+    std::fs::write(
+        &ledger_path,
+        serde_json::to_string_pretty(&ledger).expect("ledger JSON"),
+    )
+    .expect("rewrite ledger");
+    // The Python-schema ledger's own `until_iso` is what the document carries,
+    // so it has to name the same instant. `CooldownLedger::record_hit` stamps
+    // from the clock it is given, so re-record at the pinned instant and save.
+    let mut cooldowns = xpst_limits::CooldownLedger::new();
+    cooldowns.record_hit(
+        "bluesky",
+        INSIDE_WINDOW_MS,
+        Some(3_600_000),
+        "earlier throttle",
+    );
+    cooldowns.save(&dir).expect("rewrite cooldown ledger");
+    let until_iso = cooldowns
+        .record("bluesky")
+        .and_then(|record| record.get("until_iso"))
+        .and_then(Value::as_str)
+        .expect("the cooldown's instant")
+        .to_owned();
+    // The shipped branch renders `datetime.fromtimestamp(now + remaining_s)`
+    // with `timespec="seconds"` — the same instant, truncated to whole seconds.
+    // The ledger's own `until_iso` keeps microseconds, so the document's string
+    // is the second-precision rendering of it.
+    let expected_resume = {
+        let stamp = jiff::Timestamp::from_millisecond(until_ms)
+            .expect("stamp")
+            .to_zoned_datetime(denver());
+        stamp.strftime("%Y-%m-%dT%H:%M:%S").to_string()
+    };
+    assert!(
+        until_iso.starts_with(&expected_resume),
+        "the ledger's instant and the document's name the same second: {until_iso} vs {expected_resume}"
+    );
+    // The gate's own instant, as the document renders it: the ledger's
+    // `until_iso` (microsecond precision, naive local) — NOT the gate's
+    // millisecond instant re-rendered with an offset.
+    let expected_document_resume = until_iso.clone();
+
+    let outcome = publish_live(&ctx, &text_request("blocked"), &publisher).await;
+    let (document, code) = cli(&outcome);
+
+    assert_eq!(code, 0, "a deferral is scheduling, not failure: {document}");
+    assert_eq!(document["status"], json!("deferred"), "{document}");
+    let row = &document["destinations"][0];
+    assert_eq!(row["state"], json!("deferred"), "{document}");
+    assert_eq!(row["is_failure"], json!(false), "{document}");
+    // The shipped instant: naive, second-precision, no offset — NOT an
+    // offset-bearing rendering of the gate's millisecond instant.
+    assert_eq!(
+        row["resume_after"],
+        json!(expected_document_resume),
+        "{document}"
+    );
+    assert!(
+        !expected_document_resume.contains('+') && !expected_document_resume.contains('Z'),
+        "the shipped cooldown instant is naive: {expected_document_resume}"
+    );
+
+    // The CLI's per-platform entry is `_result_to_dict` over the plan's own
+    // `unsupported_format_result` row (`success: false`, `outcome: failed`,
+    // `retryable: false`, `terminal: true`) — the shipped `merge_plan_destinations`
+    // shape, not the cooldown branch's unset `retryable`.
+    let entry = &document["platforms"]["bluesky"];
+    assert_eq!(entry["success"], json!(false), "{document}");
+    assert_eq!(entry["outcome"], json!("failed"), "{document}");
+    assert_eq!(entry["retryable"], json!(false), "{document}");
+    assert_eq!(entry["terminal"], json!(true), "{document}");
+
+    // The MCP document is `asdict(UploadResult)`: the branch's own metadata,
+    // verbatim, with `remaining_s` rounded the way Python rounds it.
+    let document = mcp(&outcome);
+    assert_eq!(document["status"], json!("deferred"), "{document}");
+    let result = &document["results"]["bluesky"];
+    assert_eq!(result["outcome"], json!("failed"), "{document}");
+    // The MCP `results.<p>` entry is built from the plan's own
+    // `unsupported_format_result` row, so `retryable` is `false` (not the
+    // cooldown branch's unset `None`) — the shipped `merge_plan_destinations`
+    // shape. The metadata is the branch's own object, served verbatim.
+    assert_eq!(result["retryable"], json!(false), "{document}");
+    let metadata = &result["metadata"];
+    assert_eq!(metadata["deferred"], json!(true), "{document}");
+    assert_eq!(metadata["cooldown"], json!(true), "{document}");
+    assert_eq!(metadata["dry_run"], json!(false), "{document}");
+    assert_eq!(
+        metadata["resume_after"],
+        json!(expected_document_resume),
+        "{document}"
+    );
+    // `round(remaining, 1)` of the gate's own remaining window: the ledger's
+    // instant minus the run's clock, to one decimal. The gate's `until_ms` is
+    // clamped to `now + MAX_DEFERRED_RETRY_MS` (7 days), so the pinned instant
+    // (a 2026 date, far past the pinned clock's 7-day ceiling) is clamped — the
+    // same clamp the shipped engine's own store applies.
+    let clamped = until_ms.min(INSIDE_WINDOW_MS + xpst_limits::MAX_DEFERRED_RETRY_MS);
+    let remaining = (clamped - INSIDE_WINDOW_MS) as f64 / 1000.0;
+    let expected_remaining = (remaining * 10.0).round() / 10.0;
+    assert_eq!(
+        metadata["remaining_s"],
+        json!(expected_remaining),
+        "{document}"
+    );
 }
 
 // ── The two recorded divergences, pinned on the Rust side ──────────────────
@@ -432,6 +659,19 @@ async fn a_seeded_cooldown_defers_a_text_post() {
             },
         )
         .expect("seed rust ledger");
+    // The store stamps `until_ms` from the REAL clock, so pin it to the test's
+    // timeline (see `a_pacing_deferral_is_the_shipped_cooldown_document`).
+    let ledger_path = dir.join(xpst_limits::STATE_FILE_NAME);
+    let mut ledger: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger_path).expect("ledger"))
+            .expect("ledger JSON");
+    ledger["accounts"]["bluesky|default"]["until_ms"] = json!(INSIDE_WINDOW_MS + 3_600_000);
+    ledger["accounts"]["bluesky|default"]["last_hit_ms"] = json!(INSIDE_WINDOW_MS);
+    std::fs::write(
+        &ledger_path,
+        serde_json::to_string_pretty(&ledger).expect("ledger JSON"),
+    )
+    .expect("rewrite ledger");
 
     let outcome = publish_live(&ctx, &text_request("blocked"), &publisher).await;
     let (document, code) = cli(&outcome);
@@ -543,6 +783,10 @@ async fn a_session_that_expired_mid_post_is_the_uploaders_post_failure() {
     let env = |_: &str| None;
     let host = Host::new(&config, &dir, &env);
     let fake = FakeTransport::new();
+    // The session is established, then the WRITE is refused: the shipped
+    // `_http_failure` words that from the response's own `error`/`message` pair.
+    // (A 401 from `createSession` itself is a different sentence — see
+    // `a_session_that_expired_at_the_login_is_the_uploaders_post_failure`.)
     fake.fail_create(TransportError::Unauthorized {
         detail: "createRecord answered HTTP 401 (ExpiredToken: token expired)".to_owned(),
     });
@@ -585,6 +829,41 @@ async fn a_session_that_expired_mid_post_is_the_uploaders_post_failure() {
     assert_eq!(result["outcome"], json!("failed"), "{document}");
     assert_eq!(result["retryable"], json!(false), "{document}");
     assert_eq!(result["metadata"]["code"], json!("rejected"), "{document}");
+}
+
+// ── A session that expired at the login ────────────────────────────────────
+
+/// A 401 from `createSession` whose body carries no auth error name is the
+/// shipped `_create_session`'s `BLUESKY_SESSION_ERROR`, and `post_text` wraps it
+/// as `BLUESKY_POST_FAILED: BLUESKY_SESSION_ERROR: …` — NOT the
+/// `BLUESKY_AUTH_FAILED` sentence a rejected handle/app password gets. The two
+/// are different facts and the shipped engine words them differently.
+#[tokio::test]
+async fn a_session_that_expired_at_the_login_is_the_uploaders_post_failure() {
+    let dir = profile("expired-login");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    fake.fail_session(TransportError::Unauthorized {
+        detail: "createSession answered HTTP 401".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env);
+
+    let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
+    let (document, code) = cli(&outcome);
+    let row = &document["destinations"][0];
+    assert_eq!(row["state"], json!("failed"), "{document}");
+    let reason = row["reason"].as_str().expect("a reason");
+    assert_eq!(
+        reason, "BLUESKY_POST_FAILED: BLUESKY_SESSION_ERROR: createSession answered HTTP 401",
+        "the shipped `post_text` wraps the session layer's own sentence"
+    );
+    assert!(!reason.contains("BLUESKY_AUTH_FAILED"), "{reason}");
+    // The shipped marker list has no `AUTH_FAILURE`/`401` in this sentence's
+    // shape? It does carry `401`, so the auth family decides the exit code.
+    assert_eq!(code, 3, "the auth exit family: {document}");
 }
 
 // ── The hint is part of the compared document ──────────────────────────────

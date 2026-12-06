@@ -177,6 +177,17 @@ pub struct RefusedOutcome {
     /// would turn "you have not connected Bluesky" into "Bluesky cannot publish
     /// this". `None` for a refusal the plan did not decide (limits, provider).
     pub plan_state: Option<DestinationState>,
+    /// The uploader's own machine metadata, when the refusal is the shipped
+    /// engine's cooldown branch.
+    ///
+    /// A limits refusal is a `deferred` row in the shipped document, and the
+    /// shipped `upload_to_platform` cooldown branch builds an `UploadResult`
+    /// whose metadata (`{deferred, cooldown, dry_run, resume_after,
+    /// remaining_s}`) the MCP document serves verbatim. The pipeline records the
+    /// wait (it is a wait for this engine) but must not lose the facts the
+    /// branch reported, or the document cannot be reproduced. Empty for every
+    /// other refusal.
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 /// An attempt that failed. `attempts` is how many provider calls were spent.
@@ -452,6 +463,7 @@ mod tests {
             source,
             retry_after_ms: None,
             plan_state: None,
+            metadata: serde_json::Map::new(),
         })
     }
 

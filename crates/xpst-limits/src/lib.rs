@@ -69,7 +69,8 @@ pub mod store;
 
 pub use clock::{next_pacific_midnight_ms, now_ms, DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS};
 pub use cooldown_writer::{
-    family_for, family_members, pause_for_strikes, CooldownLedger, HitRecorded, COOLDOWN_FILE_NAME,
+    family_for, family_members, iso_from_ms, pause_for_strikes, CooldownLedger, HitRecorded,
+    COOLDOWN_FILE_NAME,
 };
 pub use cooldowns::{
     format_duration, report as cooldown_report, COOLDOWN_FILENAME, COOLDOWN_SEMANTICS,

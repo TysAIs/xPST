@@ -595,6 +595,7 @@ pub fn confirm(
                     detail,
                     source: RefusalSource::Plan,
                     retry_after_ms: None,
+                    metadata: serde_json::Map::new(),
                     // The plan's own verdict, so a report can tell a neutral
                     // skip (`skipped_unconnected`) from a refusal
                     // (`unsupported_format`) — both are `RefusalSource::Plan`.

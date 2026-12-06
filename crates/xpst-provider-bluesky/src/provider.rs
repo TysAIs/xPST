@@ -454,13 +454,19 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         // credential as `BLUESKY_AUTH_FAILED` and a session that expired
         // mid-post as `BLUESKY_POST_FAILED: HTTP 401 (…)`, exactly as the
         // shipped `_create_session` / `_http_failure` pair does.
+        //
+        // A session that expired mid-post is NOT a login failure: the shipped
+        // `_create_session` raises `BLUESKY_SESSION_ERROR` for a 401 whose body
+        // carries no auth error code, and `post_text` turns that into
+        // `BLUESKY_POST_FAILED: BLUESKY_SESSION_ERROR: …` — so it is reported as
+        // the uploader's own post failure, not as `BLUESKY_AUTH_FAILED`.
         if let Err(failure) = self.authenticate().await {
             return match failure {
                 AuthFailure::NeedsReauth { detail } => PublishOutcome::NeedsReauth { detail },
                 AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
                     code: FailureCode::Network,
                     retryable,
-                    detail: format!("BLUESKY_SESSION_UNAVAILABLE: {detail}"),
+                    detail: format!("BLUESKY_POST_FAILED: {detail}"),
                     retry_after_ms: None,
                 },
             };
@@ -613,7 +619,11 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                     AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
                         code: FailureCode::Network,
                         retryable,
-                        detail: format!("BLUESKY_SESSION_UNAVAILABLE: {detail}"),
+                        // The shipped `post_text` wraps whatever the session
+                        // layer raised: `BLUESKY_POST_FAILED: {exc}`, and the
+                        // session layer's own sentence is
+                        // `BLUESKY_SESSION_ERROR: …`.
+                        detail: format!("BLUESKY_POST_FAILED: {detail}"),
                         retry_after_ms: None,
                     },
                 };
@@ -862,7 +872,20 @@ impl AuthFailure {
             // own error name and message, then the fix. `error.detail()` is the
             // transport's `createSession answered HTTP 400 (InvalidPassword: …)`,
             // so the name and message are lifted out of it.
+            //
+            // A 401 whose body carries no auth error code is NOT that sentence:
+            // the shipped `_create_session` raises `BLUESKY_SESSION_ERROR:
+            // createSession answered HTTP 401` for it, and `post_text` wraps
+            // whatever the session layer raised as `BLUESKY_POST_FAILED: {exc}`.
+            // The two are different facts (a rejected credential vs a session
+            // that expired) and the shipped engine words them differently.
             let (code, message) = split_pds_error(error.detail());
+            if code.is_empty() {
+                return Self::Unavailable {
+                    retryable: error.is_retryable(),
+                    detail: format!("BLUESKY_SESSION_ERROR: {}", error.detail()),
+                };
+            }
             Self::NeedsReauth {
                 detail: format!(
                     "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password \

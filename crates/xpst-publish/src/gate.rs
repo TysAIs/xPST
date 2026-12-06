@@ -88,6 +88,19 @@ impl DualLedgerGate {
     pub fn cooldown_write_error(&self) -> Option<&str> {
         self.cooldown_write_error.as_deref()
     }
+
+    /// The Python-schema cooldown record for `platform`, as the shipped
+    /// `CooldownStore` renders it (`strikes`, `until_iso`, `last_hit_iso`,
+    /// `last_reason`, `clean_publishes_since_hit`).
+    ///
+    /// The live report's pacing deferral carries this record's `until_iso` as
+    /// its `resume_after` — the shipped `upload_to_platform` cooldown branch
+    /// builds `datetime.fromtimestamp(now + remaining_s).isoformat(timespec=
+    /// "seconds")`, which is the same instant the ledger stores.
+    #[must_use]
+    pub fn cooldown_record(&self, platform: &str) -> Option<&serde_json::Value> {
+        self.cooldowns.record(platform)
+    }
 }
 
 impl LimitsGate for DualLedgerGate {
@@ -120,6 +133,10 @@ impl LimitsGate for DualLedgerGate {
             until_ms: hit.until_ms,
             cooled_siblings: hit.cooled_siblings,
         });
+    }
+
+    fn cooldown_record(&self, platform: &str) -> Option<serde_json::Value> {
+        self.cooldowns.record(platform).cloned()
     }
 }
 

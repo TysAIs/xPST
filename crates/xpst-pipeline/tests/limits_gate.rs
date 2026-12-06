@@ -126,6 +126,21 @@ async fn the_ledger_cooldown_refuses_before_the_provider_is_called() {
             assert_eq!(refused.code, "COOLDOWN_ACTIVE");
             assert_eq!(refused.source, RefusalSource::Limits);
             assert_eq!(refused.retry_after_ms, Some(900_000));
+            // The shipped cooldown branch's own metadata: the document reports
+            // `deferred` with the ledger's instant, and the MCP document serves
+            // this object verbatim. `remaining_s` is the gate's wait, rounded the
+            // way Python rounds it.
+            assert_eq!(refused.metadata["deferred"], serde_json::json!(true));
+            assert_eq!(refused.metadata["cooldown"], serde_json::json!(true));
+            assert_eq!(refused.metadata["dry_run"], serde_json::json!(false));
+            assert_eq!(refused.metadata["remaining_s"], serde_json::json!(900.0));
+            assert!(
+                refused.metadata["resume_after"]
+                    .as_str()
+                    .is_some_and(|until| !until.is_empty()),
+                "the resume instant is the ledger's own: {:?}",
+                refused.metadata
+            );
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
@@ -185,6 +200,22 @@ async fn the_ledger_turns_a_too_soon_second_post_into_a_deferral() {
             assert!(
                 deferred.resume_after_ms > NOW + 1_000,
                 "the deferral names the instant the window opens"
+            );
+            // The shipped cooldown branch's own metadata, which the MCP document
+            // serves verbatim: `remaining_s` is the wait, rounded to one decimal.
+            assert_eq!(deferred.metadata["deferred"], serde_json::json!(true));
+            assert_eq!(deferred.metadata["cooldown"], serde_json::json!(true));
+            assert_eq!(deferred.metadata["dry_run"], serde_json::json!(false));
+            let remaining = deferred.metadata["remaining_s"]
+                .as_f64()
+                .expect("a remaining_s number");
+            assert!(remaining > 0.0, "{:?}", deferred.metadata);
+            assert!(
+                deferred.metadata["resume_after"]
+                    .as_str()
+                    .is_some_and(|until| !until.is_empty()),
+                "the resume instant is the ledger's own: {:?}",
+                deferred.metadata
             );
         }
         other => panic!("expected a deferral, got {other:?}"),

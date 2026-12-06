@@ -84,6 +84,13 @@ impl<T: BlueskyTransport> BlueskyPublisher<T> {
         &self.provider
     }
 
+    /// The provider's transport, for a test that wants to inspect what was
+    /// asked of the PDS (the seam tests count `createRecord` calls).
+    #[must_use]
+    pub fn transport(&self) -> &T {
+        self.provider.transport()
+    }
+
     /// The AT-URI a delivery identity would occupy.
     ///
     /// A function of the key alone, which is why reconcile needs no memory.
