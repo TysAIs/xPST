@@ -947,8 +947,12 @@ async fn a_missing_credential_is_one_failed_row_and_exit_three() {
             composition: Box::new(composition_for(&dir, &host, &env, &ctx)),
             report: Box::new(xpst_pipeline::pipeline::PlanReport::credential_failure(
                 "plan",
-                ["bluesky".to_owned()],
-                xpst_publish::live::NOT_CONFIGURED,
+                [(
+                    "bluesky".to_owned(),
+                    xpst_publish::live::NOT_CONFIGURED.to_owned(),
+                )],
+                "hello",
+                false,
             )),
             states: states.clone(),
             status: status.clone(),

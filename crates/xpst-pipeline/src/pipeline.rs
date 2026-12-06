@@ -30,6 +30,7 @@
 //! implementation is [`crate::journal::JournalSink`], over the same atomic,
 //! lock-guarded document primitive the state file uses.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use xpst_core::ingest::DestinationCapability;
@@ -153,6 +154,20 @@ pub struct PublishContext<'a> {
     /// per-run one. `None` keeps the single-account behaviour for a caller that
     /// publishes to one destination.
     pub account_for: Option<&'a dyn Fn(&str) -> String>,
+    /// The destinations whose adapter could not be built, and the sentence the
+    /// shipped uploader raises for each.
+    ///
+    /// A missing credential is **that destination's** failure: the shipped
+    /// engine builds one uploader per platform, the uploader raises
+    /// (`YOUTUBE_UPLOAD_ERROR: …`, `X_API_V2_NOT_CONFIGURED: …`), and the run
+    /// reports one failed row per affected destination while every other
+    /// destination still publishes. A single message stamped onto every row
+    /// would fail an X post with a YouTube sentence and never run it.
+    ///
+    /// A destination listed here is settled `Failed` (permanent, the uploader's
+    /// own metadata) without a provider call, and is not journalled as an
+    /// attempt: nothing was attempted.
+    pub build_failures: &'a BTreeMap<String, String>,
 }
 
 impl<'a> PublishContext<'a> {
@@ -243,30 +258,40 @@ impl PlanReport {
         }
     }
 
-    /// A report for a run whose adapter could not be built.
+    /// A report for a run whose adapters could not be built.
     ///
-    /// The shipped engine builds its uploader, the uploader raises
-    /// `BLUESKY_NOT_CONFIGURED`, and the upload service turns that into a
+    /// The shipped engine builds one uploader per platform, the uploader raises
+    /// (`BLUESKY_NOT_CONFIGURED`, `YOUTUBE_UPLOAD_ERROR: …`,
+    /// `X_API_V2_NOT_CONFIGURED: …`), and the upload service turns that into a
     /// failed `UploadResult` — so the run reports one failed row per destination
     /// the plan would have published to, and exits the auth family. The
     /// `attempted_this_run` flag is what makes the exit code decide on it.
+    ///
+    /// Each entry carries **its own** platform's sentence and code: a single
+    /// message stamped onto every row would fail an X post with a YouTube
+    /// sentence.
     #[must_use]
     pub fn credential_failure(
         plan_id: impl Into<String>,
-        platforms: impl IntoIterator<Item = String>,
-        message: &str,
+        platforms: impl IntoIterator<Item = (String, String)>,
+        caption: &str,
+        has_media: bool,
     ) -> Self {
         let entries = platforms
             .into_iter()
-            .map(|platform| {
+            .map(|(platform, message)| {
+                let code = credential_failure_code(&platform).to_owned();
+                let metadata = credential_failure_metadata(&platform, caption, has_media);
+                let declared_retryable = credential_failure_declares_retryable(&platform);
                 DestinationReport::from_outcome(
                     platform,
                     DestinationOutcome::Failed(FailedOutcome {
                         class: FailureClass::Permanent,
-                        code: "BLUESKY_NOT_CONFIGURED".to_owned(),
-                        detail: message.to_owned(),
+                        code,
+                        detail: message,
                         attempts: 0,
-                        metadata: serde_json::json!({"code": "auth"}),
+                        metadata,
+                        declared_retryable,
                     }),
                 )
             })
@@ -423,6 +448,7 @@ impl<'a> Pipeline<'a> {
             owner,
             mut state,
             account_for,
+            build_failures,
         } = context;
 
         // Preflight both blockers before anything is called: a live foreign
@@ -446,7 +472,12 @@ impl<'a> Pipeline<'a> {
                     });
                 }
             }
-            if record.intent().is_some() && self.publishers.get(record.platform()).is_none() {
+            // A destination whose adapter could not be built is settled as its
+            // own failure below, so it needs no publisher.
+            if record.intent().is_some()
+                && !build_failures.contains_key(record.platform())
+                && self.publishers.get(record.platform()).is_none()
+            {
                 return Err(PublishError::NoPublisher {
                     platform: record.platform().to_owned(),
                 });
@@ -460,6 +491,47 @@ impl<'a> Pipeline<'a> {
 
             if !plan.destinations()[index].needs_work(now_ms) {
                 report.outcome = plan.destinations()[index].outcome().cloned();
+                entries.push(report);
+                continue;
+            }
+
+            // ── The uploader's own build failure, per destination. ──
+            //
+            // The shipped engine builds one uploader per platform; a missing
+            // credential makes THAT uploader raise, and the run reports one
+            // failed row for it while every other destination still publishes.
+            // Settling it here (before the gate, before any provider call) is
+            // what keeps one destination's credential from failing the others.
+            if let Some(message) = build_failures.get(&platform) {
+                let (caption, has_media) = plan.destinations()[index]
+                    .intent()
+                    .map_or(("", false), |intent| {
+                        (intent.caption.as_str(), !intent.media.is_empty())
+                    });
+                plan.settle(
+                    index,
+                    DestinationOutcome::Failed(FailedOutcome {
+                        class: FailureClass::Permanent,
+                        code: credential_failure_code(&platform).to_owned(),
+                        detail: message.clone(),
+                        attempts: plan.attempts(index),
+                        // The shipped uploader's own metadata for a missing
+                        // credential, which the MCP document serves verbatim.
+                        metadata: credential_failure_metadata(&platform, caption, has_media),
+                        // Whether the shipped uploader DECLARED a retryability
+                        // class for a missing credential is per provider:
+                        // Bluesky's `_failure(..., code="auth")` sets
+                        // `retryable=False` (so the row carries both keys), while
+                        // YouTube's `YOUTUBE_UPLOAD_ERROR` and X's
+                        // `X_API_V2_NOT_CONFIGURED` leave it unset (so the row
+                        // carries neither).
+                        declared_retryable: credential_failure_declares_retryable(&platform),
+                    }),
+                );
+                plan.release(&platform, owner);
+                report.outcome = plan.destinations()[index].outcome().cloned();
+                report.attempted_this_run = true;
+                write_state(&mut state, plan, index, now_ms, &mut report);
                 entries.push(report);
                 continue;
             }
@@ -539,6 +611,9 @@ impl<'a> Pipeline<'a> {
                             code: "RECONCILE_UNKNOWN".to_owned(),
                             detail,
                             attempt: attempt_no,
+                            // The read-back answered, not the uploader: there is
+                            // no uploader metadata to carry.
+                            metadata: serde_json::Map::new(),
                         }),
                     );
                     return Ok(());
@@ -667,6 +742,7 @@ impl<'a> Pipeline<'a> {
                     url,
                     cid,
                     handle,
+                    metadata,
                 } => {
                     plan.settle(
                         index,
@@ -676,15 +752,22 @@ impl<'a> Pipeline<'a> {
                             evidence: PublishEvidence::Provider,
                             cid,
                             handle,
+                            metadata,
                         }),
                     );
                     plan.release(&platform, run.owner);
                     return Ok(());
                 }
-                ProviderOutcome::Duplicate { existing_post_id } => {
+                ProviderOutcome::Duplicate {
+                    existing_post_id,
+                    detail,
+                } => {
                     plan.settle(
                         index,
-                        DestinationOutcome::SkippedDuplicate(DuplicateOutcome { existing_post_id }),
+                        DestinationOutcome::SkippedDuplicate(DuplicateOutcome {
+                            existing_post_id,
+                            detail,
+                        }),
                     );
                     plan.release(&platform, run.owner);
                     return Ok(());
@@ -745,7 +828,11 @@ impl<'a> Pipeline<'a> {
                     plan.release(&platform, run.owner);
                     return Ok(());
                 }
-                ProviderOutcome::Unknown { detail, code } => {
+                ProviderOutcome::Unknown {
+                    detail,
+                    code,
+                    metadata,
+                } => {
                     // Possibly published. Keep the lease and make a retry go
                     // through reconcile first.
                     //
@@ -760,6 +847,7 @@ impl<'a> Pipeline<'a> {
                             code: code.unwrap_or_else(|| "PROVIDER_OUTCOME_UNKNOWN".to_owned()),
                             detail,
                             attempt: attempt_no,
+                            metadata,
                         }),
                     );
                     return Ok(());
@@ -769,6 +857,7 @@ impl<'a> Pipeline<'a> {
                     code,
                     detail,
                     metadata,
+                    declared_retryable,
                 } => {
                     let retry = report.attempts_this_run < self.budget.max_attempts()
                         && class == crate::outcome::FailureClass::Retryable;
@@ -785,6 +874,7 @@ impl<'a> Pipeline<'a> {
                             detail,
                             attempts,
                             metadata,
+                            declared_retryable,
                         }),
                     );
                     plan.release(&platform, run.owner);
@@ -801,6 +891,61 @@ struct Run<'a> {
     now_ms: i64,
     account: &'a str,
     owner: &'a str,
+}
+
+/// The stable code a destination's missing-credential failure carries.
+///
+/// The shipped uploader's own code, so a caller that branches on it (and the
+/// exit-code family, which reads the detail text) sees the same fact Python
+/// reports. A destination with no known code falls back to the generic one.
+#[must_use]
+pub fn credential_failure_code(platform: &str) -> &'static str {
+    match crate::intent::normalize_platform(platform).as_str() {
+        "bluesky" => "BLUESKY_NOT_CONFIGURED",
+        "youtube" => "YOUTUBE_AUTH_EXPIRED",
+        "x" => "X_API_V2_NOT_CONFIGURED",
+        _ => "DESTINATION_NOT_CONFIGURED",
+    }
+}
+
+/// Whether the shipped uploader declares a retryability class for a missing
+/// credential.
+///
+/// `_result_to_dict` emits `retryable`/`terminal` only when
+/// `UploadResult.retryable is not None`, and the shipped uploaders disagree:
+/// Bluesky's `_failure(..., code="auth")` sets `retryable=False`, while
+/// YouTube's `YOUTUBE_UPLOAD_ERROR` and X's `X_API_V2_NOT_CONFIGURED` leave it
+/// unset. The document differs, so the fact is recorded per provider.
+#[must_use]
+pub fn credential_failure_declares_retryable(platform: &str) -> bool {
+    crate::intent::normalize_platform(platform) == "bluesky"
+}
+
+/// The uploader's own metadata for a missing credential.
+///
+/// The shipped `UploadResult.metadata` for a missing credential depends on HOW
+/// the uploader failed, and the MCP document serves it verbatim:
+///
+/// * **Bluesky** raises from `_create_session`, so the upload service's
+///   `except` branch builds a fresh result and stamps `{"code": "auth"}`.
+/// * **YouTube** returns a failed result from `upload`, so the media path's
+///   `upload_result.metadata["caption_sent"] = caption` runs on it — the row
+///   carries the copy it was handed, not an auth code.
+/// * **X** returns a failed result from `_post_text_api_v2`; the text path does
+///   not stamp `caption_sent`, so the row carries `{}`. Its media path does
+///   stamp it, so a video post carries `{"caption_sent": …}`.
+#[must_use]
+pub fn credential_failure_metadata(
+    platform: &str,
+    caption: &str,
+    has_media: bool,
+) -> serde_json::Value {
+    match crate::intent::normalize_platform(platform).as_str() {
+        "bluesky" => serde_json::json!({"code": "auth"}),
+        "youtube" => serde_json::json!({"caption_sent": caption}),
+        "x" if has_media => serde_json::json!({"caption_sent": caption}),
+        _ => serde_json::Value::Object(serde_json::Map::new()),
+    }
 }
 
 fn write_state(

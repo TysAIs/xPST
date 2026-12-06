@@ -24,6 +24,10 @@ use xpst_pipeline::{
     StateWriteError,
 };
 
+/// No destination in these tests has a missing credential.
+static NO_BUILD_FAILURES: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+    std::sync::LazyLock::new(std::collections::BTreeMap::new);
+
 const NOW: i64 = 1_700_000_000_000;
 const OWNER: &str = "run-owner";
 
@@ -167,6 +171,7 @@ async fn full_success_publishes_after_the_gate_and_records_before_the_state_writ
                 owner: OWNER,
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -224,6 +229,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -256,6 +262,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -278,6 +285,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -295,6 +303,7 @@ async fn a_dedup_no_op_is_skipped_duplicate_and_never_counted_as_posted() {
     let mut gate = FakeGate::new(log);
     let alpha = FakePublisher::scripted("alpha").then(ProviderOutcome::Duplicate {
         existing_post_id: Some("old-post-1".to_owned()),
+        detail: None,
     });
     let publishers = PublisherSet::new().with(&alpha);
     let mut pipeline = Pipeline::new(&mut gate, publishers);
@@ -309,6 +318,7 @@ async fn a_dedup_no_op_is_skipped_duplicate_and_never_counted_as_posted() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -333,6 +343,7 @@ async fn a_duplicate_beside_a_post_does_not_inflate_the_post_count() {
     let alpha = FakePublisher::publishing("alpha");
     let beta = FakePublisher::scripted("beta").then(ProviderOutcome::Duplicate {
         existing_post_id: None,
+        detail: None,
     });
     let publishers = PublisherSet::new().with(&alpha).with(&beta);
     let mut pipeline = Pipeline::new(&mut gate, publishers);
@@ -347,6 +358,7 @@ async fn a_duplicate_beside_a_post_does_not_inflate_the_post_count() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -385,6 +397,7 @@ async fn a_limits_refusal_short_circuits_the_provider() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -442,6 +455,7 @@ async fn a_plan_refusal_is_reported_and_never_attempted() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -475,6 +489,7 @@ async fn a_plan_refusal_is_reported_and_never_attempted() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -497,6 +512,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
             url: None,
             cid: None,
             handle: None,
+            metadata: serde_json::Map::new(),
         })
         .reconcile_once(ReconcileOutcome::unknown("the read-back timed out"))
         .reconcile_once(ReconcileOutcome::Absent);
@@ -513,6 +529,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -539,6 +556,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -561,6 +579,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -595,6 +614,7 @@ async fn a_reconcile_that_finds_the_post_publishes_from_evidence_without_a_secon
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -609,6 +629,7 @@ async fn a_reconcile_that_finds_the_post_publishes_from_evidence_without_a_secon
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -651,6 +672,7 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
             url: None,
             cid: None,
             handle: None,
+            metadata: serde_json::Map::new(),
         });
     let publishers = PublisherSet::new().with(&alpha).with(&beta).with(&gamma);
     let mut pipeline = Pipeline::new(&mut gate, publishers).with_budget(RetryBudget::new(1));
@@ -669,6 +691,7 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -689,6 +712,7 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -737,6 +761,7 @@ async fn retryable_failures_stop_at_the_retry_budget() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -779,6 +804,7 @@ async fn a_rate_limit_defers_and_tells_the_gate() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -822,6 +848,7 @@ async fn a_destination_leased_by_another_owner_is_refused_not_stolen() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -861,6 +888,7 @@ async fn a_plan_that_needs_an_unregistered_publisher_fails_before_anything_is_ca
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -898,6 +926,7 @@ async fn a_failed_state_write_is_reported_without_rewriting_the_outcome() {
                 owner: OWNER,
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -1010,6 +1039,7 @@ async fn the_route_planner_confirms_and_publishes_a_text_post_end_to_end() {
                 owner: OWNER,
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await

@@ -186,6 +186,7 @@ mod tests {
                     owner: "test",
                     state: Some(&mut sink),
                     account_for: None,
+                    build_failures: &std::collections::BTreeMap::new(),
                 },
             )
             .await

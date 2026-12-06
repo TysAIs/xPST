@@ -131,6 +131,16 @@ pub struct PublishedOutcome {
     /// The shipped engine's `results.<p>.metadata.handle` carries it, and the
     /// permalink is built from it. `None` when the destination did not report one.
     pub handle: Option<String>,
+    /// The uploader's own machine metadata for a publish, when it reported any.
+    ///
+    /// The MCP document serves `asdict(UploadResult).metadata` verbatim, and the
+    /// shipped uploaders fill it differently per provider: Bluesky reports
+    /// `{cid, content_type, handle, images, rkey}`, YouTube reports the title,
+    /// tags and mode it sent, X reports the text length and auth mode. A
+    /// report-time guess cannot reproduce that, so the adapter records what its
+    /// uploader reported and the document serves it. Empty when the adapter
+    /// reported none (a read-back, which only proves the record exists).
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The content is already live at this destination; nothing was posted.
@@ -138,6 +148,12 @@ pub struct PublishedOutcome {
 pub struct DuplicateOutcome {
     /// The id of the post that already exists, when the destination named one.
     pub existing_post_id: Option<String>,
+    /// The uploader's own sentence for the duplicate, when it has one.
+    ///
+    /// The shipped document reports it as the row's `error` (X's
+    /// `X_DUPLICATE_TEXT: …`), so a surface that dropped it would serve a
+    /// different document for the same fact.
+    pub detail: Option<String>,
 }
 
 /// Waiting, retryable after `resume_after_ms`. Not a failure.
@@ -205,6 +221,15 @@ pub struct FailedOutcome {
     /// `results.<p>.metadata`, so it is a field of the outcome rather than a
     /// report-time guess.
     pub metadata: serde_json::Value,
+    /// Whether the uploader DECLARED a retryability class.
+    ///
+    /// `_result_to_dict` emits `retryable`/`terminal` only when
+    /// `UploadResult.retryable is not None`, and the shipped uploaders leave it
+    /// `None` for most failures (a quota 403, a missing credential, a generic
+    /// upload error). The pipeline's [`FailureClass`] is always known, so this
+    /// records whether the uploader said so — a row that always carries
+    /// `retryable: false` is a different document from the shipped one.
+    pub declared_retryable: bool,
 }
 
 /// An attempt whose result is unknown: it may have landed.
@@ -218,6 +243,10 @@ pub struct UnconfirmedOutcome {
     pub detail: String,
     /// The attempt number that is unresolved (1-based, across runs).
     pub attempt: u32,
+    /// The uploader's own machine metadata for the attempt, when it reported
+    /// any. The MCP document serves `results.<p>.metadata` verbatim, and an
+    /// unconfirmed attempt is still an `UploadResult` the shipped engine built.
+    pub metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What happened at one destination.
@@ -438,12 +467,14 @@ mod tests {
             evidence: PublishEvidence::Provider,
             cid: None,
             handle: None,
+            metadata: serde_json::Map::new(),
         })
     }
 
     fn duplicate() -> DestinationOutcome {
         DestinationOutcome::SkippedDuplicate(DuplicateOutcome {
             existing_post_id: None,
+            detail: None,
         })
     }
 
@@ -474,6 +505,7 @@ mod tests {
             detail: String::new(),
             attempts: 1,
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         })
     }
 
@@ -482,6 +514,7 @@ mod tests {
             code: "CODE".to_owned(),
             detail: String::new(),
             attempt: 1,
+            metadata: serde_json::Map::new(),
         })
     }
 

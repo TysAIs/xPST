@@ -32,6 +32,10 @@ yup-oauth2 = { version = "12", default-features = false, features = ["hyper-rust
 # Only for `Sleeper`: the driver never blocks a worker thread.
 tokio = { version = "1", features = ["time"] }
 hyper-util = { version = "0.1", features = ["client-legacy"] }
+# The refreshing token source's concrete connector type (`GoogleTokenSourceLive`).
+# Same versions `yup-oauth2`'s `hyper-rustls` feature resolves, so this adds no
+# new dependency tree — it only names the type the crate already builds.
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "native-tokio", "tls12"] }
 
 # MSRV guard, not a code dependency. The workspace promises rust-version 1.89
 # (`Cargo.toml`, `[workspace.package]`; see docs/technical/security-advisories.md

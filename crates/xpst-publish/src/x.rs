@@ -42,8 +42,8 @@ use xpst_pipeline::intent::{DeliveryKey, DestinationIntent};
 use xpst_pipeline::outcome::FailureClass;
 use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOutcome};
 use xpst_provider_x::{
-    Body, Credentials, Endpoints, Media, Method, PublishRequest, Request, Response, Transport,
-    TransportError, XError, XPublisher,
+    Credentials, Endpoints, Media, PublishRequest, Request, Response, Transport, TransportError,
+    XError, XPublisher,
 };
 
 /// The platform id this adapter publishes to.
@@ -62,8 +62,26 @@ pub const SESSION_EXPIRED: &str = "X_SESSION_EXPIRED: Run 'xpst auth x'";
 pub const RATE_LIMITED: &str = "X_RATE_LIMITED: Too many requests, try again later";
 
 /// The sentence the shipped uploader raises when X already has the text.
+///
+/// `XUploader._text_failure` maps a `duplicate` error to this sentence, and the
+/// shipped document reports it as the row's `error` — so the adapter carries it
+/// on the duplicate outcome's detail channel and the report serves it.
 pub const DUPLICATE_TEXT: &str = "X_DUPLICATE_TEXT: X already has a post with this exact text, so \
                                   nothing new was published.";
+
+/// The sentence the shipped uploader raises for a text post that failed.
+///
+/// `upload_service.upload_text_to_platform` wraps whatever the uploader raised
+/// in `Text post failed: {truncate_error(str(e))}`, and the shipped document
+/// reports that wrapped sentence. Reproduced verbatim so the document matches.
+pub const TEXT_POST_FAILED: &str = "Text post failed: ";
+
+/// The sentence the shipped uploader raises for a caption past X's limit.
+///
+/// `XUploader._text_limit_violation` (the media path) spells the code
+/// `X_CAPTION_TOO_LONG`; the text path's `_text_limit_violation` spells it
+/// `X_TEXT_TOO_LONG`. Both are the uploader's own words, so both are here.
+pub const CAPTION_TOO_LONG: &str = "X_CAPTION_TOO_LONG";
 
 /// The X destination, as the pipeline sees it.
 ///
@@ -80,6 +98,14 @@ pub struct XPublisherAdapter<F> {
     transport: std::sync::Arc<F>,
     credentials: Credentials,
     endpoints: Endpoints,
+    /// The account handle this adapter publishes as (`accounts.x.username`).
+    ///
+    /// The client's cross-account duplicate ledger is keyed by account, and the
+    /// shipped engine charges a publish to the configured handle. The intent
+    /// carries only the platform id, so the handle is supplied at construction —
+    /// recording every X publish under the literal `"x"` would make the ledger
+    /// unable to tell two accounts apart.
+    account: String,
 }
 
 impl<F: Clone> Clone for XPublisherAdapter<F> {
@@ -88,6 +114,7 @@ impl<F: Clone> Clone for XPublisherAdapter<F> {
             transport: std::sync::Arc::clone(&self.transport),
             credentials: self.credentials.clone(),
             endpoints: self.endpoints.clone(),
+            account: self.account.clone(),
         }
     }
 }
@@ -100,7 +127,15 @@ impl<F> XPublisherAdapter<F> {
             transport: std::sync::Arc::new(transport),
             credentials,
             endpoints: Endpoints::default(),
+            account: PLATFORM.to_owned(),
         }
+    }
+
+    /// Publish as `account` (the configured handle), for the duplicate ledger.
+    #[must_use]
+    pub fn with_account(mut self, account: impl Into<String>) -> Self {
+        self.account = account.into();
+        self
     }
 
     /// Point the client at another host pair (a test's fake, or a proxy).
@@ -108,6 +143,12 @@ impl<F> XPublisherAdapter<F> {
     pub fn with_endpoints(mut self, endpoints: Endpoints) -> Self {
         self.endpoints = endpoints;
         self
+    }
+
+    /// The account handle this adapter publishes as.
+    #[must_use]
+    pub fn account(&self) -> &str {
+        &self.account
     }
 
     /// The credentials this adapter signs with.
@@ -122,7 +163,19 @@ impl<F> XPublisherAdapter<F> {
 /// The shipped uploader's own sentences are reproduced where it has one
 /// (`X_RATE_LIMITED`, `X_SESSION_EXPIRED`, `X_DUPLICATE_TEXT`), because the
 /// document a surface serves carries them and a caller branches on the code.
-fn outcome_for(error: XError) -> ProviderOutcome {
+///
+/// `text_post` says which shipped path produced the answer: the text path wraps
+/// every failure in `Text post failed: …` (`upload_text_to_platform`), the media
+/// path does not. The two are different documents for the same fault, so the
+/// wrapper is applied here rather than guessed at report time.
+fn outcome_for(error: XError, text_post: bool) -> ProviderOutcome {
+    let wrap = |detail: String| -> String {
+        if text_post {
+            xpst_core::errors::truncate_error(&format!("{TEXT_POST_FAILED}{detail}"))
+        } else {
+            xpst_core::errors::truncate_error(&detail)
+        }
+    };
     match error {
         XError::RateLimited {
             reset_at,
@@ -146,57 +199,72 @@ fn outcome_for(error: XError) -> ProviderOutcome {
                 retry_after_ms,
                 // The shipped sentence, with X's own detail appended so the
                 // reset instant is not lost.
-                detail: xpst_core::errors::truncate_error(&format!("{RATE_LIMITED} ({detail})")),
+                detail: wrap(format!("{RATE_LIMITED} ({detail})")),
                 metadata,
             }
         }
         XError::NeedsReauth { detail } => ProviderOutcome::Failed {
             class: FailureClass::Permanent,
             code: "X_NEEDS_REAUTH".to_owned(),
-            detail: xpst_core::errors::truncate_error(&format!("{SESSION_EXPIRED} ({detail})")),
+            detail: wrap(format!("{SESSION_EXPIRED} ({detail})")),
             metadata: serde_json::json!({"code": "auth"}),
+            // The shipped `X_SESSION_EXPIRED` result declares `retryable=False`.
+            declared_retryable: true,
         },
         // X refused the post because the same content already exists. Nothing
         // new was published, so reporting success would be a lie — but the
         // pipeline's `Duplicate` carries no detail field, and the shipped
         // document reports the uploader's sentence as the row's `error`. The
-        // sentence is therefore carried on the outcome's own detail channel by
-        // the caller (see `publish`), and this arm names the fact.
+        // sentence is therefore carried on the outcome's own detail channel and
+        // the report serves it.
         XError::DuplicatePost { detail } => {
             let _ = detail;
             ProviderOutcome::Duplicate {
                 existing_post_id: None,
+                detail: Some(wrap(DUPLICATE_TEXT.to_owned())),
             }
         }
         XError::TextTooLong { measured, limit } => ProviderOutcome::Refused {
-            code: "X_TEXT_TOO_LONG".to_owned(),
-            detail: format!(
-                "X_TEXT_TOO_LONG: {measured} characters exceeds the {limit}-character limit for \
-                 x; xPST will not truncate it. Shorten the caption, or give x its own with \
-                 --caption-for x='…' (MCP: overrides)."
-            ),
+            code: if text_post {
+                "X_TEXT_TOO_LONG".to_owned()
+            } else {
+                CAPTION_TOO_LONG.to_owned()
+            },
+            detail: if text_post {
+                format!(
+                    "X_TEXT_TOO_LONG: {measured} characters exceeds the {limit}-character limit \
+                     for x; xPST will not truncate a post. Shorten the text."
+                )
+            } else {
+                format!(
+                    "X_CAPTION_TOO_LONG: {measured} characters exceeds the {limit}-character \
+                     limit for x; xPST will not truncate it. Shorten the caption, or give x its \
+                     own with --caption-for x='…' (MCP: overrides)."
+                )
+            },
         },
         XError::TextEmpty => ProviderOutcome::Refused {
             code: "X_TEXT_EMPTY".to_owned(),
-            detail: "a text post cannot be empty".to_owned(),
+            detail: "X_TEXT_EMPTY: a text post cannot be empty.".to_owned(),
         },
         XError::Transport { detail } => {
             // A transport failure is the one case where the request may have
             // been written and the answer lost: X mints the id, so a retry can
             // duplicate. It is `Unknown`, never `Failed`.
             ProviderOutcome::Unknown {
-                detail: xpst_core::errors::truncate_error(&format!(
+                detail: wrap(format!(
                     "no response arrived for the publish ({detail}); the post may have been \
                      created. The outcome is unconfirmed: read the account back before retrying, \
                      because a blind retry can publish a second post."
                 )),
                 code: Some("X_PUBLISH_UNCONFIRMED".to_owned()),
+                metadata: serde_json::Map::new(),
             }
         }
         other => {
             let code = other.code().to_owned();
             let retryable = other.retryable();
-            let detail = xpst_core::errors::truncate_error(&other.to_string());
+            let detail = wrap(other.to_string());
             ProviderOutcome::Failed {
                 class: if retryable {
                     FailureClass::Retryable
@@ -206,6 +274,9 @@ fn outcome_for(error: XError) -> ProviderOutcome {
                 code,
                 detail,
                 metadata: serde_json::json!({"code": other.code()}),
+                // The shipped `X_POST_TEXT_ERROR` result declares no
+                // retryability, so the row carries neither key.
+                declared_retryable: false,
             }
         }
     }
@@ -223,16 +294,6 @@ fn request_for(intent: &DestinationIntent, account: &str) -> PublishRequest {
             .with_asset_key(intent.key.as_str());
     }
     request
-}
-
-/// The account a publish is charged to, from the intent's platform.
-///
-/// The pipeline passes the account through `PublishContext`; the adapter has no
-/// config of its own, so the intent's platform is the only stable key it can
-/// use. The caller's `account_for` closure is what actually names the handle;
-/// this is the fallback the client records in its duplicate ledger.
-fn account_for(intent: &DestinationIntent) -> String {
-    intent.platform.clone()
 }
 
 #[async_trait]
@@ -273,7 +334,13 @@ where
         // the await.
         let credentials = self.credentials.clone();
         let endpoints = self.endpoints.clone();
-        let request = request_for(intent, &account_for(intent));
+        let request = request_for(intent, &self.account);
+        // The shipped text path (`upload_text_to_platform`) wraps every failure
+        // in `Text post failed: …`; the media path does not. The two are
+        // different documents for the same fault, so the adapter records which
+        // one produced the answer.
+        let text_post = intent.media.is_empty();
+        let text_length = intent.caption.chars().count();
         let build = std::sync::Arc::clone(&self.transport);
         let result = tokio::task::spawn_blocking(move || {
             // The client is built HERE, on the blocking pool: `reqwest::blocking`
@@ -287,13 +354,33 @@ where
         .await;
 
         match result {
-            Ok(Ok(published)) => ProviderOutcome::Published {
-                post_id: published.post_id,
-                url: Some(published.url),
-                cid: None,
-                handle: None,
-            },
-            Ok(Err(error)) => outcome_for(error),
+            Ok(Ok(published)) => {
+                // The shipped `UploadResult.metadata` for a publish, which the
+                // MCP document serves verbatim: the text path reports
+                // `{text_length, content_type, auth_mode}`, the media path
+                // `{caption_length, media_id, auth_mode}`.
+                let mut metadata = serde_json::Map::new();
+                if text_post {
+                    metadata.insert("text_length".to_owned(), serde_json::json!(text_length));
+                    metadata.insert("content_type".to_owned(), serde_json::json!("text"));
+                } else {
+                    // The shipped media path reports `{caption_length, media_id,
+                    // auth_mode}`. The media id is minted by X's INIT and the
+                    // client does not surface it, so it is not fabricated here:
+                    // the two fields this engine can prove are served, and the
+                    // ledger records the missing one.
+                    metadata.insert("caption_length".to_owned(), serde_json::json!(text_length));
+                }
+                metadata.insert("auth_mode".to_owned(), serde_json::json!("api_v2"));
+                ProviderOutcome::Published {
+                    post_id: published.post_id,
+                    url: Some(published.url),
+                    cid: None,
+                    handle: None,
+                    metadata,
+                }
+            }
+            Ok(Err(error)) => outcome_for(error, text_post),
             // The blocking task itself died (a panic in the transport). The
             // request may have been written, so this is unconfirmed, not failed.
             Err(error) => ProviderOutcome::Unknown {
@@ -302,6 +389,7 @@ where
                      have been created, so the outcome is unconfirmed"
                 )),
                 code: Some("X_PUBLISH_UNCONFIRMED".to_owned()),
+                metadata: serde_json::Map::new(),
             },
         }
     }
@@ -335,7 +423,10 @@ pub enum AdapterError {
 /// from `accounts.x` (`api_key`, `api_secret`, `access_token`,
 /// `access_token_secret`). Nothing here dials: the transport is built on the
 /// first publish, inside the blocking task.
-pub fn live_publisher(credentials: Credentials) -> Result<LivePublisher, AdapterError> {
+pub fn live_publisher(
+    credentials: Credentials,
+    account: &str,
+) -> Result<LivePublisher, AdapterError> {
     if !credentials.is_complete() {
         return Err(AdapterError::Credential(NOT_CONFIGURED.to_owned()));
     }
@@ -343,7 +434,8 @@ pub fn live_publisher(credentials: Credentials) -> Result<LivePublisher, Adapter
     // `Box<dyn DestinationPublisher>` needs a concrete type) and the client is
     // built **inside** the blocking task — `reqwest::blocking::Client` must not
     // be constructed on a runtime thread.
-    Ok(XPublisherAdapter::new(live_transport, credentials))
+    let adapter: LivePublisher = XPublisherAdapter::new(live_transport, credentials);
+    Ok(adapter.with_account(account))
 }
 
 /// The production transport factory: one blocking HTTP client per call.
@@ -379,12 +471,6 @@ pub struct ScriptedTransport {
 }
 
 impl ScriptedTransport {
-    /// An empty script: every call fails.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Answer from `steps`, in order.
     #[must_use]
     pub fn scripted(steps: Vec<Result<Response, TransportError>>) -> Self {
@@ -497,20 +583,4 @@ pub fn tweet_created(post_id: &str) -> Response {
 pub fn rate_limited(retry_after_seconds: u64) -> Response {
     Response::new(429, "Too Many Requests")
         .with_header("retry-after", retry_after_seconds.to_string())
-}
-
-/// The body of a `POST /2/tweets` request, for a test that asserts what was
-/// sent.
-#[must_use]
-pub fn tweet_body(request: &Request) -> Option<serde_json::Value> {
-    match &request.body {
-        Body::Json(bytes) => serde_json::from_slice(bytes).ok(),
-        _ => None,
-    }
-}
-
-/// Whether a request is the create-post call.
-#[must_use]
-pub fn is_create_post(request: &Request) -> bool {
-    request.method == Method::Post && request.url.ends_with("/tweets")
 }

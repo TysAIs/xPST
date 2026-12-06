@@ -506,8 +506,16 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // once per destination here (it is cheap: it reads a credential and builds a
     // client), and the answers are kept so the pipeline is handed exactly the
     // adapters this run will use.
+    //
+    // A destination this engine can publish to whose adapter could not be built
+    // (a missing credential) is **that destination's** failure, not a preflight
+    // refusal and not a failure of the others: the shipped engine builds one
+    // uploader per platform, the uploader raises, and the run reports one failed
+    // row per affected destination while every other destination still
+    // publishes. The sentence is recorded per platform and handed to the
+    // pipeline, which settles only that destination.
     let mut built: Vec<Box<dyn xpst_pipeline::provider::DestinationPublisher>> = Vec::new();
-    let mut build_failure: Option<String> = None;
+    let mut build_failures: BTreeMap<String, String> = BTreeMap::new();
     let unsupported: Vec<String> = confirmed
         .destinations()
         .iter()
@@ -523,16 +531,12 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                     false
                 }
                 None => {
-                    // A destination this engine can publish to whose adapter
-                    // could not be built (a missing credential) is the
-                    // uploader's own failure, not a preflight refusal: the
-                    // shipped engine builds its uploader, the uploader raises,
-                    // and the run reports one failed row and exits 3.
-                    build_failure.get_or_insert_with(|| {
+                    build_failures.insert(
+                        platform.clone(),
                         credential_message(platform).unwrap_or_else(|| {
                             format!("{platform}: no credential is stored for this account")
-                        })
-                    });
+                        }),
+                    );
                     false
                 }
             }
@@ -571,16 +575,30 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // A credential problem is the uploader's own failure, reported per
     // destination, not a preflight refusal: the shipped engine builds its
     // uploader, the uploader raises, and the run reports one failed row and
-    // exits 3.
-    if let Some(message) = build_failure {
+    // exits 3. The pipeline settles only the destinations whose adapter could
+    // not be built; every other destination publishes normally.
+    if !build_failures.is_empty() && built.is_empty() {
+        // Nothing at all could be built: there is no pipeline to run, so the
+        // report is assembled directly (the same rows the pipeline would have
+        // settled, in the same order).
+        let report = credential_failure_report(
+            &confirmed,
+            &build_failures,
+            &request.body,
+            !request.media_paths.is_empty(),
+        );
+        // The shipped engine records the copy each destination was handed
+        // BEFORE the uploader runs, so a destination whose uploader then failed
+        // still carries it.
+        let captions = attempted_captions(&confirmed, &report, &composition.detected_content_type);
         return LiveOutcome::Published {
             composition: Box::new(composition),
-            report: Box::new(credential_failure_report(&confirmed, &message)),
-            states: credential_failure_states(&confirmed, &message),
+            report: Box::new(report),
+            states: credential_failure_states(&confirmed, &build_failures),
             status: "failed".to_owned(),
             video_id,
             caption: request.body.clone(),
-            captions: BTreeMap::new(),
+            captions,
             rate_limits: Vec::new(),
             cooldown_write_error: None,
             now_ms: context.now_ms,
@@ -630,6 +648,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                 owner: context.owner,
                 state: Some(&mut composite),
                 account_for: Some(context.account),
+                build_failures: &build_failures,
             },
         )
         .await;
@@ -641,6 +660,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
 
     let states = destination_states(&report, &composition, &gate, context.now_ms);
     let status = outcome_state(&states);
+    let captions = attempted_captions(&confirmed, &report, &composition.detected_content_type);
     LiveOutcome::Published {
         composition: Box::new(composition),
         report: Box::new(report),
@@ -648,7 +668,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         status,
         video_id,
         caption: request.body.clone(),
-        captions: sent_captions(&confirmed),
+        captions,
         rate_limits: gate.recorded().to_vec(),
         cooldown_write_error: gate.cooldown_write_error().map(str::to_owned),
         now_ms: context.now_ms,
@@ -1053,6 +1073,104 @@ pub fn sent_captions(confirmed: &ConfirmedPlan) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Build the live adapter for one destination, from the credential sources the
+/// shipped engine reads.
+///
+/// This is the ONE factory both live surfaces use, so the CLI and the MCP tool
+/// cannot drift apart about which credential a destination needs:
+///
+/// * **Bluesky** — the handle (the encrypted store's `bluesky_identifier`, else
+///   `accounts.bluesky.identifier`) and the app password.
+/// * **YouTube** — the `google.oauth2.credentials` document the credential store
+///   holds (`youtube_token`, the same entry `connect` writes), **refreshed** by
+///   `yup-oauth2` when the access token has expired, exactly as the shipped
+///   uploader refreshes it before uploading.
+/// * **X** — the OAuth 1.0a quartet from `accounts.x` (`api_key`, `api_secret`,
+///   `access_token`, `access_token_secret`), which is what the shipped `api_v2`
+///   path reads.
+///
+/// `None` means "this destination's credential is missing": the composition root
+/// turns that into the uploader's own sentence (`BLUESKY_NOT_CONFIGURED`,
+/// `YOUTUBE_UPLOAD_ERROR: …`, `X_API_V2_NOT_CONFIGURED`) for **that**
+/// destination, so the document and the exit code match the shipped engine and
+/// the other destinations still publish.
+pub fn build_live_adapter(
+    view: &xpst_surface::config_view::ConfigView,
+    config_dir: &Path,
+    platform: &str,
+) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+    let store = xpst_auth::credentials::CredentialStore::new(config_dir);
+    match platform {
+        "bluesky" => {
+            let service = view.python_text("bluesky", "service");
+            let identifier = {
+                let from_store = store.retrieve("bluesky_identifier").unwrap_or_default();
+                if from_store.trim().is_empty() {
+                    view.python_text("bluesky", "identifier")
+                } else {
+                    from_store
+                }
+            };
+            let app_password = store.retrieve("bluesky_app_password").unwrap_or_default();
+            crate::bluesky::live_publisher(&service, &identifier, &app_password)
+                .ok()
+                .map(|publisher| {
+                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+                })
+        }
+        "youtube" => {
+            let document = youtube_token_document(view, &store)?;
+            crate::youtube::live_publisher_refreshing(&document).ok()
+        }
+        "x" => {
+            let credentials = xpst_provider_x::Credentials::new(
+                view.python_text("x", "api_key"),
+                view.python_text("x", "api_secret"),
+                view.python_text("x", "access_token"),
+                view.python_text("x", "access_token_secret"),
+            );
+            let account = view.python_text("x", "username");
+            let account = if account.trim().is_empty() {
+                "default".to_owned()
+            } else {
+                account
+            };
+            crate::x::live_publisher(credentials, &account)
+                .ok()
+                .map(|publisher| {
+                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+                })
+        }
+        _ => None,
+    }
+}
+
+/// The `google.oauth2.credentials` document the credential store holds.
+///
+/// `connect` writes `youtube_token` (the JSON) into the encrypted store and
+/// `youtube_token.json` beside it; the document's `token` is the bearer and its
+/// `refresh_token`/`client_id`/`client_secret` are what a refresh needs. An
+/// absent or unreadable document is `None`, which the factory reports as
+/// `YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. …`.
+#[must_use]
+pub fn youtube_token_document(
+    view: &xpst_surface::config_view::ConfigView,
+    store: &xpst_auth::credentials::CredentialStore,
+) -> Option<serde_json::Value> {
+    store.retrieve_json("youtube_token").or_else(|| {
+        let path = view.python_text("youtube", "token_file");
+        let path = if path.trim().is_empty() {
+            "~/.xpst/credentials/youtube_token.json".to_owned()
+        } else {
+            path
+        };
+        let path = xpst_config::expand_home(&path);
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+    })
+}
+
 /// The sentence the shipped uploader raises when it has no credential, per
 /// platform.
 ///
@@ -1079,13 +1197,54 @@ pub const NOT_CONFIGURED: &str = "BLUESKY_NOT_CONFIGURED: no Bluesky handle/app 
                                   stored. Run `xpst auth bluesky` (Settings on the desktop app) \
                                   to connect the account.";
 
-/// The per-destination states for a run whose adapter could not be built.
-fn credential_failure_states(confirmed: &ConfirmedPlan, message: &str) -> Vec<Value> {
+/// The copy each attempted destination received, for the payload.
+///
+/// The shipped engine records `result.captions[platform]` for every destination
+/// it ATTEMPTED — before the uploader runs, so a destination whose uploader then
+/// failed still carries the copy it was handed — and leaves the map empty for a
+/// text post, whose route never fills it. A destination the plan decided against
+/// is not attempted and is not in the map.
+#[must_use]
+pub fn attempted_captions(
+    confirmed: &ConfirmedPlan,
+    report: &PlanReport,
+    content_type: &str,
+) -> BTreeMap<String, String> {
+    if content_type == "text" {
+        return BTreeMap::new();
+    }
+    let attempted: Vec<&str> = report
+        .entries()
+        .iter()
+        .filter(|entry| entry.attempted_this_run)
+        .map(|entry| entry.platform.as_str())
+        .collect();
+    confirmed
+        .destinations()
+        .iter()
+        .filter(|record| attempted.contains(&record.platform()))
+        .filter_map(|record| {
+            record
+                .intent()
+                .map(|intent| (record.platform().to_owned(), intent.caption.clone()))
+        })
+        .collect()
+}
+
+/// The per-destination states for a run whose adapters could not be built.
+///
+/// One row per destination that had an intent, carrying **that destination's**
+/// own sentence — never another platform's.
+fn credential_failure_states(
+    confirmed: &ConfirmedPlan,
+    failures: &BTreeMap<String, String>,
+) -> Vec<Value> {
     confirmed
         .destinations()
         .iter()
         .filter(|record| record.intent().is_some())
         .map(|record| {
+            let message = failures.get(record.platform()).cloned().unwrap_or_default();
             json!({
                 "platform": record.platform(),
                 "state": "failed",
@@ -1098,15 +1257,29 @@ fn credential_failure_states(confirmed: &ConfirmedPlan, message: &str) -> Vec<Va
         .collect()
 }
 
-/// The report for a run whose adapter could not be built.
-fn credential_failure_report(confirmed: &ConfirmedPlan, message: &str) -> PlanReport {
+/// The report for a run whose adapters could not be built.
+///
+/// A destination with no build failure (its adapter was built) is not in this
+/// report: the caller only takes this path when nothing could be built.
+fn credential_failure_report(
+    confirmed: &ConfirmedPlan,
+    failures: &BTreeMap<String, String>,
+    caption: &str,
+    has_media: bool,
+) -> PlanReport {
     PlanReport::credential_failure(
         confirmed.plan_id(),
         confirmed
             .destinations()
             .iter()
             .filter(|record| record.intent().is_some())
-            .map(|record| record.platform().to_owned()),
-        message,
+            .map(|record| {
+                (
+                    record.platform().to_owned(),
+                    failures.get(record.platform()).cloned().unwrap_or_default(),
+                )
+            }),
+        caption,
+        has_media,
     )
 }

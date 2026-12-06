@@ -684,6 +684,7 @@ pub(crate) fn readback_published(post_id: String, url: Option<String>) -> Publis
         // the handle.
         cid: None,
         handle: None,
+        metadata: serde_json::Map::new(),
     }
 }
 

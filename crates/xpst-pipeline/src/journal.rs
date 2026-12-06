@@ -441,10 +441,16 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "evidence": published.evidence.as_str(),
             "cid": published.cid,
             "handle": published.handle,
+            // The uploader's own metadata, so a resumed plan serves the same
+            // document the first attempt would have.
+            "metadata": published.metadata,
         }),
         DestinationOutcome::SkippedDuplicate(duplicate) => json!({
             "kind": "skipped_duplicate",
             "existing_post_id": duplicate.existing_post_id,
+            // The uploader's own sentence, so a resumed plan serves the same
+            // document the first attempt would have.
+            "detail": duplicate.detail,
         }),
         DestinationOutcome::Deferred(deferred) => json!({
             "kind": "deferred",
@@ -473,12 +479,14 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "detail": failed.detail,
             "attempts": failed.attempts,
             "metadata": failed.metadata,
+            "declared_retryable": failed.declared_retryable,
         }),
         DestinationOutcome::Unconfirmed(unconfirmed) => json!({
             "kind": "unconfirmed",
             "code": unconfirmed.code,
             "detail": unconfirmed.detail,
             "attempt": unconfirmed.attempt,
+            "metadata": unconfirmed.metadata,
         }),
     }
 }
@@ -533,6 +541,7 @@ fn destination_from_json(
                 lease.owner, lease.attempt_no
             ),
             attempt: lease.attempt_no,
+            metadata: serde_json::Map::new(),
         })),
         (_, recorded) => recorded,
     };
@@ -627,10 +636,21 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .get("handle")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            // A plan written before this field existed has no metadata; an
+            // absent object is an empty one, not a corrupt plan.
+            metadata: object
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
         })),
         "skipped_duplicate" => Ok(DestinationOutcome::SkippedDuplicate(DuplicateOutcome {
             existing_post_id: object
                 .get("existing_post_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            detail: object
+                .get("detail")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         })),
@@ -675,6 +695,13 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .and_then(Value::as_u64)
                 .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX)),
             metadata: object.get("metadata").cloned().unwrap_or(Value::Null),
+            // A plan written before this field existed had no way to say the
+            // uploader declared nothing; `true` is the conservative reading
+            // (the row keeps its keys), and a fresh plan always writes it.
+            declared_retryable: object
+                .get("declared_retryable")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
         })),
         "unconfirmed" => Ok(DestinationOutcome::Unconfirmed(UnconfirmedOutcome {
             code: text("code")?,
@@ -683,6 +710,11 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .get("attempt")
                 .and_then(Value::as_u64)
                 .map_or(0, |value| u32::try_from(value).unwrap_or(u32::MAX)),
+            metadata: object
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
         })),
         other => Err(JournalError::Corrupt {
             message: format!("unknown outcome kind {other:?}"),
