@@ -11,17 +11,37 @@ use std::path::{Path, PathBuf};
 use xpst_source::service::{FetchOutcome, SourceService};
 use xpst_source::ytdlp::{YtDlpSource, YtDlpSpec};
 
+/// Serialises the tests that spawn a scripted binary.
+///
+/// `ETXTBSY` ("Text file busy") is a FORK/WRITE race, not a per-file one: a
+/// thread that `fork`s while ANY thread has a file open for writing can make
+/// the child's `exec` fail, and `cargo test` runs these cases in parallel. The
+/// write-then-rename in [`script`] narrows the window but cannot close it, so
+/// the spawning tests take this lock. It is a test-only cost (each case runs in
+/// milliseconds) and it makes the suite deterministic.
+static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Write an executable script and return its path.
+///
+/// The body is written to a temporary name and RENAMED into place, because a
+/// script that is still open for writing when another thread `fork`s makes the
+/// child's `exec` fail with `ETXTBSY` ("Text file busy"). Measured: this test
+/// binary runs its cases in parallel, and `a_non_zero_exit_with_entries_is_a_
+/// warning_not_a_failure` failed once under `cargo test --workspace` with
+/// exactly that error while passing in isolation. Renaming means the path that
+/// is executed was never open for writing.
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, body).expect("write script");
+    let staging = dir.join(format!(".{name}.staging"));
+    std::fs::write(&staging, body).expect("write script");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = std::fs::metadata(&path).expect("stat").permissions();
+        let mut permissions = std::fs::metadata(&staging).expect("stat").permissions();
         permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).expect("chmod");
+        std::fs::set_permissions(&staging, permissions).expect("chmod");
     }
+    std::fs::rename(&staging, &path).expect("publish script");
     path
 }
 
@@ -39,6 +59,7 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn a_scripted_source_lists_its_entries() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("list");
     let binary = script(
         &dir,
@@ -61,6 +82,7 @@ fn a_scripted_source_lists_its_entries() {
 
 #[test]
 fn a_source_that_cannot_fetch_is_a_failure_not_an_empty_list() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("fail");
     let binary = script(
         &dir,
@@ -82,6 +104,7 @@ fn a_source_that_cannot_fetch_is_a_failure_not_an_empty_list() {
 
 #[test]
 fn a_non_zero_exit_with_entries_is_a_warning_not_a_failure() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("warn");
     let binary = script(
         &dir,
@@ -103,6 +126,7 @@ fn a_non_zero_exit_with_entries_is_a_warning_not_a_failure() {
 
 #[test]
 fn the_service_records_a_fetch_failure_in_health_sources() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("health");
     let binary = script(&dir, "yt-dlp", "#!/bin/sh\necho 'boom' >&2\nexit 1\n");
     let config_dir = dir.join("profile");
@@ -144,6 +168,7 @@ fn the_service_records_a_fetch_failure_in_health_sources() {
 
 #[test]
 fn an_unconfigured_source_is_not_a_failure() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("unconfigured");
     let config_dir = dir.join("profile");
     std::fs::create_dir_all(&config_dir).expect("profile");
@@ -164,6 +189,7 @@ fn an_unconfigured_source_is_not_a_failure() {
 
 #[test]
 fn a_missing_binary_is_a_named_failure() {
+    let _serial = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = scratch("nobinary");
     let config_dir = dir.join("profile");
     std::fs::create_dir_all(&config_dir).expect("profile");
