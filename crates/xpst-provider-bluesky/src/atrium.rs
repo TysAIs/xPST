@@ -76,6 +76,11 @@ pub fn normalize_service(service: &str) -> String {
 pub struct AtriumTransport<A: HttpAdapter = ReqwestAdapter> {
     service: String,
     adapter: A,
+    /// The error the last `create_session` answered with, so the adapter can
+    /// tell a rejected credential (`BLUESKY_AUTH_FAILED`) from a session that
+    /// expired mid-post (`BLUESKY_POST_FAILED: HTTP 401`). Both arrive as
+    /// `needs_reauth`; only the first is the uploader's own auth sentence.
+    last_session_error: std::sync::Mutex<Option<TransportError>>,
 }
 
 impl<A: HttpAdapter + Clone> Clone for AtriumTransport<A> {
@@ -84,6 +89,12 @@ impl<A: HttpAdapter + Clone> Clone for AtriumTransport<A> {
         Self {
             service: self.service.clone(),
             adapter: self.adapter.clone(),
+            last_session_error: std::sync::Mutex::new(
+                self.last_session_error
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
+            ),
         }
     }
 }
@@ -112,6 +123,7 @@ impl<A: HttpAdapter + Sync> AtriumTransport<A> {
         Self {
             service: normalize_service(service),
             adapter,
+            last_session_error: std::sync::Mutex::new(None),
         }
     }
 
@@ -229,7 +241,14 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             .server
             .create_session(input.into())
             .await
-            .map_err(|error| classify(error, "createSession"))?;
+            .map_err(|error| {
+                let error = classify(error, "createSession");
+                *self
+                    .last_session_error
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error.clone());
+                error
+            })?;
         Ok(Session {
             did: output.did.as_str().to_owned(),
             handle: output.handle.as_str().to_owned(),
@@ -354,6 +373,13 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             .await
             .map_err(|error| classify(error, "deleteRecord"))?;
         Ok(())
+    }
+
+    fn last_session_error(&self) -> Option<TransportError> {
+        self.last_session_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 

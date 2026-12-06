@@ -38,8 +38,8 @@ it was taken on for the same reason.
 
 | D-4 metric | Target | Measured | Verdict |
 |---|---|---|---|
-| Engine payload, one binary | ≤ 25 MiB | **10,628,456 B = 10.14 MiB** (`xpst`, 40.5 % of target) | met, 14.9 MiB spare |
-| Second shipped binary | n/a (not a D-4 row) | 9,087,848 B = 8.67 MiB (`xpst-mcp`) | — |
+| Engine payload, one binary | ≤ 25 MiB | **10,628,712 B = 10.14 MiB** (`xpst`, 40.5 % of target) | met, 14.9 MiB spare |
+| Second shipped binary | n/a (not a D-4 row) | 9,088,744 B = 8.67 MiB (`xpst-mcp`) | — |
 | Install without media tools | ≤ 30 MiB | **19.62 MB across both binaries** (formal installer not built yet) | met on binaries alone |
 | Install with media tools | ≤ 120 MiB | not measurable by us — see §6, FFmpeg is not ours to ship | — |
 | Cold boot to usable | ≤ 1 s median | **326 ms median** for the engine process, cache dropped, on a host at load average 6.4 of 16 cores (2026-12-01); 288 ms for the same tree without the HTTP stack, so the delta is the larger binary's page-in, not a regression; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
@@ -57,12 +57,12 @@ python3 scripts/measure_rust_boot.py --binary target/release/xpst --runs 20
 Output of the size gate:
 
 ```
-generated: 2026-12-05T07:01:48+00:00
-xpst: 10628456 bytes (10.14 MiB)
-  budget 11534336 bytes (11.00 MiB)  -> 92.1% used, 905880 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 40.54% of it
-xpst-mcp: 9087848 bytes (8.67 MiB)
-  budget 9437184 bytes (9.00 MiB)  -> 96.3% used, 349336 bytes headroom
+generated: 2026-12-05T22:34:14+00:00
+xpst: 10628712 bytes (10.14 MiB)
+  budget 11534336 bytes (11.00 MiB)  -> 92.1% used, 905624 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 40.55% of it
+xpst-mcp: 9088744 bytes (8.67 MiB)
+  budget 9437184 bytes (9.00 MiB)  -> 96.3% used, 348440 bytes headroom
   D-4 target 26214400 bytes (25 MiB)  -> 34.67% of it
 size budget: PASS
 ```
@@ -238,8 +238,8 @@ Budgets and their derivation:
 
 | Binary | Measured | Budget | Multiple | Share of the 25 MiB target |
 |---|---|---|---|---|
-| `xpst` | 10,628,456 B | 11,534,336 B (11 MiB) | 1.09× | 41 % |
-| `xpst-mcp` | 9,087,848 B | 9,437,184 B (9 MiB) | 1.04× | 35 % |
+| `xpst` | 10,628,712 B | 11,534,336 B (11 MiB) | 1.09× | 41 % |
+| `xpst-mcp` | 9,088,744 B | 9,437,184 B (9 MiB) | 1.04× | 35 % |
 
 The rule is "double the measured number, round up to a whole MiB". Both ceilings
 have now departed from it, every time for a dependency rather than for engine

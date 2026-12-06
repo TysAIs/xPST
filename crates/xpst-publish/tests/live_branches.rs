@@ -13,7 +13,10 @@
 //! live account or a second PDS behaviour:
 //!
 //! * a rejected app password — the shipped `BLUESKY_AUTH_FAILED` sentence, the
-//!   auth exit family, and the re-auth hint;
+//!   auth exit family, and the absence of a hint (the shipped re-auth regex
+//!   needs a token/session marker this sentence does not carry);
+//! * a session that expired mid-post — `BLUESKY_POST_FAILED: HTTP 401`, which
+//!   is the uploader's own failure and NOT the `BLUESKY_AUTH_FAILED` sentence;
 //! * a 5xx from the PDS — `BLUESKY_POST_FAILED: HTTP 500 (…)`, retryable, and
 //!   the retry budget's own attempt count;
 //! * a pacing deferral — the gate's `Defer`, which is a `deferred` row and not
@@ -113,14 +116,14 @@ fn publisher(fake: FakeTransport) -> BlueskyPublisher<FakeTransport> {
 }
 
 /// The CLI document and exit code for one run.
-fn cli(outcome: &LiveOutcome, dir: &Path) -> (Value, i32) {
+fn cli(outcome: &LiveOutcome) -> (Value, i32) {
     let code = live_exit_code(outcome);
-    (live_cli(outcome, code, dir), code)
+    (live_cli(outcome, code), code)
 }
 
 /// The MCP document for one run.
-fn mcp(outcome: &LiveOutcome, dir: &Path) -> Value {
-    live_mcp(outcome, dir)
+fn mcp(outcome: &LiveOutcome) -> Value {
+    live_mcp(outcome)
 }
 
 // ── A rejected app password ────────────────────────────────────────────────
@@ -142,7 +145,7 @@ async fn a_rejected_app_password_is_the_shipped_auth_failure() {
     let ctx = context(&host, &dir, &env);
 
     let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
 
     // The shipped marker list (`POST_AUTH_MARKERS`) has `AUTH_FAILURE` but not
     // `AUTH_FAILED`, and the sentence names neither a token nor a session, so
@@ -181,7 +184,7 @@ async fn a_rejected_app_password_is_the_shipped_auth_failure() {
     assert_eq!(entry.get("hint"), None, "{document}");
 
     // The MCP document is the whole `UploadResult`: the uploader's own code.
-    let document = mcp(&outcome, &dir);
+    let document = mcp(&outcome);
     let result = &document["results"]["bluesky"];
     assert_eq!(result["outcome"], json!("failed"), "{document}");
     assert_eq!(result["metadata"]["code"], json!("rejected"), "{document}");
@@ -208,7 +211,7 @@ async fn a_server_error_is_unconfirmed_and_never_retried() {
     let ctx = context(&host, &dir, &env);
 
     let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
 
     assert_eq!(
         code, 1,
@@ -236,6 +239,28 @@ async fn a_server_error_is_unconfirmed_and_never_retried() {
         .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
         .count();
     assert_eq!(creates, 1, "an unconfirmed attempt is not retried");
+
+    // The MCP document is the whole `UploadResult`: `pending`, no retryable
+    // flag (the attempt is neither a success nor a failure), and no metadata —
+    // the uploader reported none for an answer that never arrived.
+    let document = mcp(&outcome);
+    assert_eq!(document["status"], json!("failed"), "{document}");
+    assert_eq!(
+        document["destinations"][0]["state"],
+        json!("pending"),
+        "{document}"
+    );
+    let result = &document["results"]["bluesky"];
+    assert_eq!(result["outcome"], json!("pending"), "{document}");
+    assert_eq!(result["success"], json!(false), "{document}");
+    assert_eq!(result["retryable"], Value::Null, "{document}");
+    assert_eq!(result["metadata"], json!({}), "{document}");
+    assert!(
+        result["error"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("BLUESKY_POST_UNCONFIRMED:")),
+        "{document}"
+    );
 }
 
 // ── A pacing deferral ──────────────────────────────────────────────────────
@@ -277,7 +302,7 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
         .expect("seed rust ledger");
 
     let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
 
     // A limits refusal is a deferral, so it exits 0 (the shipped `attempted()`
     // drops a deferred row before the verdict).
@@ -296,6 +321,24 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
         0,
         "a pacing deferral must not reach the provider"
     );
+
+    // The MCP document: the `destinations` row is the deferral, but the
+    // `results.<p>` entry is built from the plan's own row — a limits refusal is
+    // `unsupported_format_result`'s failure there (`failed`, `retryable: false`,
+    // no metadata), which is what the shipped `merge_plan_destinations` serves.
+    // The two documents disagree on purpose; this pins both halves.
+    let document = mcp(&outcome);
+    assert_eq!(document["status"], json!("deferred"), "{document}");
+    assert_eq!(
+        document["destinations"][0]["state"],
+        json!("deferred"),
+        "{document}"
+    );
+    let result = &document["results"]["bluesky"];
+    assert_eq!(result["outcome"], json!("failed"), "{document}");
+    assert_eq!(result["success"], json!(false), "{document}");
+    assert_eq!(result["retryable"], json!(false), "{document}");
+    assert_eq!(result["metadata"], json!({}), "{document}");
 }
 
 // ── The two recorded divergences, pinned on the Rust side ──────────────────
@@ -319,7 +362,7 @@ async fn a_lost_answer_is_reconciled_and_reported_published() {
     let ctx = context(&host, &dir, &env);
 
     let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
 
     // The first pass may have published, so it is `pending` and exits 1.
     assert_eq!(code, 1, "{document}");
@@ -333,7 +376,7 @@ async fn a_lost_answer_is_reconciled_and_reported_published() {
     // The second pass reconciles first: the record is found, so it is published
     // with readback evidence and no second createRecord.
     let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
     assert_eq!(code, 0, "{document}");
     assert_eq!(
         document["destinations"][0]["state"],
@@ -391,7 +434,7 @@ async fn a_seeded_cooldown_defers_a_text_post() {
         .expect("seed rust ledger");
 
     let outcome = publish_live(&ctx, &text_request("blocked"), &publisher).await;
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
     assert_eq!(code, 0, "a deferral is scheduling, not failure: {document}");
     assert_eq!(
         document["destinations"][0]["state"],
@@ -435,7 +478,7 @@ async fn a_run_that_attempts_nothing_still_serves_the_full_document() {
     let LiveOutcome::NothingToPublish { .. } = outcome else {
         panic!("expected a skip");
     };
-    let (document, code) = cli(&outcome, &dir);
+    let (document, code) = cli(&outcome);
     assert_eq!(
         code, 0,
         "an unconnected destination is not a failure: {document}"
@@ -462,7 +505,7 @@ async fn a_run_that_attempts_nothing_still_serves_the_full_document() {
         "{document}"
     );
 
-    let document = mcp(&outcome, &dir);
+    let document = mcp(&outcome);
     assert_eq!(document["status"], json!("skipped"), "{document}");
     assert_eq!(
         document["skipped_unconnected"],
@@ -483,6 +526,105 @@ async fn a_run_that_attempts_nothing_still_serves_the_full_document() {
     assert_eq!(
         result["metadata"]["connect_command"],
         json!("xpst connect bluesky"),
+        "{document}"
+    );
+}
+
+// ── A session that expired mid-post ────────────────────────────────────────
+
+/// `Unauthorized` is a session that died between the login and the write, not a
+/// rejected credential. The shipped uploader's `_http_failure` renders it
+/// `BLUESKY_POST_FAILED: HTTP 401 (ExpiredToken: …)` with `rejected` metadata —
+/// a different sentence from `BLUESKY_AUTH_FAILED`, and the one a user reads.
+#[tokio::test]
+async fn a_session_that_expired_mid_post_is_the_uploaders_post_failure() {
+    let dir = profile("expired-session");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    fake.fail_create(TransportError::Unauthorized {
+        detail: "createRecord answered HTTP 401 (ExpiredToken: token expired)".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env);
+
+    let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
+    let (document, code) = cli(&outcome);
+    assert_eq!(code, 3, "the auth exit family: {document}");
+    let row = &document["destinations"][0];
+    assert_eq!(row["state"], json!("failed"), "{document}");
+    let reason = row["reason"].as_str().expect("a reason");
+    // The shipped `_http_failure` words a 401 from the response's own
+    // `error`/`message` pair, so the transport's `createRecord answered …`
+    // prefix is gone and the pair is kept.
+    assert!(
+        reason.starts_with("BLUESKY_POST_FAILED: HTTP 401 (ExpiredToken: token expired)"),
+        "the uploader's own sentence, not BLUESKY_AUTH_FAILED: {reason}"
+    );
+    assert!(reason.contains("ExpiredToken"), "{reason}");
+    assert!(!reason.contains("BLUESKY_AUTH_FAILED"), "{reason}");
+
+    // The CLI entry: a permanent failure, and the re-auth hint — `token
+    // expired` IS one of the shipped regex's markers.
+    let entry = &document["platforms"]["bluesky"];
+    assert_eq!(entry["retryable"], json!(false), "{document}");
+    assert_eq!(entry["terminal"], json!(true), "{document}");
+    assert_eq!(
+        entry["hint"],
+        json!(
+            "Re-authorize the platform (takes under a minute; the new token is stored \
+             encrypted): xpst connect bluesky"
+        ),
+        "{document}"
+    );
+
+    // The MCP document carries the uploader's `rejected` code.
+    let document = mcp(&outcome);
+    let result = &document["results"]["bluesky"];
+    assert_eq!(result["outcome"], json!("failed"), "{document}");
+    assert_eq!(result["retryable"], json!(false), "{document}");
+    assert_eq!(result["metadata"]["code"], json!("rejected"), "{document}");
+}
+
+// ── The hint is part of the compared document ──────────────────────────────
+
+/// A failure whose text IS the quota family gets the shipped `_QUOTA_HINT`
+/// verbatim, on both surfaces' documents — the hint is compared, so a paraphrase
+/// is a divergence. (No captured row carries a hint, which is why this is pinned
+/// here rather than by the replay.)
+#[tokio::test]
+async fn a_quota_failure_carries_the_shipped_hint_on_both_surfaces() {
+    let dir = profile("quota-hint");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    fake.fail_create(TransportError::Rejected {
+        status: 400,
+        detail: "InvalidRequest: daily quota exceeded".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env);
+
+    let outcome = publish_live(&ctx, &text_request("hello"), &publisher).await;
+    let (document, _code) = cli(&outcome);
+    let entry = &document["platforms"]["bluesky"];
+    let hint = entry["hint"].as_str().expect("a hint");
+    assert!(hint.starts_with("Daily API quota is used up."), "{hint}");
+    assert!(hint.contains("100 calls/day"), "{hint}");
+    assert!(
+        hint.ends_with("Google's quota-increase form."),
+        "the shipped sentence, verbatim: {hint}"
+    );
+
+    // The MCP document is `asdict(UploadResult)`, which carries no hint at all —
+    // the hint is the CLI's own courtesy. Pinned so a future "helpful" addition
+    // shows up as a document diff.
+    let document = mcp(&outcome);
+    assert_eq!(
+        document["results"]["bluesky"].get("hint"),
+        None,
         "{document}"
     );
 }

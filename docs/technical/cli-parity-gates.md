@@ -131,8 +131,10 @@ and `xpst_post` are now **implemented** for Bluesky: the live document is replay
 because a provider 429 is the uploader's own failure on both sides), and the three recorded
 divergences are the AT-URI `post_id`, the content-derived record key, and the cooldown gate on a text
 post. The three rows whose *outcome* is a divergence are pinned Rust-side by
-`crates/xpst-publish/tests/live_branches.rs`, which also covers a rejected app password, a 5xx
-(unconfirmed, never retried), a limits refusal and the `NothingToPublish` document. The remaining 19
+`crates/xpst-publish/tests/live_branches.rs`, which also covers a rejected app password, a session
+that expired mid-post (`BLUESKY_POST_FAILED: HTTP 401`, not `BLUESKY_AUTH_FAILED`), a 5xx
+(unconfirmed, never retried), a limits refusal, a quota failure's shipped `describe_remediation`
+hint, and the `NothingToPublish` document — on both surfaces. The remaining 19
 commands still wait on the same three questions; the answers above are the template.
 
 What each command actually reaches:

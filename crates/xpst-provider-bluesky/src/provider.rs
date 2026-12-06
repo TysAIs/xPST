@@ -449,14 +449,14 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         // generic `BLUESKY_POST_FAILED`. `publish` would fold it into
         // `NeedsReauth` with the transport's wording, so the login is done here
         // where the shipped sentence is available.
+        //
+        // The class decides the sentence: `outcome_for` renders a rejected
+        // credential as `BLUESKY_AUTH_FAILED` and a session that expired
+        // mid-post as `BLUESKY_POST_FAILED: HTTP 401 (…)`, exactly as the
+        // shipped `_create_session` / `_http_failure` pair does.
         if let Err(failure) = self.authenticate().await {
             return match failure {
-                AuthFailure::NeedsReauth { detail } => PublishOutcome::Failed {
-                    code: FailureCode::Rejected,
-                    retryable: false,
-                    detail,
-                    retry_after_ms: None,
-                },
+                AuthFailure::NeedsReauth { detail } => PublishOutcome::NeedsReauth { detail },
                 AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
                     code: FailureCode::Network,
                     retryable,
@@ -707,8 +707,34 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     async fn outcome_for(&self, error: TransportError, action: &str) -> PublishOutcome {
         if error.needs_reauth() {
             self.forget_session_if_rejected(&error).await;
-            return PublishOutcome::NeedsReauth {
-                detail: error.detail().to_owned(),
+            // A rejected credential is the uploader's own `BLUESKY_AUTH_FAILED`
+            // sentence; a session that expired mid-post is its
+            // `BLUESKY_POST_FAILED: HTTP 401 (…)` failure. Both arrive as
+            // `needs_reauth`, and the shipped engine words them differently.
+            if matches!(error, TransportError::CredentialsRejected { .. }) {
+                return PublishOutcome::Failed {
+                    code: FailureCode::Rejected,
+                    retryable: false,
+                    detail: AuthFailure::rejected_credentials(error.detail())
+                        .detail()
+                        .to_owned(),
+                    retry_after_ms: None,
+                };
+            }
+            // A session that expired mid-post: the shipped `_http_failure`
+            // words it from the response's own `error`/`message` pair —
+            // `BLUESKY_POST_FAILED: HTTP 401 (ExpiredToken: token expired)` —
+            // so the transport's `createRecord answered …` prefix is dropped
+            // and the pair kept whole.
+            return PublishOutcome::Failed {
+                code: FailureCode::Rejected,
+                retryable: false,
+                detail: format!(
+                    "BLUESKY_{}_FAILED: HTTP 401 ({})",
+                    action.to_uppercase(),
+                    pds_error_pair(error.detail())
+                ),
+                retry_after_ms: None,
             };
         }
         let code = match error {
@@ -751,6 +777,20 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 format!(
                     "BLUESKY_{}_FAILED: HTTP {status} ({detail})",
                     action.to_uppercase()
+                ),
+                None,
+            ),
+            // A session that expired between the login and the write. The
+            // shipped `_http_failure` words it from the response's own
+            // `error`/`message` pair — `BLUESKY_POST_FAILED: HTTP 401
+            // (ExpiredToken: token expired)` — so the transport's
+            // `createRecord answered HTTP 401 (…)` prefix is dropped and the
+            // pair kept.
+            TransportError::Unauthorized { detail } => (
+                format!(
+                    "BLUESKY_{}_FAILED: HTTP 401 ({})",
+                    action.to_uppercase(),
+                    split_pds_error(detail).1
                 ),
                 None,
             ),
@@ -838,11 +878,54 @@ impl AuthFailure {
         }
     }
 
+    /// The shipped `_create_session` sentence for a rejected handle/app password.
+    ///
+    /// `_create_session` reads the PDS's `error`/`message` pair out of the
+    /// response body (`_error_envelope`) and renders
+    /// `BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password
+    /// ({code}: {message}). Create a fresh app password …`, with `no detail` for
+    /// an empty message. The transport words the same fact as
+    /// `createSession answered HTTP 400 (InvalidPassword: bad password)`, so the
+    /// pair is lifted back out of that sentence rather than re-derived.
+    fn rejected_credentials(detail: &str) -> Self {
+        let (code, message) = split_pds_error(detail);
+        let message = if message.is_empty() {
+            "no detail".to_owned()
+        } else {
+            message
+        };
+        Self::NeedsReauth {
+            detail: format!(
+                "BLUESKY_AUTH_FAILED: the PDS rejected this handle/app password \
+                 ({code}: {message}). Create a fresh app password in Bluesky Settings → \
+                 App Passwords and run `xpst auth bluesky` again."
+            ),
+        }
+    }
+
     /// The message a surface should show.
     pub fn detail(&self) -> &str {
         match self {
             Self::NeedsReauth { detail } | Self::Unavailable { detail, .. } => detail,
         }
+    }
+}
+
+/// The `error: message` pair out of a transport detail, as the shipped
+/// `_error_envelope` renders it.
+///
+/// `createRecord answered HTTP 401 (ExpiredToken: token expired)` becomes
+/// `ExpiredToken: token expired`; a detail with no parenthesised pair is kept
+/// whole, which is what Python's `_error_envelope` does when the body carries
+/// neither field.
+fn pds_error_pair(detail: &str) -> String {
+    let (code, message) = split_pds_error(detail);
+    if code.is_empty() {
+        message
+    } else if message.is_empty() {
+        code
+    } else {
+        format!("{code}: {message}")
     }
 }
 

@@ -426,9 +426,9 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     let code = live_exit_code(&outcome);
     let is_error = matches!(&outcome, LiveOutcome::Window(verdict) if verdict.is_refusal());
     let document = if scenario["surface"] == json!("mcp") {
-        live_mcp(&outcome, dir)
+        live_mcp(&outcome)
     } else {
-        live_cli(&outcome, code, dir)
+        live_cli(&outcome, code)
     };
     match previous_tz {
         Some(value) => std::env::set_var("TZ", value),

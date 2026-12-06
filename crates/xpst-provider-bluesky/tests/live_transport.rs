@@ -123,9 +123,25 @@ async fn a_401_from_the_pds_is_needs_reauth_and_not_a_retry() {
 
     let outcome = provider.publish_text("hello again").await;
 
-    let PublishOutcome::NeedsReauth { .. } = outcome else {
-        panic!("a 401 must ask for a human, got {outcome:?}");
+    // A 401 mid-post is the uploader's own `BLUESKY_POST_FAILED: HTTP 401 (…)`
+    // failure — the shipped `_http_failure` sentence — not the
+    // `BLUESKY_AUTH_FAILED` one a rejected login gets. It is permanent (no
+    // retry) and it drops the dead session so the next attempt logs in again.
+    let PublishOutcome::Failed {
+        code,
+        retryable,
+        detail,
+        ..
+    } = outcome
+    else {
+        panic!("a 401 must be a permanent failure, got {outcome:?}");
     };
+    assert_eq!(code, xpst_provider_bluesky::FailureCode::Rejected);
+    assert!(!retryable, "a 401 is not retried blindly");
+    assert_eq!(
+        detail,
+        "BLUESKY_POST_FAILED: HTTP 401 (InvalidToken: Token has been revoked)"
+    );
     // Exactly two requests: the rejected write is not re-sent by the transport.
     assert_eq!(provider.transport().adapter().requests().len(), 2);
 }

@@ -749,6 +749,7 @@ async fn a_rate_limit_defers_and_tells_the_gate() {
     let alpha = FakePublisher::scripted("alpha").then(ProviderOutcome::RateLimited {
         retry_after_ms: Some(120_000),
         detail: "429 with Retry-After: 120".to_owned(),
+        metadata: serde_json::Map::new(),
     });
     let publishers = PublisherSet::new().with(&alpha);
     let mut pipeline = Pipeline::new(&mut gate, publishers);
