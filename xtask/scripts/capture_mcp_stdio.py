@@ -1084,6 +1084,14 @@ WRITER_CALLS = [
 #: Rust engine's `xpst_publish::now`).
 WINDOW_CLOCK_MS = "1796353200000"
 
+#: 2026-12-04T16:00Z — INSIDE the 8:00-23:00 posting window under `TZ=UTC`.
+#:
+#: The `batch` scenario's retry publishes through the composition root, which
+#: evaluates the window. Pinned inside it so the row records the uploader's own
+#: credential sentence instead of a deferral, and so the row is reproducible at
+#: any hour rather than only outside CI's working day.
+BATCH_CLOCK_MS = "1796400000000"
+
 
 SCENARIOS = [
     # `XPST_MEDIA_ROOTS` is a fixed media root so the `xpst_suggest_caption`
@@ -1285,6 +1293,11 @@ SCENARIOS = [
             "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
             "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
             "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            # The retry publishes through the composition root, which evaluates
+            # the 08:00-23:00 posting window. Pinned INSIDE the window so the
+            # row records the uploader's own credential sentence rather than a
+            # deferral, and so it is reproducible at any hour.
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
         },
         "seed": {
             "config.yaml": BATCH_CONFIG,
