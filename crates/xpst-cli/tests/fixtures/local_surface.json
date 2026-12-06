@@ -24187,7 +24187,8 @@
         "network.detail"
       ],
       "network_probe": true,
-      "stdout": "{\"status\": \"no_new_videos\", \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"results\": []}"
+      "stdout": "{\"status\": \"no_new_videos\", \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"results\": []}",
+      "window_clock": "1796400000000"
     },
     {
       "name": "run_dry_run_no_new_videos",
@@ -24205,7 +24206,8 @@
         "network.detail"
       ],
       "network_probe": true,
-      "stdout": "{\"dry_run\": true, \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"videos\": []}"
+      "stdout": "{\"dry_run\": true, \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"videos\": []}",
+      "window_clock": "1796400000000"
     },
     {
       "name": "run_refused_pidfile_held",
@@ -24440,7 +24442,8 @@
       "executable": [
         "bin/ffprobe"
       ],
-      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"video_id\": \"tiktok:111\", \"platform\": \"youtube\"}}\n"
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"video_id\": \"tiktok:111\", \"platform\": \"youtube\"}}\n",
+      "window_clock": "1796400000000"
     },
     {
       "name": "failures_retry_attempted_no_credential_text",
@@ -24472,7 +24475,8 @@
       "stdout": "Retrying tiktok:111 on youtube from tiktok_111.mp4...\nRetry failed: YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored \nOAuth token). Run: xpst auth youtube\n",
       "stderr": "",
       "strip_log_block": true,
-      "normalize_clock": true
+      "normalize_clock": true,
+      "window_clock": "1796400000000"
     }
   ]
 }

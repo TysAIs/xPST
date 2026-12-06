@@ -5095,6 +5095,7 @@ SCENARIOS = [
         # "not configured" sentence, nothing is fetched, and the run reports
         # `no_new_videos` with exit 0 — an honest empty cycle, not a failure.
         "name": "run_no_new_videos",
+        "batch_clock": True,
         "argv": ["run", "--json"],
         "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
         "network_probe": True,
@@ -5105,6 +5106,7 @@ SCENARIOS = [
         # `--dry-run` reports the same cycle without publishing: the payload is
         # `{dry_run, network, videos}` rather than `{status, network, results}`.
         "name": "run_dry_run_no_new_videos",
+        "batch_clock": True,
         "argv": ["run", "--dry-run", "--json"],
         "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
         "network_probe": True,
@@ -5255,6 +5257,7 @@ SCENARIOS = [
         # The media is a real (tiny) mp4 so the probe measures it and the mode
         # question never arises.
         "name": "failures_retry_attempted_no_credential",
+        "batch_clock": True,
         "argv": ["failures", "retry", "tiktok:111", "--platform", "youtube", "--json"],
         "seed": {
             "config.yaml": RETRY_CONFIG,
@@ -5269,6 +5272,7 @@ SCENARIOS = [
     {
         # The same retry in text mode: the "Retrying …" line, then the failure.
         "name": "failures_retry_attempted_no_credential_text",
+        "batch_clock": True,
         "tty": True,
         "allow_nonzero": True,
         "normalize_clock": True,
@@ -5456,6 +5460,8 @@ def env_for(scenario: dict, profile: Path) -> dict[str, str]:
     # override the pin it is compared under.
     if scenario.get("window_clock"):
         env["XPST_NOW_MS"] = window_clock()
+    if scenario.get("batch_clock"):
+        env["XPST_NOW_MS"] = batch_clock()
     return env
 
 
@@ -6108,6 +6114,15 @@ def program_name(text: str) -> str:
 #: `Etc/GMT-14` puts this instant at 17:00 — inside the window).
 WINDOW_CLOCK = "2026-12-04T03:00:00Z"
 
+#: An instant INSIDE the 08:00-23:00 posting window, for the batch rows.
+#:
+#: `run`, `watch`, `backfill` and `failures retry` all publish through the
+#: composition root, which evaluates the posting window. A row captured at 03:00
+#: records a deferral and the same row replayed at 09:00 does not — so these
+#: rows pin the clock to 16:00 UTC (inside the window under the pinned `TZ=UTC`)
+#: and record the instant, exactly as the `post` rows do.
+BATCH_CLOCK = "2026-12-04T16:00:00Z"
+
 
 def window_clock() -> str:
     """The epoch a `window_clock` row pins both engines' clocks to.
@@ -6124,6 +6139,15 @@ def window_clock() -> str:
 
     return str(
         int(datetime.fromisoformat(WINDOW_CLOCK.replace("Z", "+00:00")).timestamp() * 1000)
+    )
+
+
+def batch_clock() -> str:
+    """The epoch the batch rows pin both engines' clocks to (inside the window)."""
+    from datetime import datetime
+
+    return str(
+        int(datetime.fromisoformat(BATCH_CLOCK.replace("Z", "+00:00")).timestamp() * 1000)
     )
 
 
@@ -6213,7 +6237,13 @@ def run_scenario(scenario: dict, python: str) -> dict:
             )
         else:
             record["stdout"] = observed["stdout_normalized"]
-        if scenario.get("window_clock"):
+        if scenario.get("batch_clock"):
+            # The batch rows publish through the composition root, which
+            # evaluates the posting window. `BATCH_CLOCK` is inside 08:00-23:00
+            # so the row records a publish rather than a deferral, and the
+            # instant is recorded so the replay pins the same one.
+            record["window_clock"] = batch_clock()
+        elif scenario.get("window_clock"):
             # The instant the row was captured at, so the replay pins the same
             # clock instead of trusting the runner's hour. The `deferral` note
             # stays in the recorded bytes: with the clock pinned it is
@@ -6250,6 +6280,8 @@ def run_scenario(scenario: dict, python: str) -> dict:
             record["stderr_divergence"] = scenario["mask_stderr"]
         if scenario.get("normalize_clock"):
             record["normalize_clock"] = True
+        if scenario.get("batch_clock"):
+            record["window_clock"] = batch_clock()
         if scenario.get("expect_backup"):
             record["backups"] = observed["backups"]
         return record
@@ -6400,6 +6432,13 @@ def compare_scenarios(python: str, binary: str) -> int:
             # usage-error row reports a difference that is already recorded.
             want_stdout = program_name(expected["stdout_normalized"])
             got_stdout = program_name(actual["stdout_normalized"])
+            if scenario.get("strip_log_block"):
+                # A `tty` row has ONE stream, so the shipped engine's log block
+                # arrives interleaved with the command's own lines. The Rust CLI
+                # has no logging subsystem, so the block is a named divergence —
+                # removed here exactly as `run_scenario` and the Rust replay do.
+                want_stdout = strip_log_block(want_stdout)
+                got_stdout = strip_log_block(got_stdout)
             if want_stdout != got_stdout:
                 mismatches.append(
                     f"{name}: stdout differs\n  python: {want_stdout!r}\n"
@@ -6407,6 +6446,11 @@ def compare_scenarios(python: str, binary: str) -> int:
                 )
             want_stderr = program_name(expected["stderr_normalized"])
             got_stderr = program_name(actual["stderr_normalized"])
+            if scenario.get("mask_stderr"):
+                # The row names its own divergence; the stdout bytes above are
+                # still compared exactly.
+                want_stderr = "<DIVERGENT>"
+                got_stderr = "<DIVERGENT>"
             if want_stderr != got_stderr:
                 mismatches.append(
                     f"{name}: stderr differs\n  python: {want_stderr!r}\n"
