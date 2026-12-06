@@ -426,6 +426,9 @@ fn intent_to_json(intent: &DestinationIntent) -> Value {
         "mode": intent.mode.map(|mode| mode.as_str()),
         "caption": intent.caption,
         "media": media,
+        // Frozen with the decision: a resumed plan must publish with the level
+        // the human confirmed, not whatever the config says later.
+        "visibility": intent.visibility,
     })
 }
 
@@ -592,6 +595,13 @@ fn intent_from_json(
         media,
         // Derived, never stored: one source of truth.
         key: DeliveryKey::new(platform, content_hash),
+        // Frozen with the rest of the decision. A plan written before this field
+        // existed has no visibility, which is exactly `None` — nothing was
+        // requested — so an absent key is not a corrupt plan.
+        visibility: object
+            .get("visibility")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 

@@ -152,6 +152,7 @@ async fn second_process_child_resumes() {
                 account: "acct-1",
                 owner: "child-process",
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -207,6 +208,7 @@ async fn a_second_process_publishes_only_what_the_first_process_left() {
                 account: "acct-1",
                 owner: OWNER,
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -354,6 +356,7 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
                 account: "acct-1",
                 owner: "live-owner",
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -383,6 +386,7 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
                 account: "acct-1",
                 owner: "live-owner",
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -439,6 +443,7 @@ async fn the_persisted_record_counts_match_the_report() {
                 account: "acct-1",
                 owner: OWNER,
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -509,6 +514,7 @@ async fn confirming_the_same_plan_again_resumes_it_instead_of_resetting_it() {
                 account: "acct-1",
                 owner: OWNER,
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -614,6 +620,7 @@ fn an_erroring_sink_is_reported_on_the_destination_and_never_rewrites_the_outcom
                     account: "acct-1",
                     owner: OWNER,
                     state: Some(&mut sink),
+                    account_for: None,
                 },
             )
             .await

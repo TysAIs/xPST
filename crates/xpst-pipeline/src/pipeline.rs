@@ -142,6 +142,31 @@ pub struct PublishContext<'a> {
     pub owner: &'a str,
     /// Where settled destinations are persisted.
     pub state: Option<&'a mut dyn StateSink>,
+    /// The account a publish is charged to, **per destination**, when the
+    /// caller knows one.
+    ///
+    /// The limits ledger is keyed by `(platform, account)`, and the shipped
+    /// engine charges a publish to the account's own handle
+    /// (`accounts.<p>.username`, else `"default"`). A single `account` string
+    /// would charge every destination of a multi-destination run to one
+    /// account — which is how a per-account daily cap silently becomes a
+    /// per-run one. `None` keeps the single-account behaviour for a caller that
+    /// publishes to one destination.
+    pub account_for: Option<&'a dyn Fn(&str) -> String>,
+}
+
+impl<'a> PublishContext<'a> {
+    /// The account `platform` is charged to, owned.
+    ///
+    /// Owned because the per-destination closure mints its answer; the caller
+    /// holds it for the duration of one destination's pass.
+    #[must_use]
+    pub fn account_owned(&self, platform: &str) -> String {
+        match self.account_for {
+            Some(account_for) => account_for(platform),
+            None => self.account.to_owned(),
+        }
+    }
 }
 
 /// What happened at one destination in this pass, and what stands for it now.
@@ -397,6 +422,7 @@ impl<'a> Pipeline<'a> {
             account,
             owner,
             mut state,
+            account_for,
         } = context;
 
         // Preflight both blockers before anything is called: a live foreign
@@ -430,7 +456,7 @@ impl<'a> Pipeline<'a> {
         let mut entries = Vec::with_capacity(plan.destinations().len());
         for index in 0..plan.destinations().len() {
             let platform = plan.destinations()[index].platform().to_owned();
-            let mut report = DestinationReport::new(platform);
+            let mut report = DestinationReport::new(platform.clone());
 
             if !plan.destinations()[index].needs_work(now_ms) {
                 report.outcome = plan.destinations()[index].outcome().cloned();
@@ -438,12 +464,18 @@ impl<'a> Pipeline<'a> {
                 continue;
             }
 
+            // The account this destination is charged to: the caller's
+            // per-destination answer when it has one, else the single account.
+            let charged = match account_for {
+                Some(account_for) => account_for(&platform),
+                None => account.to_owned(),
+            };
             self.run_destination(
                 plan,
                 index,
                 Run {
                     now_ms,
-                    account,
+                    account: &charged,
                     owner,
                 },
                 &mut report,
@@ -713,13 +745,19 @@ impl<'a> Pipeline<'a> {
                     plan.release(&platform, run.owner);
                     return Ok(());
                 }
-                ProviderOutcome::Unknown { detail } => {
+                ProviderOutcome::Unknown { detail, code } => {
                     // Possibly published. Keep the lease and make a retry go
                     // through reconcile first.
+                    //
+                    // The adapter's own code is carried through when it named
+                    // one (`YOUTUBE_UPLOAD_UNCONFIRMED`), because the shipped
+                    // document reports the uploader's code and a caller branches
+                    // on it; the generic code is the fallback for an adapter
+                    // that only has a sentence.
                     plan.settle(
                         index,
                         DestinationOutcome::Unconfirmed(UnconfirmedOutcome {
-                            code: "PROVIDER_OUTCOME_UNKNOWN".to_owned(),
+                            code: code.unwrap_or_else(|| "PROVIDER_OUTCOME_UNKNOWN".to_owned()),
                             detail,
                             attempt: attempt_no,
                         }),

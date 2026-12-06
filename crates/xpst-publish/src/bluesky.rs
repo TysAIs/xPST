@@ -167,9 +167,9 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                 // `rejected` code, which the MCP document serves verbatim.
                 metadata: serde_json::json!({"code": "rejected"}),
             },
-            PublishOutcome::Unconfirmed(unconfirmed) => ProviderOutcome::Unknown {
-                detail: xpst_core::errors::truncate_error(&unconfirmed.detail),
-            },
+            PublishOutcome::Unconfirmed(unconfirmed) => {
+                ProviderOutcome::unknown(xpst_core::errors::truncate_error(&unconfirmed.detail))
+            }
             PublishOutcome::Failed {
                 code,
                 retryable,
@@ -354,6 +354,7 @@ mod tests {
             caption: caption.to_owned(),
             media: Vec::<MediaRef>::new(),
             key: DeliveryKey::new(PLATFORM, "content-hash-0001"),
+            visibility: None,
         }
     }
 

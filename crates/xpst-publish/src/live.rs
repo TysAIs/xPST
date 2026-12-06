@@ -78,10 +78,14 @@ use crate::state_sink::StateDocumentSink;
 
 /// The platform ids this engine can publish to today.
 ///
-/// One entry, and it is the point of the tranche: Bluesky is the reference
-/// provider. A destination outside this set is reported `unavailable` with the
-/// reason, never silently dropped and never attempted.
-pub const PUBLISHABLE: [&str; 1] = ["bluesky"];
+/// Tranche 5 proved the seam on Bluesky (the reference provider: no browser, no
+/// developer app, a real read-back and delete, and a content-derived record key
+/// that makes a retry idempotent). Tranche 6 adds the two providers whose
+/// clients are the most mature in the tree — YouTube and X — which are also the
+/// first two whose ids are minted server-side. A destination outside this set is
+/// reported `unavailable` with the reason, never silently dropped and never
+/// attempted.
+pub const PUBLISHABLE: [&str; 3] = ["bluesky", "x", "youtube"];
 
 /// Everything a live run needs from the caller.
 pub struct LiveContext<'a> {
@@ -98,6 +102,15 @@ pub struct LiveContext<'a> {
     pub owner: &'a str,
     /// The `PostPlanRequest` knobs this surface sets.
     pub shape: PlanShape,
+    /// The adapters this run may publish through, keyed by platform id.
+    ///
+    /// A caller that has no adapter for a destination the plan would publish to
+    /// gets the `DESTINATION_NOT_IMPLEMENTED` refusal, exactly as before — the
+    /// set is what makes "this engine can publish to N destinations" a fact
+    /// rather than a list of names. The live surfaces build it from the
+    /// credential store; a test builds it from a scripted transport.
+    pub adapters:
+        &'a dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>>,
 }
 
 /// What a live run did.
@@ -268,11 +281,12 @@ pub fn content_identity(request: &PostRequest, route: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Run one live publish.
+/// Run one live publish with a single Bluesky adapter.
 ///
-/// `publisher` is the Bluesky adapter the caller built (live or scripted). It is
-/// registered into the pipeline's [`PublisherSet`] here, so there is exactly one
-/// composition path.
+/// The adapter is registered into the pipeline's [`PublisherSet`] here, so there
+/// is exactly one composition path. Kept as a convenience for the tranche-5
+/// tests and for a caller that only ever publishes to Bluesky; the multi-provider
+/// path is [`publish_live_with`].
 pub async fn publish_live<T>(
     context: &LiveContext<'_>,
     request: &PostRequest,
@@ -281,30 +295,40 @@ pub async fn publish_live<T>(
 where
     T: xpst_provider_bluesky::BlueskyTransport + Clone + 'static,
 {
-    publish_live_with(context, request, &mut || Ok::<_, String>(publisher.clone())).await
+    let adapters =
+        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+            (platform == crate::bluesky::PLATFORM).then(|| {
+                Box::new(publisher.clone())
+                    as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+            })
+        };
+    let context = LiveContext {
+        host: context.host,
+        config_dir: context.config_dir,
+        env: context.env,
+        now_ms: context.now_ms,
+        now: context.now.clone(),
+        account: context.account,
+        owner: context.owner,
+        shape: context.shape,
+        adapters: &adapters,
+    };
+    publish_live_with(&context, request).await
 }
 
-/// [`publish_live`] with a **lazily built** adapter.
+/// The live publish, with the adapters the caller supplies.
 ///
 /// The shipped engine builds its uploader after the window and after the plan, so
-/// a missing credential is the uploader's own `BLUESKY_NOT_CONFIGURED` failure —
-/// one failed destination row, exit 3 — and not a preflight refusal with a
-/// different document. A caller that has to read a credential store to build the
-/// adapter passes a builder; the builder is called at most once, and only when a
-/// destination is actually about to be attempted.
+/// a missing credential is the uploader's own failure (`BLUESKY_NOT_CONFIGURED`,
+/// `YOUTUBE_AUTH_EXPIRED`, `X_API_V2_NOT_CONFIGURED`) — one failed destination
+/// row, exit 3 — and not a preflight refusal with a different document. The
+/// adapter factory is therefore called **after** the window and the plan, and
+/// only for a destination that is actually about to be attempted.
 ///
-/// A builder that fails produces a `Failed { class: Permanent, code:
-/// BLUESKY_NOT_CONFIGURED }` for every destination the plan would publish to, and
-/// nothing reaches the provider.
-pub async fn publish_live_with<T, F>(
-    context: &LiveContext<'_>,
-    request: &PostRequest,
-    build: &mut F,
-) -> LiveOutcome
-where
-    T: xpst_provider_bluesky::BlueskyTransport + 'static,
-    F: FnMut() -> Result<BlueskyPublisher<T>, String>,
-{
+/// A destination the plan would publish to but the factory has no adapter for is
+/// the `DESTINATION_NOT_IMPLEMENTED` refusal, exactly as before: the set of
+/// adapters is what makes "this engine can publish to N destinations" a fact.
+pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest) -> LiveOutcome {
     // ── 1. The destination set and the one content verdict ─────────────────
     let composition = compose(
         context.host,
@@ -393,9 +417,26 @@ where
         .iter()
         .map(|path| measure(path))
         .collect();
+    // The per-post mode (`--shorts`/`--long`, MCP `video_mode`) is frozen into
+    // every intent: the adapter resolves it against the probe, and a resumed
+    // plan publishes with the mode the human confirmed.
+    let requested_mode = request.video_mode.as_deref().and_then(|raw| {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "shorts" => Some(xpst_core::envelope::VideoMode::Shorts),
+            "long" => Some(xpst_core::envelope::VideoMode::Long),
+            _ => None,
+        }
+    });
     let mut pipeline_request = RouteRequest::new(measurements, request.body.clone());
     if let Some(content_type) = request.content_type.clone() {
         pipeline_request = pipeline_request.with_content_type(content_type);
+    }
+    // The per-post mode (`--shorts`/`--long`, MCP `video_mode`) is the route
+    // planner's own input: without it the planner asks the probe, and an
+    // unmeasurable file is refused with `YOUTUBE_MODE_UNMEASURABLE` before the
+    // adapter is ever built.
+    if let Some(mode) = requested_mode {
+        pipeline_request = pipeline_request.with_mode(mode);
     }
     let capabilities: Vec<DestinationCapability> = composition
         .resolution
@@ -430,7 +471,12 @@ where
                 .iter()
                 .map(|path| MediaRef::new(path.clone(), String::new()))
                 .collect(),
-        );
+        )
+        // `--visibility` has no default (design risk #8): `None` is "nothing was
+        // requested", which is not `"public"`. The frozen intent carries it so a
+        // resumed plan publishes with the level the human confirmed.
+        .with_visibility(request.visibility.clone())
+        .with_mode(requested_mode);
     for (platform, over) in &request.caption_for {
         if let Some(text) = &over.text {
             publication = publication.with_caption_for(platform.clone(), text.clone());
@@ -456,13 +502,41 @@ where
     };
 
     // A destination the plan would publish to but this engine has no adapter for
-    // is a preflight refusal, not a half-executed plan.
+    // is a preflight refusal, not a half-executed plan. The factory is asked
+    // once per destination here (it is cheap: it reads a credential and builds a
+    // client), and the answers are kept so the pipeline is handed exactly the
+    // adapters this run will use.
+    let mut built: Vec<Box<dyn xpst_pipeline::provider::DestinationPublisher>> = Vec::new();
+    let mut build_failure: Option<String> = None;
     let unsupported: Vec<String> = confirmed
         .destinations()
         .iter()
         .filter(|record| record.intent().is_some())
         .map(|record| record.platform().to_owned())
-        .filter(|platform| !PUBLISHABLE.contains(&platform.as_str()))
+        .filter(|platform| {
+            if !PUBLISHABLE.contains(&platform.as_str()) {
+                return true;
+            }
+            match (context.adapters)(platform) {
+                Some(adapter) => {
+                    built.push(adapter);
+                    false
+                }
+                None => {
+                    // A destination this engine can publish to whose adapter
+                    // could not be built (a missing credential) is the
+                    // uploader's own failure, not a preflight refusal: the
+                    // shipped engine builds its uploader, the uploader raises,
+                    // and the run reports one failed row and exits 3.
+                    build_failure.get_or_insert_with(|| {
+                        credential_message(platform).unwrap_or_else(|| {
+                            format!("{platform}: no credential is stored for this account")
+                        })
+                    });
+                    false
+                }
+            }
+        })
         .collect();
     if !unsupported.is_empty() {
         return LiveOutcome::Failed {
@@ -494,34 +568,31 @@ where
         confirmed = stored;
     }
 
-    // The adapter, built now — after the window and after the plan, as the
-    // shipped engine builds its uploader. A credential problem is the uploader's
-    // own failure, reported per destination, not a preflight refusal.
-    let publisher = match build() {
-        Ok(publisher) => publisher,
-        Err(message) => {
-            // `AdapterError`'s `Display` prefixes the platform (`bluesky: …`) for
-            // a log line; the document carries the uploader's own sentence, which
-            // has no prefix.
-            let message = message
-                .strip_prefix("bluesky: ")
-                .unwrap_or(&message)
-                .to_owned();
-            return LiveOutcome::Published {
-                composition: Box::new(composition),
-                report: Box::new(credential_failure_report(&confirmed, &message)),
-                states: credential_failure_states(&confirmed, &message),
-                status: "failed".to_owned(),
-                video_id,
-                caption: request.body.clone(),
-                captions: BTreeMap::new(),
-                rate_limits: Vec::new(),
-                cooldown_write_error: None,
-                now_ms: context.now_ms,
-            };
-        }
-    };
-    let publishers = PublisherSet::new().with(&publisher);
+    // A credential problem is the uploader's own failure, reported per
+    // destination, not a preflight refusal: the shipped engine builds its
+    // uploader, the uploader raises, and the run reports one failed row and
+    // exits 3.
+    if let Some(message) = build_failure {
+        return LiveOutcome::Published {
+            composition: Box::new(composition),
+            report: Box::new(credential_failure_report(&confirmed, &message)),
+            states: credential_failure_states(&confirmed, &message),
+            status: "failed".to_owned(),
+            video_id,
+            caption: request.body.clone(),
+            captions: BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: context.now_ms,
+        };
+    }
+
+    // The adapters, registered now — after the window and after the plan, as the
+    // shipped engine builds its uploader.
+    let mut publishers = PublisherSet::new();
+    for adapter in &built {
+        publishers.insert(adapter.as_ref());
+    }
     let mut pipeline = Pipeline::new(&mut gate, publishers);
 
     let mut sink = match StateDocumentSink::open(
@@ -548,15 +619,17 @@ where
         journal: &mut journal_sink,
         state: &mut sink,
     };
-    let account = (context.account)("bluesky");
     let report = pipeline
         .publish(
             &mut confirmed,
             PublishContext {
                 now_ms: context.now_ms,
-                account: &account,
+                // The single-account fallback is the first destination's own
+                // account; `account_for` is what the gate actually charges.
+                account: &(context.account)("bluesky"),
                 owner: context.owner,
                 state: Some(&mut composite),
+                account_for: Some(context.account),
             },
         )
         .await;
@@ -608,7 +681,12 @@ fn read_only_limits(dir: &Path, now_ms: i64) -> xpst_limits::LimitsStore {
     }
 }
 
-/// A `MediaMeasurement` from the file's metadata, without probing it.
+/// A `MediaMeasurement` from the file's metadata and the media probe.
+///
+/// The probe is `xpst-media`'s, the same one the planner and the YouTube
+/// adapter read, so the route plan and the uploader cannot disagree about what a
+/// file is. A file the probe cannot read contributes only its size — which is
+/// what Python's `measured_video_format` leaves behind (`None`, never a guess).
 fn measure(path: &str) -> MediaMeasurement {
     let expanded = xpst_config::expand_home(path);
     let path_buf = Path::new(&expanded);
@@ -618,15 +696,41 @@ fn measure(path: &str) -> MediaMeasurement {
         .and_then(|extension| extension.to_str())
         .map(|extension| format!(".{}", extension.to_ascii_lowercase()))
         .unwrap_or_default();
+    let probe = xpst_media::specs::probe(path_buf).ok();
+    let duration_s = probe.as_ref().and_then(|probe| {
+        probe.format.duration.as_ref().and_then(|value| {
+            value
+                .as_str()
+                .and_then(|raw| raw.parse::<f64>().ok())
+                .or_else(|| value.as_f64())
+        })
+    });
+    let video_stream = probe.as_ref().and_then(|probe| {
+        probe
+            .streams
+            .iter()
+            .find(|stream| stream.codec_type.as_deref() == Some("video"))
+    });
+    let dimension = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value != 0)
+    };
     MediaMeasurement {
         container,
         size_bytes: metadata.as_ref().map(std::fs::Metadata::len),
         name: Some(path.to_owned()),
-        duration_s: None,
-        width: None,
-        height: None,
-        video_codec: None,
-        has_audio: false,
+        duration_s,
+        width: video_stream.and_then(|stream| dimension(stream.width.as_ref())),
+        height: video_stream.and_then(|stream| dimension(stream.height.as_ref())),
+        video_codec: video_stream.and_then(|stream| stream.codec_name.clone()),
+        has_audio: probe.as_ref().is_some_and(|probe| {
+            probe
+                .streams
+                .iter()
+                .any(|stream| stream.codec_type.as_deref() == Some("audio"))
+        }),
     }
 }
 
@@ -947,6 +1051,23 @@ pub fn sent_captions(confirmed: &ConfirmedPlan) -> BTreeMap<String, String> {
                 .map(|intent| (record.platform().to_owned(), intent.caption.clone()))
         })
         .collect()
+}
+
+/// The sentence the shipped uploader raises when it has no credential, per
+/// platform.
+///
+/// Each is the uploader's own `ValueError`/`UploadResult` text, which the upload
+/// service turns into a failed row and the run exits the auth family. Reproduced
+/// verbatim so the document matches — a different sentence here would be a
+/// different document for the same fact.
+#[must_use]
+pub fn credential_message(platform: &str) -> Option<String> {
+    match platform {
+        "bluesky" => Some(NOT_CONFIGURED.to_owned()),
+        "youtube" => Some(crate::youtube::NOT_CONFIGURED.to_owned()),
+        "x" => Some(crate::x::NOT_CONFIGURED.to_owned()),
+        _ => None,
+    }
 }
 
 /// The message the shipped uploader raises when it has no credential.

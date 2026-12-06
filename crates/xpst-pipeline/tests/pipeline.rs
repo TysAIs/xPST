@@ -166,6 +166,7 @@ async fn full_success_publishes_after_the_gate_and_records_before_the_state_writ
                 account: "acct-1",
                 owner: OWNER,
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -222,6 +223,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -253,6 +255,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -274,6 +277,7 @@ async fn a_deferral_is_not_a_failure_and_stays_retryable() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -304,6 +308,7 @@ async fn a_dedup_no_op_is_skipped_duplicate_and_never_counted_as_posted() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -341,6 +346,7 @@ async fn a_duplicate_beside_a_post_does_not_inflate_the_post_count() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -378,6 +384,7 @@ async fn a_limits_refusal_short_circuits_the_provider() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -434,6 +441,7 @@ async fn a_plan_refusal_is_reported_and_never_attempted() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -466,6 +474,7 @@ async fn a_plan_refusal_is_reported_and_never_attempted() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -480,9 +489,9 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
     let log = CallLog::new();
     let mut gate = FakeGate::new(log.clone());
     let alpha = FakePublisher::scripted("alpha")
-        .then(ProviderOutcome::Unknown {
-            detail: "the socket closed before the response arrived".to_owned(),
-        })
+        .then(ProviderOutcome::unknown(
+            "the socket closed before the response arrived".to_owned(),
+        ))
         .then(ProviderOutcome::Published {
             post_id: "alpha-post-2".to_owned(),
             url: None,
@@ -503,6 +512,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -528,6 +538,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -549,6 +560,7 @@ async fn an_unconfirmed_attempt_must_be_reconciled_before_it_is_retried() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -565,9 +577,7 @@ async fn a_reconcile_that_finds_the_post_publishes_from_evidence_without_a_secon
     let log = CallLog::new();
     let mut gate = FakeGate::new(log);
     let alpha = FakePublisher::scripted("alpha")
-        .then(ProviderOutcome::Unknown {
-            detail: "response lost".to_owned(),
-        })
+        .then(ProviderOutcome::unknown("response lost".to_owned()))
         .reconcile_always(ReconcileOutcome::Found {
             post_id: "alpha-already-there".to_owned(),
             url: Some("https://example.invalid/alpha/1".to_owned()),
@@ -584,6 +594,7 @@ async fn a_reconcile_that_finds_the_post_publishes_from_evidence_without_a_secon
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -597,6 +608,7 @@ async fn a_reconcile_that_finds_the_post_publishes_from_evidence_without_a_secon
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -656,6 +668,7 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -675,6 +688,7 @@ async fn re_running_a_partial_plan_publishes_only_what_is_left() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -722,6 +736,7 @@ async fn retryable_failures_stop_at_the_retry_budget() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -763,6 +778,7 @@ async fn a_rate_limit_defers_and_tells_the_gate() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -805,6 +821,7 @@ async fn a_destination_leased_by_another_owner_is_refused_not_stolen() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -843,6 +860,7 @@ async fn a_plan_that_needs_an_unregistered_publisher_fails_before_anything_is_ca
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await
@@ -879,6 +897,7 @@ async fn a_failed_state_write_is_reported_without_rewriting_the_outcome() {
                 account: "acct-1",
                 owner: OWNER,
                 state: Some(&mut sink),
+                account_for: None,
             },
         )
         .await
@@ -990,6 +1009,7 @@ async fn the_route_planner_confirms_and_publishes_a_text_post_end_to_end() {
                 account: "acct-1",
                 owner: OWNER,
                 state: None,
+                account_for: None,
             },
         )
         .await

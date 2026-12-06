@@ -45,6 +45,8 @@ pub mod report;
 pub mod request;
 pub mod state_sink;
 pub mod window;
+pub mod x;
+pub mod youtube;
 
 pub use bluesky::{live_publisher, AdapterError, BlueskyPublisher, PLATFORM as BLUESKY_PLATFORM};
 pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
@@ -56,6 +58,8 @@ pub use report::{live_cli, live_exit_code, live_mcp};
 pub use request::{CliArguments, PostRequest, UsageError};
 pub use state_sink::StateDocumentSink;
 pub use window::{deferral_note, DeferralNote, PostingWindow};
+pub use x::XPublisherAdapter;
+pub use youtube::YouTubePublisher;
 
 /// The clock a dry run reads, with the shipped `XPST_NOW_MS` override.
 ///

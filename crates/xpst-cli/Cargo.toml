@@ -51,6 +51,11 @@ xpst-mcp = { version = "1.3.0", path = "../xpst-mcp" }
 # into the pipeline's plan/confirm. It lives below both surfaces (design §5.1),
 # so the CLI and the MCP tool serve one document.
 xpst-publish = { version = "1.3.0", path = "../xpst-publish" }
+# Tranche 6: the live `post` builds the YouTube and X adapters too, and the
+# adapter factory's return type is the pipeline's `DestinationPublisher` trait.
+# Both crates are already in the composition root's graph.
+xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
+xpst-provider-x = { version = "1.3.0", path = "../xpst-provider-x" }
 # The live `post` drives the async pipeline from a synchronous command, so the
 # CLI names the runtime it builds. `xpst-mcp` already links tokio; this is the
 # same crate, not a second one.

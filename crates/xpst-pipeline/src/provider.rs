@@ -69,10 +69,27 @@ pub enum ProviderOutcome {
         metadata: serde_json::Map<String, serde_json::Value>,
     },
     /// The call's result cannot be determined locally.
-    Unknown { detail: String },
+    ///
+    /// `code` is the adapter's own stable code when it has one
+    /// (`YOUTUBE_UPLOAD_UNCONFIRMED`), because the shipped document reports the
+    /// uploader's code and a caller branches on it. `None` is the generic
+    /// `PROVIDER_OUTCOME_UNKNOWN`.
+    Unknown {
+        detail: String,
+        code: Option<String>,
+    },
 }
 
 impl ProviderOutcome {
+    /// An unconfirmed attempt with no adapter-specific code.
+    #[must_use]
+    pub fn unknown(detail: impl Into<String>) -> Self {
+        Self::Unknown {
+            detail: detail.into(),
+            code: None,
+        }
+    }
+
     /// A retryable failure.
     #[must_use]
     pub fn retryable(code: impl Into<String>, detail: impl Into<String>) -> Self {

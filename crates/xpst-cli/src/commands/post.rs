@@ -199,6 +199,15 @@ fn run_live(
         }
     };
     let owner = format!("xpst-cli:{}", std::process::id());
+    // The adapters are built on first use, so the window and the plan run before
+    // any credential is read — exactly as the shipped engine builds its uploader
+    // only after the deferral and the plan. A destination whose credential is
+    // missing answers `None`, which the composition root reports as the
+    // uploader's own failure (one failed row, exit 3).
+    let adapters =
+        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+            build_adapter(view, config_dir, platform)
+        };
     let context = LiveContext {
         host,
         config_dir,
@@ -208,33 +217,7 @@ fn run_live(
         account: &account,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
-    };
-
-    // The adapter is built on first use, so the window and the plan run before
-    // any credential is read — exactly as the shipped engine builds its uploader
-    // only after the deferral and the plan.
-    let service = view.python_text("bluesky", "service");
-    let identifier = {
-        let from_store = xpst_auth::credentials::CredentialStore::new(config_dir)
-            .retrieve("bluesky_identifier")
-            .unwrap_or_default();
-        if from_store.trim().is_empty() {
-            view.python_text("bluesky", "identifier")
-        } else {
-            from_store
-        }
-    };
-    let app_password = xpst_auth::credentials::CredentialStore::new(config_dir)
-        .retrieve("bluesky_app_password")
-        .unwrap_or_default();
-    let mut adapter: Option<Result<xpst_publish::BlueskyPublisher<_>, String>> = None;
-    let mut build = || {
-        adapter
-            .get_or_insert_with(|| {
-                xpst_publish::live_publisher(&service, &identifier, &app_password)
-                    .map_err(|error| error.to_string())
-            })
-            .clone()
+        adapters: &adapters,
     };
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -250,9 +233,7 @@ fn run_live(
             return exit::GENERAL;
         }
     };
-    let outcome = runtime.block_on(xpst_publish::live::publish_live_with(
-        &context, request, &mut build,
-    ));
+    let outcome = runtime.block_on(xpst_publish::live::publish_live_with(&context, request));
     let code = live_exit_code(&outcome);
 
     if json_mode {
@@ -262,6 +243,102 @@ fn run_live(
         let _ = write_text(out, &render_live(&outcome));
     }
     code
+}
+
+/// Build the adapter for one destination, or `None` when its credential is
+/// missing.
+///
+/// Each provider reads the credential the shipped engine reads:
+///
+/// * **Bluesky** — the handle (the encrypted store's `bluesky_identifier`, else
+///   `accounts.bluesky.identifier`) and the app password.
+/// * **YouTube** — the access token the credential store holds
+///   (`youtube_token`, the same entry `connect` writes).
+/// * **X** — the OAuth 1.0a quartet from `accounts.x` (`api_key`, `api_secret`,
+///   `access_token`, `access_token_secret`), which is what the shipped `api_v2`
+///   path reads.
+///
+/// A missing credential is `None`, not an error: the composition root turns it
+/// into the uploader's own sentence (`BLUESKY_NOT_CONFIGURED`,
+/// `YOUTUBE_AUTH_EXPIRED`, `X_API_V2_NOT_CONFIGURED`) so the document and the
+/// exit code match the shipped engine.
+fn build_adapter(
+    view: &ConfigView,
+    config_dir: &std::path::Path,
+    platform: &str,
+) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+    let store = xpst_auth::credentials::CredentialStore::new(config_dir);
+    match platform {
+        "bluesky" => {
+            let service = view.python_text("bluesky", "service");
+            let identifier = {
+                let from_store = store.retrieve("bluesky_identifier").unwrap_or_default();
+                if from_store.trim().is_empty() {
+                    view.python_text("bluesky", "identifier")
+                } else {
+                    from_store
+                }
+            };
+            let app_password = store.retrieve("bluesky_app_password").unwrap_or_default();
+            xpst_publish::live_publisher(&service, &identifier, &app_password)
+                .ok()
+                .map(|publisher| {
+                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+                })
+        }
+        "youtube" => {
+            let token = youtube_access_token(view, &store);
+            xpst_publish::youtube::live_publisher(&token)
+                .ok()
+                .map(|publisher| {
+                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+                })
+        }
+        "x" => {
+            let credentials = xpst_provider_x::Credentials::new(
+                view.python_text("x", "api_key"),
+                view.python_text("x", "api_secret"),
+                view.python_text("x", "access_token"),
+                view.python_text("x", "access_token_secret"),
+            );
+            xpst_publish::x::live_publisher(credentials)
+                .ok()
+                .map(|publisher| {
+                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+                })
+        }
+        _ => None,
+    }
+}
+
+/// The YouTube access token the credential store holds.
+///
+/// `connect` writes `youtube_token` (the `google.oauth2.credentials` JSON) into
+/// the encrypted store and `youtube_token.json` beside it; the token document's
+/// `token` field is the bearer. An absent or unreadable document is an empty
+/// string, which the adapter reports as `YOUTUBE_AUTH_EXPIRED`.
+fn youtube_access_token(
+    view: &ConfigView,
+    store: &xpst_auth::credentials::CredentialStore,
+) -> String {
+    let document = store.retrieve_json("youtube_token").or_else(|| {
+        let path = view.python_text("youtube", "token_file");
+        let path = if path.trim().is_empty() {
+            "~/.xpst/credentials/youtube_token.json".to_owned()
+        } else {
+            path
+        };
+        let path = xpst_config::expand_home(&path);
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+    });
+    document
+        .as_ref()
+        .and_then(|document| document.get("token"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The plain-text rendering of a live outcome.

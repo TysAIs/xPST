@@ -54,6 +54,14 @@ xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
 # request mapping is exercised either way.
 xpst-provider = { version = "1.3.0", path = "../xpst-provider", features = ["live-http"] }
 xpst-provider-bluesky = { version = "1.3.0", path = "../xpst-provider-bluesky" }
+# Tranche 6: the two providers whose clients are the most mature in the tree.
+# Both are wired to the pipeline through their own `DestinationPublisher`
+# adapter (`youtube.rs`, `x.rs`); neither re-implements the publish loop.
+xpst-provider-x = { version = "1.3.0", path = "../xpst-provider-x" }
+xpst-provider-youtube = { version = "1.3.0", path = "../xpst-provider-youtube" }
+# The media probe the YouTube adapter resolves its publish mode from. The
+# planner reads the same crate, so the two cannot disagree about what a file is.
+xpst-media = { version = "1.3.0", path = "../xpst-media" }
 # The state document (`state.json`) and the schedule store the posting window
 # writes to. Both are reached through their own crates, never re-implemented.
 xpst-state.workspace = true
