@@ -226,11 +226,12 @@ fn request_for(intent: &DestinationIntent, account: &str) -> PublishRequest {
 }
 
 /// The account a publish is charged to, from the intent's platform.
+///
+/// The pipeline passes the account through `PublishContext`; the adapter has no
+/// config of its own, so the intent's platform is the only stable key it can
+/// use. The caller's `account_for` closure is what actually names the handle;
+/// this is the fallback the client records in its duplicate ledger.
 fn account_for(intent: &DestinationIntent) -> String {
-    // The pipeline passes the account through `PublishContext`; the adapter has
-    // no config of its own, so the intent's platform is the only stable key it
-    // can use. The caller's `account_for` closure is what actually names the
-    // handle; this is the fallback the client records in its duplicate ledger.
     intent.platform.clone()
 }
 
