@@ -368,6 +368,14 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     };
     // `TZ` is process-wide and the zone helpers read it directly, so the replay
     // sets it for the duration of the run and restores it afterwards.
+    //
+    // The lock is CRATE-WIDE, not per-test: `every_captured_live_document_is_
+    // reproduced` and `only_a_run_that_reaches_a_provider_journals_a_plan` both
+    // replay the whole fixture, and a per-test lock let them interleave — one
+    // test's `TZ` restore landed inside the other's run, so the second test
+    // replayed a document in the wrong zone and failed with a diff that named
+    // nothing. A `static` inside a function is one item for the whole crate, so
+    // this is the crate-wide lock the card's lessons ask for.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = ENV_LOCK
         .lock()
@@ -489,7 +497,10 @@ fn every_captured_live_document_is_reproduced() {
             "{name} must be in the fixture"
         );
     }
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("live-fixture");
+    // A scratch root of this test's own: the journal test replays the same
+    // fixture, and a shared root let one test's `remove_dir_all` delete the
+    // other's profile mid-run (a `config.yaml` that vanished under a replay).
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("live-fixture-documents");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("scratch root");
 

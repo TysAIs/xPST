@@ -364,7 +364,8 @@ async fn an_over_limit_caption_refuses_before_any_upload() {
 async fn a_rejected_app_password_surfaces_as_needs_reauth() {
     let fake = FakeTransport::new();
     fake.fail_session(TransportError::CredentialsRejected {
-        detail: "InvalidIdentifier: unable to resolve handle".to_owned(),
+        detail: "createSession answered HTTP 400 (InvalidIdentifier: unable to resolve handle)"
+            .to_owned(),
     });
     let provider = provider(fake);
 

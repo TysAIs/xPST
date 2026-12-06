@@ -227,8 +227,12 @@ async fn a_readback_that_cannot_log_in_is_unconfirmed_with_the_reason() {
 #[tokio::test]
 async fn authenticate_reports_a_rejected_password_as_needs_reauth() {
     let fake = FakeTransport::new();
+    // The transport's own wording: `createSession answered HTTP 400
+    // (InvalidPassword: …)`. The shipped `_create_session` renders
+    // `BLUESKY_AUTH_FAILED` only for a 400/401 whose body carries one of the
+    // three auth error names, so the name has to be in the detail.
     fake.fail_session(TransportError::CredentialsRejected {
-        detail: "InvalidPassword: invalid password".to_owned(),
+        detail: "createSession answered HTTP 400 (InvalidPassword: invalid password)".to_owned(),
     });
     let provider = provider(fake);
 
@@ -240,6 +244,30 @@ async fn authenticate_reports_a_rejected_password_as_needs_reauth() {
             xpst_provider_bluesky::AuthFailure::NeedsReauth { .. }
         ),
         "{failure:?}"
+    );
+}
+
+/// A 401 whose body carries no auth error name is NOT a rejected credential:
+/// the shipped `_create_session` raises `BLUESKY_SESSION_ERROR: createSession
+/// answered HTTP 401` for it, and `post_text` wraps that as
+/// `BLUESKY_POST_FAILED: …`. The two are different facts and the shipped engine
+/// words them differently.
+#[tokio::test]
+async fn a_401_without_an_auth_error_name_is_the_session_error() {
+    let fake = FakeTransport::new();
+    fake.fail_session(TransportError::Unauthorized {
+        detail: "createSession answered HTTP 401".to_owned(),
+    });
+    let provider = provider(fake);
+
+    let failure = provider.authenticate().await.expect_err("login must fail");
+
+    let xpst_provider_bluesky::AuthFailure::Unavailable { detail, .. } = &failure else {
+        panic!("a nameless 401 is not a rejected credential: {failure:?}");
+    };
+    assert_eq!(
+        detail,
+        "BLUESKY_SESSION_ERROR: createSession answered HTTP 401"
     );
 }
 

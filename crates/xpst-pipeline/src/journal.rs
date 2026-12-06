@@ -459,6 +459,9 @@ fn outcome_to_json(outcome: &DestinationOutcome) -> Value {
             "source": refused.source.as_str(),
             "retry_after_ms": refused.retry_after_ms,
             "plan_state": refused.plan_state.map(|state| state.as_str()),
+            // The shipped cooldown branch's own metadata, so a resumed plan
+            // serves the same document the first attempt would have.
+            "metadata": refused.metadata,
         }),
         DestinationOutcome::Failed(failed) => json!({
             "kind": "failed",
@@ -645,6 +648,13 @@ fn outcome_from_json(value: &Value) -> Result<DestinationOutcome, JournalError> 
                 .get("plan_state")
                 .and_then(Value::as_str)
                 .and_then(parse_destination_state),
+            // A plan written before this field existed has no metadata; an
+            // absent object is an empty one, not a corrupt plan.
+            metadata: object
+                .get("metadata")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default(),
         })),
         "failed" => Ok(DestinationOutcome::Failed(FailedOutcome {
             class: parse_failure_class(&text("class")?)?,

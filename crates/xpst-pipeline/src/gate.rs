@@ -118,6 +118,20 @@ pub trait LimitsGate {
         detail: &str,
     ) {
     }
+
+    /// The cooldown record a DEFER is pacing against, as the shipped
+    /// `CooldownStore` renders it (`strikes`, `until_iso`, `last_hit_iso`,
+    /// `last_reason`, `clean_publishes_since_hit`).
+    ///
+    /// The shipped `upload_to_platform` cooldown branch reports the ledger's own
+    /// `until_iso` as the deferral's `resume_after` and its `remaining_s` as the
+    /// metadata's, so the pipeline needs the record to reproduce the document.
+    /// A gate that owns no cooldown ledger answers `None`, and the pipeline falls
+    /// back to the instant it was given.
+    #[allow(unused_variables)]
+    fn cooldown_record(&self, platform: &str) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 /// [`LimitsGate`] over a [`LimitsStore`] — the real policy, no network.

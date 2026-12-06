@@ -106,6 +106,13 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
                 entry.insert("platform".to_owned(), json!(platform));
                 entry.insert("retryable".to_owned(), json!(true));
                 entry.insert("terminal".to_owned(), json!(false));
+                // `_result_to_dict` adds the hint for ANY failed row carrying an
+                // error, and a 429 is a failed row in the shipped document — so
+                // the shipped `describe_remediation` runs on it too (and returns
+                // `None` for `BLUESKY_RATE_LIMITED`, whose text matches none of
+                // its three families). Emitting the hint only on the `Failed`
+                // arm left this branch without one, which is a document diff the
+                // moment a rate-limit sentence does match.
                 if let Some(hint) = remediation_hint(platform, &deferred.detail) {
                     entry.insert("hint".to_owned(), json!(hint));
                 }
@@ -723,8 +730,10 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             // The shipped `UploadResult` for a 429 is a FAILURE carrying the
             // uploader's own metadata (`{code: rate_limited, retry_after_s,
             // status: 429}`), because the text path has no cooldown gate to turn
-            // it into a wait. A pacing deferral stays `deferred` with no
-            // metadata.
+            // it into a wait. A pacing deferral is the shipped cooldown branch's
+            // own metadata — `{deferred: true, cooldown: true, dry_run: false,
+            // resume_after: <until_iso>, remaining_s: <seconds>}` — which the MCP
+            // document serves verbatim.
             if deferred.source == xpst_pipeline::outcome::DeferSource::RateLimit {
                 (
                     false,
@@ -743,7 +752,7 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
                     Value::Null,
                     json!(deferred.detail),
                     None,
-                    json!({}),
+                    Value::Object(deferred.metadata.clone()),
                 )
             }
         }
@@ -754,7 +763,10 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             Value::Null,
             json!(refused.detail),
             Some(false),
-            json!({}),
+            // A limits refusal is the shipped cooldown branch, whose
+            // `UploadResult` metadata the MCP document serves verbatim; every
+            // other refusal carries none.
+            Value::Object(refused.metadata.clone()),
         ),
         DestinationOutcome::Unconfirmed(unconfirmed) => (
             false,
@@ -1105,6 +1117,69 @@ mod tests {
         assert_eq!(entry["outcome"], json!("deferred"));
         assert_eq!(entry["success"], json!(false));
         assert_eq!(entry["retryable"], Value::Null);
+    }
+
+    /// A pacing deferral's MCP entry is the shipped cooldown branch's own
+    /// metadata, served verbatim — not an empty object.
+    #[test]
+    fn a_pacing_deferral_serves_the_cooldown_branch_metadata() {
+        let mut metadata = serde_json::Map::new();
+        metadata.insert("deferred".to_owned(), json!(true));
+        metadata.insert("cooldown".to_owned(), json!(true));
+        metadata.insert("dry_run".to_owned(), json!(false));
+        metadata.insert("resume_after".to_owned(), json!("2026-12-05T13:00:00"));
+        metadata.insert("remaining_s".to_owned(), json!(3600.0));
+        let entry = mcp_result_entry(
+            "bluesky",
+            &DestinationOutcome::Deferred(xpst_pipeline::outcome::DeferredOutcome {
+                resume_after_ms: 1_000,
+                source: xpst_pipeline::outcome::DeferSource::Pacing,
+                detail: "RATE_LIMIT_COOLDOWN: bluesky cooling".to_owned(),
+                metadata,
+            }),
+        );
+        assert_eq!(entry["outcome"], json!("deferred"));
+        assert_eq!(entry["metadata"]["cooldown"], json!(true));
+        assert_eq!(entry["metadata"]["remaining_s"], json!(3600.0));
+        assert_eq!(
+            entry["metadata"]["resume_after"],
+            json!("2026-12-05T13:00:00")
+        );
+    }
+
+    /// A limits refusal's MCP entry carries the shipped cooldown branch's
+    /// metadata too (the pipeline records it on the refusal), and its CLI entry
+    /// is the plan's own `unsupported_format_result` row.
+    #[test]
+    fn a_limits_refusal_serves_the_cooldown_metadata() {
+        let mut metadata = serde_json::Map::new();
+        metadata.insert("deferred".to_owned(), json!(true));
+        metadata.insert("cooldown".to_owned(), json!(true));
+        metadata.insert("dry_run".to_owned(), json!(false));
+        metadata.insert("resume_after".to_owned(), json!("2026-12-05T13:00:00"));
+        metadata.insert("remaining_s".to_owned(), json!(3600.0));
+        let outcome = DestinationOutcome::Refused(xpst_pipeline::outcome::RefusedOutcome {
+            code: "COOLDOWN_ACTIVE".to_owned(),
+            detail: "cooling".to_owned(),
+            source: xpst_pipeline::outcome::RefusalSource::Limits,
+            retry_after_ms: Some(3_600_000),
+            plan_state: None,
+            metadata,
+        });
+        let entry = mcp_result_entry("bluesky", &outcome);
+        assert_eq!(entry["outcome"], json!("failed"));
+        assert_eq!(entry["retryable"], json!(false));
+        assert_eq!(entry["metadata"]["cooldown"], json!(true));
+        assert_eq!(
+            entry["metadata"]["resume_after"],
+            json!("2026-12-05T13:00:00")
+        );
+        // The CLI entry is `_result_to_dict` over the plan's own row: no
+        // metadata, `retryable: false`, `terminal: true`.
+        let cli = cli_platform_entry("bluesky", &outcome);
+        assert_eq!(cli["retryable"], json!(false));
+        assert_eq!(cli["terminal"], json!(true));
+        assert_eq!(cli.get("hint"), None);
     }
 
     /// The shipped text path has no cooldown gate, so a 429 is the uploader's

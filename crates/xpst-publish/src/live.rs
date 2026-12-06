@@ -63,7 +63,7 @@ use xpst_core::plan::{DestinationState, MediaMeasurement, RouteRequest};
 use xpst_core::preflight::PreflightHost;
 use xpst_pipeline::intent::{ConfirmedPlan, MediaRef, PublicationContent};
 use xpst_pipeline::journal::{JournalSink, PlanJournal};
-use xpst_pipeline::outcome::{DestinationOutcome, FailureClass, PlanState};
+use xpst_pipeline::outcome::{DestinationOutcome, PlanState};
 use xpst_pipeline::pipeline::{DestinationReport, PlanReport, PublishContext, PublishError};
 use xpst_pipeline::provider::PublisherSet;
 use xpst_pipeline::Pipeline;
@@ -566,7 +566,7 @@ where
         Err(error) => return publish_error(error),
     };
 
-    let states = destination_states(&report, &composition);
+    let states = destination_states(&report, &composition, &gate, context.now_ms);
     let status = outcome_state(&states);
     LiveOutcome::Published {
         composition: Box::new(composition),
@@ -670,7 +670,12 @@ impl xpst_pipeline::pipeline::StateSink for CompositeSink<'_> {
 /// and `unsupported_format` otherwise; an unconfirmed attempt is `pending`, and a
 /// failure is `failed`.
 #[must_use]
-pub fn destination_states(report: &PlanReport, composition: &Composition) -> Vec<Value> {
+pub fn destination_states(
+    report: &PlanReport,
+    composition: &Composition,
+    gate: &DualLedgerGate,
+    now_ms: i64,
+) -> Vec<Value> {
     let refused_visibility: Vec<String> = composition
         .route_plan
         .destinations
@@ -688,7 +693,7 @@ pub fn destination_states(report: &PlanReport, composition: &Composition) -> Vec
                 "state": state,
                 "reason": reason_for(entry),
                 "is_failure": state == "failed",
-                "resume_after": resume_after(entry),
+                "resume_after": resume_after(entry, gate, now_ms),
                 "connect_command": connect_command(entry, state),
             })
         })
@@ -808,7 +813,7 @@ fn reason_for(entry: &DestinationReport) -> Value {
     }
 }
 
-fn resume_after(entry: &DestinationReport) -> Value {
+fn resume_after(entry: &DestinationReport, gate: &DualLedgerGate, now_ms: i64) -> Value {
     match entry.outcome.as_ref() {
         // A provider rate limit is a failure row in the shipped document, and a
         // failure row carries no resume instant — the `Retry-After` lives in the
@@ -818,18 +823,47 @@ fn resume_after(entry: &DestinationReport) -> Value {
         {
             Value::Null
         }
+        // A pacing deferral is the shipped `upload_to_platform` cooldown branch:
+        // `resume_after` is the cooldown ledger's own `until_iso` (a NAIVE local
+        // instant, `timespec="seconds"`), not the gate's instant rendered with an
+        // offset. The two name the same moment; only the string differs, and the
+        // string is part of the compared document.
+        Some(DestinationOutcome::Deferred(deferred))
+            if deferred.source == xpst_pipeline::outcome::DeferSource::Pacing =>
+        {
+            gate.cooldown_record(&entry.platform)
+                .and_then(|record| record.get("until_iso"))
+                .and_then(Value::as_str)
+                .map_or_else(
+                    || Value::String(crate::defer::iso_from_ms_public(deferred.resume_after_ms)),
+                    |until| Value::String(until.to_owned()),
+                )
+        }
         Some(DestinationOutcome::Deferred(deferred)) => {
             Value::String(crate::defer::iso_from_ms_public(deferred.resume_after_ms))
         }
         // A limits refusal carries the instant its cooldown lifts, and the
-        // shipped engine reports it on the same field.
+        // shipped engine reports it on the same field. `retry_after_ms` is a
+        // DURATION (the gate answers `until - now`), so the instant is
+        // `now + retry_after_ms` — rendering the duration as an epoch instant
+        // would name 1970. The shipped cooldown branch's own `resume_after`
+        // (the ledger's `until_iso`) wins when the pipeline recorded it.
         Some(DestinationOutcome::Refused(refused))
             if refused.source == xpst_pipeline::outcome::RefusalSource::Limits =>
         {
             refused
-                .retry_after_ms
-                .map(crate::defer::iso_from_ms_public)
-                .map_or(Value::Null, Value::String)
+                .metadata
+                .get("resume_after")
+                .and_then(Value::as_str)
+                .map(|until| Value::String(until.to_owned()))
+                .or_else(|| {
+                    refused.retry_after_ms.map(|wait| {
+                        Value::String(crate::defer::iso_from_ms_public(
+                            now_ms.saturating_add(wait),
+                        ))
+                    })
+                })
+                .unwrap_or(Value::Null)
         }
         _ => Value::Null,
     }
@@ -945,22 +979,13 @@ fn credential_failure_states(confirmed: &ConfirmedPlan, message: &str) -> Vec<Va
 
 /// The report for a run whose adapter could not be built.
 fn credential_failure_report(confirmed: &ConfirmedPlan, message: &str) -> PlanReport {
-    let entries = confirmed
-        .destinations()
-        .iter()
-        .filter(|record| record.intent().is_some())
-        .map(|record| {
-            DestinationReport::from_outcome(
-                record.platform(),
-                DestinationOutcome::Failed(xpst_pipeline::outcome::FailedOutcome {
-                    class: FailureClass::Permanent,
-                    code: "BLUESKY_NOT_CONFIGURED".to_owned(),
-                    detail: message.to_owned(),
-                    attempts: 0,
-                    metadata: json!({"code": "auth"}),
-                }),
-            )
-        })
-        .collect();
-    PlanReport::from_entries(confirmed.plan_id(), entries)
+    PlanReport::credential_failure(
+        confirmed.plan_id(),
+        confirmed
+            .destinations()
+            .iter()
+            .filter(|record| record.intent().is_some())
+            .map(|record| record.platform().to_owned()),
+        message,
+    )
 }

@@ -42,8 +42,8 @@ use crate::intent::{
 };
 use crate::outcome::{
     DeferSource, DeferredOutcome, DestinationOutcome, DuplicateOutcome, FailedOutcome,
-    OutcomeCounts, PlanState, PublishEvidence, PublishedOutcome, RefusalSource, RefusedOutcome,
-    UnconfirmedOutcome,
+    FailureClass, OutcomeCounts, PlanState, PublishEvidence, PublishedOutcome, RefusalSource,
+    RefusedOutcome, UnconfirmedOutcome,
 };
 use crate::provider::{ProviderOutcome, PublisherSet, ReconcileOutcome};
 
@@ -216,6 +216,37 @@ impl PlanReport {
             plan_id: plan_id.into(),
             entries,
         }
+    }
+
+    /// A report for a run whose adapter could not be built.
+    ///
+    /// The shipped engine builds its uploader, the uploader raises
+    /// `BLUESKY_NOT_CONFIGURED`, and the upload service turns that into a
+    /// failed `UploadResult` — so the run reports one failed row per destination
+    /// the plan would have published to, and exits the auth family. The
+    /// `attempted_this_run` flag is what makes the exit code decide on it.
+    #[must_use]
+    pub fn credential_failure(
+        plan_id: impl Into<String>,
+        platforms: impl IntoIterator<Item = String>,
+        message: &str,
+    ) -> Self {
+        let entries = platforms
+            .into_iter()
+            .map(|platform| {
+                DestinationReport::from_outcome(
+                    platform,
+                    DestinationOutcome::Failed(FailedOutcome {
+                        class: FailureClass::Permanent,
+                        code: "BLUESKY_NOT_CONFIGURED".to_owned(),
+                        detail: message.to_owned(),
+                        attempts: 0,
+                        metadata: serde_json::json!({"code": "auth"}),
+                    }),
+                )
+            })
+            .collect();
+        Self::from_entries(plan_id, entries)
     }
 
     #[must_use]
@@ -500,6 +531,35 @@ impl<'a> Pipeline<'a> {
                 detail,
                 retry_after_ms,
             } => {
+                // A limits refusal is the shipped `upload_to_platform` cooldown
+                // branch: the document reports `deferred` with the ledger's own
+                // `until_iso`, and the MCP document serves the branch's own
+                // metadata verbatim. Any other refusal carries none.
+                let mut metadata = serde_json::Map::new();
+                if let Some(wait_ms) = retry_after_ms {
+                    // `retry_after_ms` is a DURATION (the gate answers
+                    // `until - now`), so the instant is `now + wait`.
+                    let until_ms = run.now_ms.saturating_add(wait_ms);
+                    metadata.insert("deferred".to_owned(), serde_json::json!(true));
+                    metadata.insert("cooldown".to_owned(), serde_json::json!(true));
+                    metadata.insert("dry_run".to_owned(), serde_json::json!(false));
+                    let until_iso = self
+                        .gate
+                        .cooldown_record(&platform)
+                        .and_then(|record| {
+                            record
+                                .get("until_iso")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| xpst_limits::iso_from_ms(until_ms));
+                    metadata.insert("resume_after".to_owned(), serde_json::json!(until_iso));
+                    let remaining_s = (wait_ms as f64) / 1000.0;
+                    metadata.insert(
+                        "remaining_s".to_owned(),
+                        serde_json::json!(round_half_even(remaining_s)),
+                    );
+                }
                 plan.settle(
                     index,
                     DestinationOutcome::Refused(RefusedOutcome {
@@ -508,21 +568,49 @@ impl<'a> Pipeline<'a> {
                         source: RefusalSource::Limits,
                         retry_after_ms,
                         plan_state: None,
+                        metadata,
                     }),
                 );
                 plan.release(&platform, run.owner);
                 return Ok(());
             }
             GateDecision::Defer { until_ms, detail } => {
+                // The shipped `upload_to_platform` cooldown branch builds the
+                // uploader's own `UploadResult` metadata, and the MCP document
+                // serves it verbatim: `{deferred: true, cooldown: true,
+                // dry_run: false, resume_after: <until_iso>, remaining_s:
+                // <seconds>}`. `resume_after` is the cooldown ledger's own
+                // `until_iso` — a naive local instant — and `remaining_s` is
+                // `round(remaining, 1)`.
+                let mut metadata = serde_json::Map::new();
+                metadata.insert("deferred".to_owned(), serde_json::json!(true));
+                metadata.insert("cooldown".to_owned(), serde_json::json!(true));
+                metadata.insert("dry_run".to_owned(), serde_json::json!(false));
+                let until_iso = self
+                    .gate
+                    .cooldown_record(&platform)
+                    .and_then(|record| {
+                        record
+                            .get("until_iso")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| xpst_limits::iso_from_ms(until_ms));
+                metadata.insert("resume_after".to_owned(), serde_json::json!(until_iso));
+                let remaining_s = (until_ms.saturating_sub(run.now_ms) as f64) / 1000.0;
+                metadata.insert(
+                    "remaining_s".to_owned(),
+                    serde_json::json!(round_half_even(remaining_s)),
+                );
                 plan.settle(
                     index,
                     DestinationOutcome::Deferred(DeferredOutcome {
                         resume_after_ms: until_ms,
                         source: DeferSource::Pacing,
                         detail,
-                        // The gate answered, not a provider: no uploader
-                        // metadata exists for this wait.
-                        metadata: serde_json::Map::new(),
+                        // The gate answered, not a provider: the metadata is the
+                        // shipped cooldown branch's own shape, not an uploader's.
+                        metadata,
                     }),
                 );
                 plan.release(&platform, run.owner);
@@ -594,6 +682,7 @@ impl<'a> Pipeline<'a> {
                             source: RefusalSource::Provider,
                             retry_after_ms: None,
                             plan_state: None,
+                            metadata: serde_json::Map::new(),
                         }),
                     );
                     plan.release(&platform, run.owner);
@@ -722,4 +811,29 @@ impl fmt::Display for DestinationReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.platform, self.outcome_word())
     }
+}
+
+/// `round(value, 1)` with CPython's tie rule.
+///
+/// Python rounds a decimal tie to the nearest EVEN digit (`round(2.5) == 2`),
+/// and `upload_to_platform` renders the cooldown's `remaining_s` with
+/// `round(remaining, 1)`. `f64::round` rounds half AWAY from zero, so a tie
+/// would print `2.5` where the shipped document prints `2.4` — a one-character
+/// document diff. The tie is detected on the exact binary value, which is what
+/// CPython's `_Py_dg_dtoa`-based `round` does too.
+fn round_half_even(value: f64) -> f64 {
+    let scaled = value * 10.0;
+    let floor = scaled.floor();
+    let fraction = scaled - floor;
+    let rounded = if (fraction - 0.5).abs() < f64::EPSILON * scaled.abs().max(1.0) {
+        // A tie: pick the even neighbour.
+        if floor % 2.0 == 0.0 {
+            floor
+        } else {
+            floor + 1.0
+        }
+    } else {
+        scaled.round()
+    };
+    rounded / 10.0
 }

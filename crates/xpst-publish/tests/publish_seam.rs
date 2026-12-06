@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use xpst_provider_bluesky::fake::FakeTransport;
 use xpst_provider_bluesky::{BlueskyCredentials, TransportError};
 use xpst_publish::bluesky::BlueskyPublisher;
@@ -146,6 +146,9 @@ async fn a_successful_publish_writes_one_record_and_flips_the_state_row() {
     let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
 
     let outcome = publish_live(&ctx, &text_request("hello from the seam"), &publisher).await;
+    // The served documents first, while `outcome` is still whole.
+    let document = xpst_publish::report::live_cli(&outcome, 0);
+    let mcp = xpst_publish::report::live_mcp(&outcome);
     let LiveOutcome::Published {
         report,
         states,
@@ -154,17 +157,54 @@ async fn a_successful_publish_writes_one_record_and_flips_the_state_row() {
         ..
     } = outcome
     else {
-        panic!("expected a publish, got {}", describe(&outcome));
+        panic!("expected a publish, got {document}");
     };
     assert_eq!(status, "posted", "{states:?}");
     assert_eq!(report.published(), vec!["bluesky"]);
     assert_eq!(publisher.provider().transport().record_count(), 1);
 
+    // The served documents: the CLI's `platforms.<p>` and the MCP tool's
+    // `results.<p>` both report the publish, and the MCP metadata carries the
+    // record key an agent needs to delete the post.
+    assert_eq!(document["status"], json!("posted"), "{document}");
+    assert_eq!(
+        document["destinations"][0]["state"],
+        json!("posted"),
+        "{document}"
+    );
+    assert_eq!(
+        document["platforms"]["bluesky"]["success"],
+        json!(true),
+        "{document}"
+    );
+    assert_eq!(
+        document["platforms"]["bluesky"]["outcome"],
+        json!("published"),
+        "{document}"
+    );
+    assert_eq!(
+        document.get("exit_code"),
+        None,
+        "a success carries no exit_code"
+    );
+    assert_eq!(mcp["results"]["bluesky"]["success"], json!(true), "{mcp}");
+    assert_eq!(
+        mcp["results"]["bluesky"]["metadata"]["content_type"],
+        json!("text"),
+        "{mcp}"
+    );
+    assert!(
+        mcp["results"]["bluesky"]["metadata"]["rkey"]
+            .as_str()
+            .is_some_and(|key| !key.is_empty()),
+        "the record key is reported: {mcp}"
+    );
+
     // `state.json` carries the platform's own id under the canonical key.
     let text = state_text(&dir);
     assert!(text.contains("\"posted_to\""), "{text}");
     assert!(text.contains("app.bsky.feed.post"), "{text}");
-    assert!(text.contains(&video_id), "{text}");
+    assert!(text.contains(video_id.as_str()), "{text}");
 
     // The journal carries the plan, so a re-run resumes instead of re-posting.
     // (The `.lock` file beside it is the advisory lock, not a second record.)
@@ -202,6 +242,24 @@ async fn a_429_defers_and_records_the_cooldown_in_both_ledgers() {
     let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
 
     let outcome = publish_live(&ctx, &text_request("throttled"), &publisher).await;
+    // The shipped document for a 429: `failed`, `retryable: true`, exit 4, and
+    // the uploader's own metadata — NOT a `deferred` row with a resume instant.
+    let document = xpst_publish::report::live_cli(&outcome, 4);
+    let row = &document["destinations"][0];
+    assert_eq!(row["state"], json!("failed"), "{document}");
+    assert_eq!(row["is_failure"], json!(true), "{document}");
+    assert_eq!(row["resume_after"], Value::Null, "{document}");
+    let entry = &document["platforms"]["bluesky"];
+    assert_eq!(entry["retryable"], json!(true), "{document}");
+    assert_eq!(entry["terminal"], json!(false), "{document}");
+    assert_eq!(document["exit_code"], json!(4), "{document}");
+    let mcp = xpst_publish::report::live_mcp(&outcome);
+    assert_eq!(
+        mcp["results"]["bluesky"]["metadata"],
+        json!({"code": "rate_limited", "retry_after_s": 900, "status": 429}),
+        "{mcp}"
+    );
+
     let LiveOutcome::Published {
         report,
         states,
@@ -258,6 +316,37 @@ async fn a_429_defers_and_records_the_cooldown_in_both_ledgers() {
     // Nothing was recorded as a post.
     let text = state_text(&dir);
     assert!(!text.contains("app.bsky.feed.post"), "{text}");
+}
+
+/// A 429 whose sentence IS the quota family carries the shipped hint on the CLI
+/// document.
+///
+/// `_result_to_dict` adds `describe_remediation`'s hint to ANY failed row with
+/// an error, and a 429 is a failed row — so the hint is part of the compared
+/// document on this branch too, not only on the `Failed` arm. (A real
+/// `BLUESKY_RATE_LIMITED` sentence matches none of the three families and gets
+/// no hint; this pins the branch that does.)
+#[tokio::test]
+async fn a_rate_limit_whose_sentence_is_the_quota_family_carries_the_hint() {
+    let dir = profile("throttled-quota");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    fake.fail_create(TransportError::RateLimited {
+        retry_after_s: Some(900),
+        detail: "RateLimitExceeded: daily quota exceeded".to_owned(),
+    });
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    let outcome = publish_live(&ctx, &text_request("throttled"), &publisher).await;
+    let document = xpst_publish::report::live_cli(&outcome, 4);
+    let entry = &document["platforms"]["bluesky"];
+    assert_eq!(entry["outcome"], json!("failed"), "{document}");
+    assert_eq!(entry["retryable"], json!(true), "{document}");
+    let hint = entry["hint"].as_str().expect("the shipped quota hint");
+    assert!(hint.starts_with("Daily API quota is used up."), "{hint}");
 }
 
 // ── 3. A lost answer ───────────────────────────────────────────────────────
@@ -415,6 +504,73 @@ async fn a_duplicate_is_skipped_and_never_counted_as_a_post() {
         1,
         "exactly one createRecord across both runs"
     );
+}
+
+/// A duplicate across processes: the record key is already taken, so the PDS
+/// rewrites the SAME record instead of appending a second one.
+///
+/// This is the branch a *different process* takes when it re-posts identical
+/// content: the plan is fresh (no journal), so the pipeline calls the provider,
+/// and the content-derived key is what turns the second write into a no-op
+/// rewrite — one record, not two. The fake counts the rewrite
+/// (`duplicate_rkey_writes`), which is how this test tells "the retry happened"
+/// from "the retry appended".
+#[tokio::test]
+async fn a_duplicate_across_processes_rewrites_one_record_and_never_appends() {
+    let dir = profile("duplicate-pds");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+
+    // The record already exists under the content-derived key (another process
+    // wrote it), so the PDS stores the second write at the same MST path.
+    //
+    // The key is the one the ADAPTER derives from the delivery identity, not a
+    // hand-computed one: `delivery_rkey(platform, content_hash)` over the
+    // content hash `publish_live` computes for this request, which is what
+    // `BlueskyPublisher::publish` supplies to the provider.
+    let content_hash = xpst_publish::live::content_identity(&text_request("same content"), "text");
+    let key = xpst_provider_bluesky::delivery_rkey("bluesky", &content_hash);
+    let uri = format!("at://did:plc:xpstfakeaccount/app.bsky.feed.post/{key}");
+    publisher.provider().transport().seed_post(&uri);
+
+    let outcome = publish_live(&ctx, &text_request("same content"), &publisher).await;
+    let LiveOutcome::Published { report, states, .. } = outcome else {
+        panic!("expected a report, got {}", describe(&outcome));
+    };
+    // The write landed (the content is live), and it landed on the SAME record:
+    // exactly one record exists and the fake saw exactly one rewrite.
+    assert_eq!(report.counts().published, 1, "{states:?}");
+    assert_eq!(
+        states[0]["state"],
+        Value::String("posted".into()),
+        "{states:?}"
+    );
+    assert_eq!(states[0]["is_failure"], Value::Bool(false), "{states:?}");
+    // `record_count()` is how many records the fake HOLDS (one), and
+    // `duplicate_rkey_writes()` is how many writes addressed a key that already
+    // existed (one) — so the write landed on the SAME record instead of
+    // appending a second one.
+    assert_eq!(
+        publisher.provider().transport().record_count(),
+        1,
+        "the write must not append a second record"
+    );
+    assert_eq!(
+        publisher.provider().transport().duplicate_rkey_writes(),
+        1,
+        "the write addressed the existing record key"
+    );
+    // The record the run reports is the one that already existed — the AT-URI
+    // under the content-derived key, not a freshly minted one.
+    let published = match report.entries()[0].outcome.as_ref() {
+        Some(xpst_pipeline::outcome::DestinationOutcome::Published(published)) => published,
+        other => panic!("expected a publish, got {other:?}"),
+    };
+    assert_eq!(published.post_id, uri, "the same record, not a second one");
 }
 
 // ── 5. Delete / readback round trip ────────────────────────────────────────
@@ -576,6 +732,23 @@ async fn a_limits_refusal_short_circuits_the_provider() {
             },
         )
         .expect("seed rust ledger");
+    // The store stamps `until_ms` from the REAL clock (`locked()` reloads with
+    // `now_ms()`), so a seeded hit would cool until 2026 rather than until the
+    // pinned instant. Rewrite it to the pinned timeline — the same state a hit
+    // recorded at `INSIDE_WINDOW_MS` would leave — so the gate's REFUSE and the
+    // document's instant are both derived from the pinned clock. (The record
+    // survives the reload's prune because its `until_ms` is non-zero.)
+    let ledger_path = dir.join(xpst_limits::STATE_FILE_NAME);
+    let mut ledger: Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger_path).expect("ledger"))
+            .expect("ledger JSON");
+    ledger["accounts"]["bluesky|default"]["until_ms"] = json!(INSIDE_WINDOW_MS + 3_600_000);
+    ledger["accounts"]["bluesky|default"]["last_hit_ms"] = json!(INSIDE_WINDOW_MS);
+    std::fs::write(
+        &ledger_path,
+        serde_json::to_string_pretty(&ledger).expect("ledger JSON"),
+    )
+    .expect("rewrite ledger");
 
     let outcome = publish_live(&ctx, &text_request("blocked"), &publisher).await;
     let LiveOutcome::Published { report, states, .. } = outcome else {
@@ -595,6 +768,15 @@ async fn a_limits_refusal_short_circuits_the_provider() {
             .as_str()
             .is_some_and(|text| !text.is_empty()),
         "the resume instant is reported: {states:?}"
+    );
+    // The instant is `now + the gate's wait`, not the wait rendered as an epoch
+    // instant: a duration is not a timestamp, and rendering it as one names 1970.
+    let resume = states[0]["resume_after"]
+        .as_str()
+        .expect("a resume instant");
+    assert!(
+        resume.starts_with("2026-12-04T"),
+        "the resume instant is on the run's own timeline: {resume}"
     );
     assert_eq!(
         publisher.provider().transport().call_count(),
@@ -753,20 +935,10 @@ async fn a_missing_credential_is_one_failed_row_and_exit_three() {
     assert_eq!(
         xpst_publish::report::live_exit_code(&LiveOutcome::Published {
             composition: Box::new(composition_for(&dir, &host, &env, &ctx)),
-            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::credential_failure(
                 "plan",
-                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
-                    "bluesky",
-                    xpst_pipeline::outcome::DestinationOutcome::Failed(
-                        xpst_pipeline::outcome::FailedOutcome {
-                            class: xpst_pipeline::outcome::FailureClass::Permanent,
-                            code: "BLUESKY_NOT_CONFIGURED".to_owned(),
-                            detail: xpst_publish::live::NOT_CONFIGURED.to_owned(),
-                            attempts: 0,
-                            metadata: serde_json::json!({"code": "auth"}),
-                        },
-                    ),
-                )]
+                ["bluesky".to_owned()],
+                xpst_publish::live::NOT_CONFIGURED,
             )),
             states: states.clone(),
             status: status.clone(),
