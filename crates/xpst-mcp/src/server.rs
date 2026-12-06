@@ -154,7 +154,7 @@ impl ServerHandler for XpstMcp {
         // wire form of `Complete` is exactly the `CallToolResult` Python serves.
         match self.registry.dispatch(&self.ctx, name, &arguments) {
             Ok(value) => {
-                let render = entry.render().unwrap_or(Render::Pretty);
+                let render = entry.render_for(&value).unwrap_or(Render::Pretty);
                 Ok(success_result(&value, render).into())
             }
             Err(err) => Ok(error_result(&err).into()),

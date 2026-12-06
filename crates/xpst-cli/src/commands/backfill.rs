@@ -1,0 +1,299 @@
+//! `xpst backfill` — re-post videos that are missing from a destination.
+//!
+//! Parity target: `src/xpst/cli.py::backfill` → `CrossPostEngine.backfill`
+//! (`src/xpst/engine.py:1325`).
+//!
+//! The candidate rule is the shipped one and it has three parts:
+//!
+//! 1. **Which destinations are missing.** For each record in `posted_videos`, a
+//!    destination is missing when its key is absent from `posted_to` — the
+//!    shipped `platform not in video_data.get("posted_to", {})`. A destination
+//!    recorded with an EMPTY object is therefore *not* missing (the shipped
+//!    engine creates the record for a failed attempt too), which is why the
+//!    question is asked of the key and not of the value.
+//! 2. **Which file to re-post.** `<download_dir>/<video_id>.mp4`, and a record
+//!    whose file is gone is skipped with a warning — never posted from a
+//!    guessed path.
+//! 3. **The limit applies AFTER the source filter**, so `--source` cannot
+//!    silently consume the candidate budget with records from other sources.
+//!
+//! **`--dry-run` is a different document.** The shipped dry run lists
+//! `{video_id, missing_platforms}` over the first `limit` records and never
+//! resolves a file; the live run posts and reports `_result_to_dict` rows. Both
+//! are reproduced, because an agent that reads the dry run to decide what to do
+//! must see the same candidates the live run would attempt.
+
+use std::io::Write;
+use std::path::Path;
+
+use clap::ArgMatches;
+use serde_json::{json, Value};
+use xpst_config::output::{write_python_json_value, write_text};
+use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
+use xpst_publish::request::PostRequest;
+use xpst_surface::preflight::Host;
+
+use crate::commands::config_view;
+use crate::commands::post::build_adapter;
+use crate::commands::run::download_dir;
+use crate::{exit, flag, leaf_string, GlobalOptions};
+
+/// Run `xpst backfill`.
+pub fn run(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let json_mode = global.json || leaf.is_some_and(|m| flag(m, "opt:json"));
+    let quiet = global.quiet;
+    let dry_run = leaf.is_some_and(|m| flag(m, "opt:dry-run"));
+    let limit = crate::clickargs::leaf_integer(leaf, "opt:limit")
+        .unwrap_or(10)
+        .max(0) as usize;
+    let requested: Option<Vec<String>> = leaf_string(leaf, "opt:platforms").map(|raw| {
+        raw.split(',')
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect()
+    });
+
+    let view = match config_view::resolve(global) {
+        Ok(view) => view,
+        Err(error) => return crate::commands::bootstrap::report(out, err, &error),
+    };
+    let config_dir = view.config_dir().to_path_buf();
+    let env = |name: &str| std::env::var(name).ok();
+    let host = Host::new(&view, &config_dir, &env);
+
+    // The destination set: an explicit `--platforms` wins; otherwise every
+    // connected destination (the shipped `list(engine._platforms.keys())`).
+    let targets: Vec<String> = match &requested {
+        Some(names) if !names.is_empty() => names.clone(),
+        _ => xpst_core::preflight::connected_destinations(&host),
+    };
+
+    let state = xpst_state::status::effective_state(&config_dir);
+    let candidates = candidates(&state, &targets, limit);
+
+    if dry_run {
+        let rows: Vec<Value> = candidates
+            .iter()
+            .map(|candidate| {
+                json!({
+                    "video_id": candidate.video_id,
+                    "missing_platforms": candidate.missing,
+                })
+            })
+            .collect();
+        if json_mode {
+            let _ = write_python_json_value(out, &json!({"dry_run": true, "candidates": rows}));
+        } else if !quiet {
+            let _ = write_text(
+                out,
+                &format!("Dry run — {} videos need backfilling:\n", candidates.len()),
+            );
+            for candidate in &candidates {
+                let _ = write_text(
+                    out,
+                    &format!(
+                        "  {} → {}\n",
+                        candidate.video_id,
+                        candidate.missing.join(", ")
+                    ),
+                );
+            }
+        }
+        return exit::SUCCESS;
+    }
+
+    if !json_mode && !quiet {
+        let _ = write_text(out, &format!("Backfilling (limit: {limit})...\n"));
+    }
+
+    let downloads = download_dir(&view, &env);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = write_text(
+                err,
+                &format!("xpst backfill: cannot start the runtime: {error}\n"),
+            );
+            return exit::GENERAL;
+        }
+    };
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    for candidate in &candidates {
+        let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
+        if !video_path.exists() {
+            // The shipped engine warns and skips: a record whose file is gone
+            // cannot be re-posted, and guessing a path would post the wrong
+            // video.
+            if !quiet && !json_mode {
+                let _ = write_text(
+                    out,
+                    &format!(
+                        "Video file not found for backfill: {}\n",
+                        candidate.video_id
+                    ),
+                );
+            }
+            continue;
+        }
+        let request = PostRequest {
+            media_paths: vec![video_path.display().to_string()],
+            body: candidate.caption.clone(),
+            content_type: Some("video".to_string()),
+            platforms: Some(candidate.missing.clone()),
+            all_connected: false,
+            visibility: None,
+            video_mode: None,
+            caption_for: std::collections::BTreeMap::new(),
+            now: false,
+        };
+        let now = xpst_publish::now(&env);
+        let account = |platform: &str| {
+            let handle = view.python_text(platform, "username");
+            if handle.trim().is_empty() {
+                "default".to_owned()
+            } else {
+                handle
+            }
+        };
+        let owner = format!("xpst-cli:{}", std::process::id());
+        let adapters =
+            |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+                build_adapter(&view, &config_dir, platform)
+            };
+        let context = LiveContext {
+            host: &host,
+            config_dir: &config_dir,
+            env: &env,
+            now_ms: now.as_millisecond(),
+            now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
+            account: &account,
+            owner: &owner,
+            shape: xpst_publish::compose::PlanShape::CLI,
+            adapters: &adapters,
+        };
+        let outcome = runtime.block_on(publish_live_with(&context, &request));
+        let code = xpst_publish::report::live_exit_code(&outcome);
+        results.push(xpst_publish::report::live_cli(&outcome, code));
+        outcomes.push(outcome);
+    }
+
+    let batch = xpst_publish::batch::batch_outcome(&batch_results(&outcomes));
+    let exit_code = batch["exit_code"].as_i64().unwrap_or(0) as i32;
+
+    if json_mode {
+        let mut payload = json!({"status": "ok", "results": results});
+        if exit_code != exit::SUCCESS {
+            payload["exit_code"] = json!(exit_code);
+        }
+        let _ = write_python_json_value(out, &payload);
+    } else if !quiet {
+        for result in &results {
+            if let Some(platforms) = result.get("platforms").and_then(Value::as_object) {
+                for (platform, entry) in platforms {
+                    let _ = write_text(
+                        out,
+                        &format!(
+                            "  - {platform}: {}\n",
+                            entry
+                                .get("outcome")
+                                .and_then(Value::as_str)
+                                .unwrap_or("unknown")
+                        ),
+                    );
+                }
+            }
+        }
+        if exit_code != exit::SUCCESS {
+            let _ = write_text(
+                out,
+                &format!("{}\n", xpst_publish::batch::post_failure_message(exit_code)),
+            );
+        }
+    }
+    exit_code
+}
+
+pub use xpst_publish::batch::{candidates, Candidate};
+
+/// The batch rule's view of the outcomes.
+fn batch_results(outcomes: &[LiveOutcome]) -> Vec<xpst_publish::batch::BatchResult> {
+    outcomes
+        .iter()
+        .enumerate()
+        .map(|(index, outcome)| {
+            xpst_publish::batch::result_from_live(&format!("result-{index}"), outcome)
+        })
+        .collect()
+}
+
+/// The download directory, exposed for the tests.
+#[must_use]
+pub fn downloads_for(
+    view: &config_view::ConfigView,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> std::path::PathBuf {
+    download_dir(view, env)
+}
+
+/// Whether a path exists (a tiny helper so the caller reads like the Python).
+#[must_use]
+pub fn exists(path: &Path) -> bool {
+    path.exists()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_destination_is_a_candidate() {
+        let state = json!({
+            "posted_videos": {
+                "clip-1": {"caption": "one", "posted_to": {"youtube": {"id": "a"}}},
+                "clip-2": {"caption": "two", "posted_to": {"youtube": {"id": "b"}, "x": {"id": "c"}}},
+            }
+        });
+        let targets = vec!["youtube".to_string(), "x".to_string()];
+        let found = candidates(&state, &targets, 10);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].video_id, "clip-1");
+        assert_eq!(found[0].missing, vec!["x"]);
+        assert_eq!(found[0].caption, "one");
+    }
+
+    #[test]
+    fn an_empty_posted_to_object_is_not_a_missing_destination() {
+        // The shipped engine creates the record for a failed attempt too, so the
+        // question is whether the KEY exists, not whether it carries an id.
+        let state = json!({
+            "posted_videos": {
+                "clip-1": {"posted_to": {"youtube": {}}},
+            }
+        });
+        let found = candidates(&state, &["youtube".to_string()], 10);
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn the_limit_applies_after_the_filter() {
+        let state = json!({
+            "posted_videos": {
+                "a": {"posted_to": {}},
+                "b": {"posted_to": {}},
+                "c": {"posted_to": {}},
+            }
+        });
+        let found = candidates(&state, &["youtube".to_string()], 2);
+        assert_eq!(found.len(), 2);
+    }
+}

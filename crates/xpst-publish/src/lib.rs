@@ -35,6 +35,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod batch;
 pub mod bluesky;
 pub mod compose;
 pub mod defer;
@@ -48,6 +49,7 @@ pub mod window;
 pub mod x;
 pub mod youtube;
 
+pub use batch::{aggregate_batch_exit_code, batch_outcome, post_exit_code, BatchResult, Row};
 pub use bluesky::{live_publisher, AdapterError, BlueskyPublisher, PLATFORM as BLUESKY_PLATFORM};
 pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
 pub use defer::{defer_manual_post, DeferContext, WindowVerdict};

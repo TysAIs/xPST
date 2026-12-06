@@ -256,7 +256,7 @@ fn run_live(
 /// (`BLUESKY_NOT_CONFIGURED`, `YOUTUBE_UPLOAD_ERROR: …`,
 /// `X_API_V2_NOT_CONFIGURED`) for that destination, so the document and the exit
 /// code match the shipped engine.
-fn build_adapter(
+pub fn build_adapter(
     view: &ConfigView,
     config_dir: &std::path::Path,
     platform: &str,

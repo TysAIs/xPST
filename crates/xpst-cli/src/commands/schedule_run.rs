@@ -1,0 +1,540 @@
+//! `xpst schedule run` — fire every due scheduled post.
+//!
+//! Parity target: `src/xpst/cli.py::schedule_run` → `ScheduleManager.get_due` /
+//! `claim_due` / `requeue` / `mark_complete` (`src/xpst/schedule_manager.py`).
+//!
+//! The order is the safety order and it is the shipped one:
+//!
+//! 1. **A paused queue fires nothing.** The pause marker is a sibling file, and
+//!    an unreadable marker fails CLOSED — releasing a queue an operator paused is
+//!    worse than refusing to post. The command reports `paused` and exits 1.
+//! 2. **`get_due()` selects, `claim_due()` claims.** The selection is
+//!    `status == "pending"` and `scheduled_time <= now`, compared as instants (a
+//!    legacy naive stamp is local wall clock). The claim moves each entry to
+//!    `processing` under the cross-process lock, so cron and a daemon cannot both
+//!    post it; a claim that finds nothing reports `nothing_due` with the
+//!    `claimed by another worker` note.
+//! 3. **Each entry fires through the composition root.** A text entry posts its
+//!    caption; a media entry posts its file. The route is resolved from the
+//!    entry's stored `content_type` (or, for a legacy entry, from the media file
+//!    itself) — never from a guess.
+//! 4. **A deferral is a requeue, not a failure.** When every destination of an
+//!    entry deferred (the posting window), the entry goes back to `pending` with
+//!    the window's own resume instant, so the next tick fires it.
+//!
+//! **Exit codes.** `0` when something published or nothing was due; otherwise the
+//! shared batch family. A paused queue exits 1 (`EXIT_GENERAL`), exactly as the
+//! shipped command does.
+
+use std::io::Write;
+use std::path::Path;
+
+use clap::ArgMatches;
+use serde_json::{json, Value};
+use xpst_config::output::{write_python_json_value, write_text};
+use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
+use xpst_publish::request::PostRequest;
+use xpst_surface::preflight::Host;
+
+use crate::commands::config_view;
+use crate::commands::post::build_adapter;
+use crate::{exit, flag, GlobalOptions};
+
+/// Run `xpst schedule run`.
+pub fn run(
+    global: &GlobalOptions,
+    leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let json_mode = global.json || leaf.is_some_and(|m| flag(m, "opt:json"));
+    let quiet = global.quiet;
+    let dry_run = leaf.is_some_and(|m| flag(m, "opt:dry-run"));
+
+    let view = match config_view::resolve(global) {
+        Ok(view) => view,
+        Err(error) => return crate::commands::bootstrap::report(out, err, &error),
+    };
+    let config_dir = view.config_dir().to_path_buf();
+    let env = |name: &str| std::env::var(name).ok();
+
+    // ── 1. The pause marker ────────────────────────────────────────────────
+    let pause = xpst_state::schedule::pause_state(&config_dir);
+    if pause["paused"].as_bool().unwrap_or(false) {
+        if json_mode {
+            let mut payload = json!({"status": "paused", "processed": 0});
+            payload["paused"] = pause["paused"].clone();
+            payload["paused_at"] = pause["paused_at"].clone();
+            payload["reason"] = pause["reason"].clone();
+            let _ = write_python_json_value(out, &payload);
+        } else if !quiet {
+            let _ = write_text(
+                out,
+                "Queue is paused — no entry will fire. Run xpst schedule resume first.\n",
+            );
+        }
+        return exit::GENERAL;
+    }
+
+    let now = xpst_publish::now(&env);
+
+    // ── 2. Selection, then the claim ───────────────────────────────────────
+    let due = xpst_state::fire::get_due(&config_dir, now);
+    if due.is_empty() {
+        if json_mode {
+            let _ = write_python_json_value(out, &json!({"status": "nothing_due", "processed": 0}));
+        } else if !quiet {
+            let _ = write_text(out, "No scheduled posts are due.\n");
+        }
+        return exit::SUCCESS;
+    }
+
+    if dry_run {
+        if json_mode {
+            let posts: Vec<Value> = due
+                .iter()
+                .map(|entry| json!({"id": entry["id"], "status": "would_post"}))
+                .collect();
+            let _ = write_python_json_value(
+                out,
+                &json!({"status": "dry_run", "count": due.len(), "posts": posts}),
+            );
+        } else if !quiet {
+            let _ = write_text(out, &format!("Found {} due post(s)\n", due.len()));
+            for entry in &due {
+                let _ = write_text(
+                    out,
+                    &format!(
+                        "  Would post: {} — {} → {}\n",
+                        entry["id"].as_str().unwrap_or(""),
+                        entry
+                            .get("video_path")
+                            .and_then(Value::as_str)
+                            .filter(|path| !path.trim().is_empty())
+                            .and_then(|path| Path::new(path).file_name())
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("text post"),
+                        entry
+                            .get("platforms")
+                            .and_then(Value::as_array)
+                            .map(|names| names
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<&str>>()
+                                .join(", "))
+                            .unwrap_or_else(|| "all".to_string())
+                    ),
+                );
+            }
+        }
+        return exit::SUCCESS;
+    }
+
+    let claimed = match xpst_state::fire::claim_due(&config_dir, now) {
+        Ok(claimed) => claimed,
+        Err(error) => {
+            let _ = write_text(err, &format!("xpst schedule run: cannot claim: {error}\n"));
+            return exit::GENERAL;
+        }
+    };
+    if claimed.is_empty() {
+        if json_mode {
+            let _ = write_python_json_value(
+                out,
+                &json!({
+                    "status": "nothing_due",
+                    "processed": 0,
+                    "note": "claimed by another worker",
+                }),
+            );
+        } else if !quiet {
+            let _ = write_text(out, "Due posts were claimed by another worker.\n");
+        }
+        return exit::SUCCESS;
+    }
+
+    // ── 3. Fire each claimed entry ─────────────────────────────────────────
+    let host = Host::new(&view, &config_dir, &env);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = write_text(
+                err,
+                &format!("xpst schedule run: cannot start the runtime: {error}\n"),
+            );
+            return exit::GENERAL;
+        }
+    };
+
+    let mut published = false;
+    let mut failure_codes: Vec<i32> = Vec::new();
+    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+
+    for entry in &claimed {
+        let entry_id = entry["id"].as_str().unwrap_or_default().to_string();
+        let route = entry_fire_route(entry);
+        let video_path = entry
+            .get("video_path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+
+        if route != "text" && !Path::new(&video_path).exists() {
+            if !json_mode && !quiet {
+                let _ = write_text(
+                    out,
+                    &format!("  ✗ {entry_id}: file not found — {video_path}\n"),
+                );
+            }
+            let _ = xpst_state::fire::mark_complete(
+                &config_dir,
+                &entry_id,
+                false,
+                Some(&format!("File not found: {video_path}")),
+                None,
+                now,
+            );
+            failure_codes.push(exit::GENERAL);
+            continue;
+        }
+
+        let request = request_for(entry, &route);
+        let account = |platform: &str| {
+            let handle = view.python_text(platform, "username");
+            if handle.trim().is_empty() {
+                "default".to_owned()
+            } else {
+                handle
+            }
+        };
+        let owner = format!("xpst-cli:{}", std::process::id());
+        let adapters =
+            |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+                build_adapter(&view, &config_dir, platform)
+            };
+        let context = LiveContext {
+            host: &host,
+            config_dir: &config_dir,
+            env: &env,
+            now_ms: now.as_millisecond(),
+            now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
+            account: &account,
+            owner: &owner,
+            shape: xpst_publish::compose::PlanShape::CLI,
+            adapters: &adapters,
+        };
+        let outcome = runtime.block_on(publish_live_with(&context, &request));
+        let code = xpst_publish::report::live_exit_code(&outcome);
+
+        // G11 on the fire path: all-deferred is a requeue, not a failure.
+        if let Some(resume) = all_deferred_resume(&outcome) {
+            let _ = xpst_state::fire::requeue(
+                &config_dir,
+                &entry_id,
+                resume,
+                Some("deferred: outside posting window"),
+            );
+            if !json_mode && !quiet {
+                let _ = write_text(
+                    out,
+                    &format!("  ⏸ {entry_id}: deferred (window), requeued\n"),
+                );
+            }
+            continue;
+        }
+
+        let document = xpst_publish::report::live_cli(&outcome, code);
+        let post_results = document
+            .get("platforms")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let success = code == exit::SUCCESS;
+        let error = if success {
+            None
+        } else {
+            Some(failure_summary(&document))
+        };
+        let _ = xpst_state::fire::mark_complete(
+            &config_dir,
+            &entry_id,
+            success,
+            error.as_deref(),
+            Some(post_results),
+            now,
+        );
+        if success {
+            published = true;
+        } else {
+            failure_codes.push(code);
+        }
+        if !json_mode && !quiet {
+            if success {
+                let _ = write_text(out, &format!("  ✓ {entry_id}: posted successfully\n"));
+            } else {
+                let _ = write_text(
+                    out,
+                    &format!("  ⚠ {entry_id}: partial — {}\n", error.unwrap_or_default()),
+                );
+            }
+        }
+        outcomes.push(outcome);
+    }
+
+    // ── 4. The batch verdict ───────────────────────────────────────────────
+    let exit_code = if published || failure_codes.is_empty() {
+        exit::SUCCESS
+    } else {
+        failure_codes.sort_unstable();
+        failure_codes.dedup();
+        match failure_codes.as_slice() {
+            [single] => *single,
+            _ => exit::GENERAL,
+        }
+    };
+
+    if json_mode {
+        let posts: Vec<Value> = claimed
+            .iter()
+            .map(|entry| json!({"id": entry["id"], "status": "pending"}))
+            .collect();
+        let mut payload = json!({
+            "status": "processing",
+            "count": claimed.len(),
+            "posts": posts,
+        });
+        if exit_code != exit::SUCCESS {
+            payload["exit_code"] = json!(exit_code);
+        }
+        let _ = write_python_json_value(out, &payload);
+    } else if !quiet {
+        let _ = write_text(
+            out,
+            &format!("\nProcessed {} scheduled post(s)\n", claimed.len()),
+        );
+        if exit_code != exit::SUCCESS {
+            let _ = write_text(
+                out,
+                &format!("{}\n", xpst_publish::batch::post_failure_message(exit_code)),
+            );
+        }
+    }
+    exit_code
+}
+
+/// `entry_fire_route(entry)`: `video`, `image`, `carousel` or `text`.
+///
+/// A stored `content_type` always wins; a legacy entry (no stored route) is
+/// classified by its media file, and a file that is neither video nor image (a
+/// placeholder `.txt`) fires as TEXT — its caption, not its path, is the post.
+#[must_use]
+pub fn entry_fire_route(entry: &Value) -> String {
+    let stored = entry
+        .get("content_type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if stored == "carousel" {
+        let media = entry
+            .get("media_paths")
+            .and_then(Value::as_array)
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|path| !path.trim().is_empty())
+                    .count()
+            })
+            .unwrap_or(0);
+        return if media >= 2 { "carousel" } else { "video" }.to_string();
+    }
+    if matches!(stored.as_str(), "video" | "image" | "text") {
+        return stored;
+    }
+    let media_paths = entry
+        .get("media_paths")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let media_count = media_paths
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|path| !path.trim().is_empty())
+        .count();
+    if media_count >= 2 {
+        return "carousel".to_string();
+    }
+    let primary = entry
+        .get("video_path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            media_paths
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|path| !path.trim().is_empty())
+                .map(str::to_string)
+        });
+    match primary {
+        Some(path) => match xpst_source::extensions::media_kind(&path) {
+            "video" => "video".to_string(),
+            "image" => "image".to_string(),
+            _ => "text".to_string(),
+        },
+        None => "text".to_string(),
+    }
+}
+
+/// The `PostRequest` one schedule entry becomes.
+fn request_for(entry: &Value, route: &str) -> PostRequest {
+    let caption = entry
+        .get("caption")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let platforms = entry
+        .get("platforms")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect::<Vec<String>>()
+        })
+        .filter(|names| !names.is_empty());
+    let mut caption_for = std::collections::BTreeMap::new();
+    if let Some(overrides) = entry
+        .get("per_platform_captions")
+        .and_then(Value::as_object)
+    {
+        for (platform, text) in overrides {
+            if let Some(text) = text.as_str() {
+                caption_for.insert(
+                    platform.trim().to_ascii_lowercase(),
+                    xpst_surface::content_request::DestinationOverride {
+                        text: Some(text.to_string()),
+                        content_type: None,
+                    },
+                );
+            }
+        }
+    }
+    let media_paths = if route == "text" {
+        Vec::new()
+    } else {
+        let mut paths: Vec<String> = entry
+            .get("media_paths")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|path| !path.trim().is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if paths.is_empty() {
+            if let Some(path) = entry
+                .get("video_path")
+                .and_then(Value::as_str)
+                .filter(|path| !path.trim().is_empty())
+            {
+                paths.push(path.to_string());
+            }
+        }
+        paths
+    };
+    PostRequest {
+        media_paths,
+        body: caption,
+        content_type: Some(route.to_string()),
+        platforms,
+        all_connected: false,
+        visibility: None,
+        video_mode: None,
+        caption_for,
+        now: false,
+    }
+}
+
+/// The resume instant when EVERY destination of an outcome deferred.
+///
+/// `None` when anything published, failed or was skipped — only an all-deferred
+/// entry is a requeue.
+fn all_deferred_resume(outcome: &LiveOutcome) -> Option<Option<jiff::Timestamp>> {
+    let LiveOutcome::Published { states, .. } = outcome else {
+        return None;
+    };
+    if states.is_empty() {
+        return None;
+    }
+    let mut resume: Option<jiff::Timestamp> = None;
+    for state in states {
+        if state.get("state").and_then(Value::as_str) != Some("deferred") {
+            return None;
+        }
+        if resume.is_none() {
+            resume = state
+                .get("resume_after")
+                .and_then(Value::as_str)
+                .and_then(xpst_state::status::parse_instant);
+        }
+    }
+    Some(resume)
+}
+
+/// The `; `-joined per-destination failure sentences (`error_msg`).
+fn failure_summary(document: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(platforms) = document.get("platforms").and_then(Value::as_object) {
+        for (platform, entry) in platforms {
+            if entry.get("success").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            if let Some(error) = entry.get("error").and_then(Value::as_str) {
+                parts.push(format!("{platform}: {error}"));
+            }
+        }
+    }
+    parts.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_route_wins() {
+        let entry = json!({"content_type": "text", "video_path": "/tmp/clip.mp4"});
+        assert_eq!(entry_fire_route(&entry), "text");
+        let entry = json!({"content_type": "image", "video_path": "/tmp/clip.mp4"});
+        assert_eq!(entry_fire_route(&entry), "image");
+    }
+
+    #[test]
+    fn a_legacy_entry_is_classified_by_its_file() {
+        let entry = json!({"video_path": "/tmp/clip.mp4"});
+        assert_eq!(entry_fire_route(&entry), "video");
+        let entry = json!({"video_path": "/tmp/clip.jpg"});
+        assert_eq!(entry_fire_route(&entry), "image");
+        // A placeholder .txt is a TEXT post: its caption, not its path.
+        let entry = json!({"video_path": "/tmp/clip.txt"});
+        assert_eq!(entry_fire_route(&entry), "text");
+        let entry = json!({"video_path": ""});
+        assert_eq!(entry_fire_route(&entry), "text");
+    }
+
+    #[test]
+    fn a_carousel_needs_two_media_paths() {
+        let entry = json!({"content_type": "carousel", "media_paths": ["/a.jpg", "/b.jpg"]});
+        assert_eq!(entry_fire_route(&entry), "carousel");
+        let entry = json!({"content_type": "carousel", "media_paths": ["/a.jpg"]});
+        assert_eq!(entry_fire_route(&entry), "video");
+    }
+}

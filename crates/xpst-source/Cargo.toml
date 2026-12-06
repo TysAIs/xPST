@@ -8,6 +8,28 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+# Why this crate exists: `run`, `watch`, `backfill` and `schedule run` all need
+# "what is new at the source?" before they can compose a publish, and the answer
+# is the same question on every surface. It therefore lives below `xpst-cli` and
+# `xpst-mcp`, next to the other shared services, and depends only on the config
+# view (for the account fields a source reads) and the media crate (for the
+# yt-dlp resolution order the shipped engine uses).
+#
+# The crate speaks no HTTP of its own: every network source is the shipped
+# engine's own mechanism — a `yt-dlp` child process — so the transport, the
+# cookie handling and the extractor behaviour are the ones the Python engine
+# already ships, and a test can drive the whole thing with a scripted binary.
+[dependencies]
+jiff.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+xpst-config.workspace = true
+xpst-media = { version = "1.3.0", path = "../xpst-media" }
+xpst-state.workspace = true
+xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
-

@@ -11,7 +11,7 @@
     "PYTHONHASHSEED": "0"
   },
   "note": "Captured by running the shipped Python CLI against scratch profiles. `environment` is the block both engines are run under (a scenario's `env` overrides it); scheduled_time values carry an explicit offset plus a timezone field so the local rendering is machine-independent, and an entry without one renders in the pinned TZ; snapshot modified_at is stripped and its epoch recorded instead.",
-  "scenario_count": 279,
+  "scenario_count": 297,
   "scenarios": [
     {
       "name": "status_empty_profile",
@@ -24133,6 +24133,346 @@
         "bin/ffmpeg"
       ],
       "stdout": "media: ffmpeg -> <PROFILE>/bin/ffmpeg (env)\n{\"bin_dir\": \"<PROFILE>/bin\", \"binaries\": {\"ffmpeg\": {\"name\": \"ffmpeg\", \"ok\": true, \"path\": \"<PROFILE>/bin/ffmpeg\", \"source\": \"env\"}}, \"ok\": true}\n"
+    },
+    {
+      "name": "run_refused_no_destinations",
+      "argv": [
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  threads:\n    enabled: false\n  facebook:\n    enabled: false\n  messenger:\n    enabled: false\n  local:\n    path: ''\n"
+      },
+      "compare": "stdout",
+      "exit_code": 2,
+      "mask": [
+        "network.detail"
+      ],
+      "network_probe": true,
+      "stdout": "{\"ok\": false, \"error\": {\"code\": \"NO_CONNECTED_ACCOUNTS\", \"message\": \"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\", \"hint\": \"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\"}, \"status\": \"refused\", \"blockers\": [\"No platform account is connected, so there is nowhere to publish. Connect one with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by default.\"], \"exit_code\": 2}"
+    },
+    {
+      "name": "run_refused_no_destinations_text",
+      "argv": [
+        "run"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  threads:\n    enabled: false\n  facebook:\n    enabled: false\n  messenger:\n    enabled: false\n  local:\n    path: ''\n"
+      },
+      "compare": "text",
+      "exit_code": 2,
+      "env": {
+        "NO_COLOR": "1",
+        "TERM": "dumb"
+      },
+      "network_probe": true,
+      "tty": true,
+      "allow_nonzero": true,
+      "stdout": "First-run setup is not complete \u2014 run xpst wizard to connect your accounts.\nError: No platform account is connected, so there is nowhere to publish. Connect\none with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by \ndefault.\n  Nothing would be published, so xPST did not start a run.\n  No platform account is connected, so there is nowhere to publish. Connect one \nwith `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by \ndefault.\n",
+      "stderr": "",
+      "normalize_clock": true
+    },
+    {
+      "name": "run_no_new_videos",
+      "argv": [
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "mask": [
+        "network.detail"
+      ],
+      "network_probe": true,
+      "stdout": "{\"status\": \"no_new_videos\", \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"results\": []}"
+    },
+    {
+      "name": "run_dry_run_no_new_videos",
+      "argv": [
+        "run",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "mask": [
+        "network.detail"
+      ],
+      "network_probe": true,
+      "stdout": "{\"dry_run\": true, \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"videos\": []}"
+    },
+    {
+      "name": "run_refused_pidfile_held",
+      "argv": [
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "text",
+      "exit_code": 1,
+      "network_probe": true,
+      "pidfile_held": true,
+      "allow_nonzero": true,
+      "stdout": "Error: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: \n<PROFILE>/xpst.pid)\n",
+      "stderr": "<DIVERGENT>",
+      "stderr_divergence": "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble",
+      "normalize_clock": true
+    },
+    {
+      "name": "watch_refused_no_destinations",
+      "argv": [
+        "watch"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  threads:\n    enabled: false\n  facebook:\n    enabled: false\n  messenger:\n    enabled: false\n  local:\n    path: ''\n"
+      },
+      "compare": "text",
+      "exit_code": 2,
+      "env": {
+        "NO_COLOR": "1",
+        "TERM": "dumb"
+      },
+      "network_probe": true,
+      "tty": true,
+      "allow_nonzero": true,
+      "stdout": "Error: No platform account is connected, so there is nowhere to publish. Connect\none with `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by \ndefault.\n  Nothing would be published, so xPST did not start a run.\n  No platform account is connected, so there is nowhere to publish. Connect one \nwith `xpst connect youtube`, `xpst connect x`, \u2026 \u2014 nothing is connected by \ndefault.\n",
+      "stderr": "",
+      "normalize_clock": true
+    },
+    {
+      "name": "watch_refused_pidfile_held",
+      "argv": [
+        "watch"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "text",
+      "exit_code": 1,
+      "network_probe": true,
+      "pidfile_held": true,
+      "allow_nonzero": true,
+      "stdout": "xPST - Source: tiktok watching every 900s (Ctrl+C to stop)\nError: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: \n<PROFILE>/xpst.pid)\n",
+      "stderr": "<DIVERGENT>",
+      "stderr_divergence": "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble",
+      "normalize_clock": true
+    },
+    {
+      "name": "schedule_run_paused",
+      "argv": [
+        "schedule",
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[]",
+        "schedule.paused.json": "{\"paused\": true, \"paused_at\": \"2026-01-01T00:00:00+00:00\", \"reason\": \"operator\"}"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"status\": \"paused\", \"processed\": 0, \"paused\": true, \"paused_at\": \"2026-01-01T00:00:00+00:00\", \"reason\": \"operator\"}\n"
+    },
+    {
+      "name": "schedule_run_nothing_due",
+      "argv": [
+        "schedule",
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[]"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"status\": \"nothing_due\", \"processed\": 0}\n"
+    },
+    {
+      "name": "schedule_run_due_selection_order",
+      "argv": [
+        "schedule",
+        "run",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[\n  {\n    \"id\": \"e-future\",\n    \"scheduled_time\": \"2099-01-01T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"/tmp/a.mp4\",\n    \"caption\": \"future\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  },\n  {\n    \"id\": \"e-due-2\",\n    \"scheduled_time\": \"2020-01-02T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"/tmp/b.mp4\",\n    \"caption\": \"due2\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  },\n  {\n    \"id\": \"e-done\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"completed\",\n    \"video_path\": \"/tmp/c.mp4\",\n    \"caption\": \"done\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  },\n  {\n    \"id\": \"e-due-1\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"/tmp/d.mp4\",\n    \"caption\": \"due1\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  },\n  {\n    \"id\": \"e-bad\",\n    \"scheduled_time\": \"not-a-time\",\n    \"status\": \"pending\",\n    \"video_path\": \"/tmp/e.mp4\",\n    \"caption\": \"bad\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  }\n]"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"status\": \"dry_run\", \"count\": 2, \"posts\": [{\"id\": \"e-due-2\", \"status\": \"would_post\"}, {\"id\": \"e-due-1\", \"status\": \"would_post\"}]}\n"
+    },
+    {
+      "name": "backfill_dry_run_candidates",
+      "argv": [
+        "backfill",
+        "--dry-run",
+        "--json",
+        "--platforms",
+        "youtube,x"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:aaa\", \"missing_platforms\": [\"x\"]}, {\"video_id\": \"tiktok:bbb\", \"missing_platforms\": [\"youtube\", \"x\"]}]}\n"
+    },
+    {
+      "name": "backfill_dry_run_limit",
+      "argv": [
+        "backfill",
+        "--dry-run",
+        "--json",
+        "--platforms",
+        "youtube,x",
+        "--limit",
+        "1"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:aaa\", \"missing_platforms\": [\"x\"]}]}\n"
+    },
+    {
+      "name": "backfill_dry_run_empty",
+      "argv": [
+        "backfill",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "stdout": "{\"dry_run\": true, \"candidates\": []}\n"
+    },
+    {
+      "name": "failures_retry_video_not_found",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:999",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:999\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"VIDEO_NOT_FOUND\", \"message\": \"Unknown video id: tiktok:999\", \"video_id\": \"tiktok:999\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_no_recorded_failure",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:222",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:222\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_RECORDED_FAILURE\", \"message\": \"tiktok:222 has no recorded failure on youtube.\", \"video_id\": \"tiktok:222\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_no_local_file",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:333",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "downloads/tiktok_333.txt": "not a video"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:333\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_LOCAL_FILE\", \"message\": \"No local file for tiktok:333 in <PROFILE>/downloads. Re-run the source cycle (`xpst run`) or post manually with `xpst post`.\", \"video_id\": \"tiktok:333\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_attempted_no_credential",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:111",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"
+      },
+      "executable": [
+        "bin/ffprobe"
+      ],
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"video_id\": \"tiktok:111\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_attempted_no_credential_text",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:111",
+        "--platform",
+        "youtube"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n"
+      },
+      "compare": "text",
+      "exit_code": 1,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "NO_COLOR": "1",
+        "TERM": "dumb"
+      },
+      "executable": [
+        "bin/ffprobe"
+      ],
+      "tty": true,
+      "allow_nonzero": true,
+      "stdout": "Retrying tiktok:111 on youtube from tiktok_111.mp4...\nRetry failed: YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored \nOAuth token). Run: xpst auth youtube\n",
+      "stderr": "",
+      "strip_log_block": true,
+      "normalize_clock": true
     }
   ]
 }

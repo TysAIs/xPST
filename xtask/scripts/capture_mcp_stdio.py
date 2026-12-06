@@ -456,6 +456,61 @@ HELPER_SCRIPTS = {
 # video: ffprobe is the stub above, so its bytes only have to exist.
 SEED_FILES = {"clip.mp4": "x" * 64}
 
+#: The `batch` scenario's profile: one connected destination (YouTube, no
+#: credential) and no source configured, so a run answers the shipped "not
+#: configured" sentence without dialling. The download directory is inside the
+#: profile so the retry's glob is a property of the fixture.
+BATCH_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: Three records: a YouTube failure with a local file, an X-only failure, and a
+#: YouTube failure with no media file.
+BATCH_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:111": {
+                "caption": "one",
+                "posted_to": {},
+                "errors": {"youtube": {"error": "boom"}},
+            },
+            "tiktok:222": {
+                "caption": "two",
+                "posted_to": {},
+                "errors": {"x": {"error": "boom"}},
+            },
+            "tiktok:333": {
+                "caption": "three",
+                "posted_to": {},
+                "errors": {"youtube": {"error": "boom"}},
+            },
+        },
+        "health": {"total_processed": 3, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: A stand-in ffprobe: the retry's media probe must be a property of the fixture,
+#: not of the runner's ffprobe build.
+BATCH_FFPROBE_STUB = (
+    "#!/bin/sh\n"
+    "cat <<'JSON'\n"
+    '{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p",'
+    '"width":1080,"height":1920,"avg_frame_rate":"30/1","r_frame_rate":"30/1",'
+    '"bit_rate":"2000000","disposition":{"attached_pic":0}},'
+    '{"codec_type":"audio","codec_name":"aac","sample_rate":"44100"}],'
+    '"format":{"duration":"12.5","bit_rate":"2100000",'
+    '"format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}\n'
+    "JSON\n"
+)
+
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
 # `~/.xpst`, and `HOME` is the scratch profile — so the workspace is
 # `<profile>/.xpst/knowledge/default`. Seeding it here is what makes `kb_areas`
@@ -510,6 +565,36 @@ POST_ARGUMENTS = {
 #: absent — the shipped handler would attempt a real upload, and the Rust engine
 #: answers a typed `not_implemented` there, so it is pinned Rust-side by a unit
 #: test rather than captured.
+# The batch tools (tranche 7): `xpst_run`, `xpst_backfill` and
+# `xpst_failures_retry`. All three are consent-gated (they post), so the
+# scenario allows mutations; every call here is a REFUSAL or a dry run, so
+# nothing reaches a provider.
+#
+# The profile has one connected destination (YouTube, no credential) and no
+# source configured, which is what makes the payloads deterministic: the source
+# answers the shipped "not configured" sentence without dialling, and the
+# retry's upload fails on the credential rather than on the network.
+BATCH_CALLS = [
+    # No destination connected: the route resolver's own error, before the
+    # source is asked.
+    ("xpst_run", {}),
+    # A dry run on a profile whose source is unconfigured: nothing fetched.
+    ("xpst_run", {"dry_run": True}),
+    # `catch_up` widens the fetch window; the payload records the count.
+    ("xpst_run", {"dry_run": True, "catch_up": True}),
+    # `xpst_backfill`'s dry run reports the plan, not a post.
+    ("xpst_backfill", {"dry_run": True}),
+    ("xpst_backfill", {"dry_run": True, "platforms": ["youtube", "x"], "max_count": 3}),
+    # Failure-target resolution over MCP: the four refusals.
+    ("xpst_failures_retry", {"video_id": "tiktok:999", "platform": "youtube"}),
+    ("xpst_failures_retry", {"video_id": "tiktok:222", "platform": "youtube"}),
+    ("xpst_failures_retry", {"video_id": "tiktok:333", "platform": "youtube"}),
+    # The plan resolves and the upload is attempted: the destination has no
+    # credential, so the tool reports the uploader's own sentence with
+    # `attempted: true` and `posted: false`.
+    ("xpst_failures_retry", {"video_id": "tiktok:111", "platform": "youtube"}),
+]
+
 POST_DRY_RUN_CALLS = [
     {"dry_run": True, "text": "hello world"},
     {
@@ -1189,6 +1274,27 @@ SCENARIOS = [
     # `dead_endpoints` pins `XPST_X_API_BASE` and `XPST_BLUESKY_SERVICE` at a
     # refused loopback port on both sides, so the whole document byte-compares
     # and no packet leaves the machine.
+    # The batch tools. `XPST_MCP_ALLOW_MUTATIONS=1` because all three are
+    # consent-gated; every call is a refusal or a dry run, so nothing posts.
+    # `XPST_FFPROBE_PATH` is a stub so the retry's media probe is a property of
+    # the fixture rather than of the runner's ffprobe build.
+    {
+        "name": "batch",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+        },
+        "seed": {
+            "config.yaml": BATCH_CONFIG,
+            "state.json": BATCH_STATE,
+            "downloads/tiktok_111.mp4": "x" * 64,
+            "downloads/tiktok_333.txt": "not a video",
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+        },
+        "executable": ["bin/ffprobe"],
+    },
     {
         "name": "auth_status_x_oauth1_and_self_hosted_pds",
         "env": {},
@@ -1418,6 +1524,16 @@ def requests_for(scenario: str) -> list[dict]:
                     "params": {"name": "xpst_post", "arguments": arguments},
                 }
             )
+    elif scenario == "batch":
+        for index, (tool, arguments) in enumerate(BATCH_CALLS, start=700):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
     elif scenario == "auth_status":
         # The live authentication report on a profile that HOLDS credentials:
         # a disabled provider with a dead stored credential, and a browser
@@ -1530,7 +1646,9 @@ def run_scenario(python: str, scenario: dict) -> dict:
     # path (the shipped `_fix_legacy_paths` rewrites a `~/.xpst/` prefix to the
     # config directory, which is the profile itself here).
     for name, body in scenario.get("seed", {}).items():
-        (profile / name).write_text(
+        target = profile / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
             body.replace("<PROFILE>", str(profile)).replace(
                 "<DEAD_ENDPOINT>", DEAD_ENDPOINT
             ),

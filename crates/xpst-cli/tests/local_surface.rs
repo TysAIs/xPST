@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 279;
+const EXPECTED_SCENARIOS: usize = 297;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -81,8 +81,21 @@ struct Profile {
 
 impl Profile {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("xpst-local-surface-{}-{name}", std::process::id()));
+        // The directory name is a FIXED length on purpose. A `text` row can
+        // carry a wrapped path (the pidfile refusal names the lock file, and
+        // Rich wraps it at 80 columns), so a profile whose name length differed
+        // between the capture and the replay would move the wrap point and the
+        // row would drift for a reason that has nothing to do with the engine.
+        // `xpst-observe-` + 8 hex characters matches the capture script's
+        // `tempfile.mkdtemp(prefix="xpst-observe-")`.
+        let digest = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::process::id().hash(&mut hasher);
+            name.hash(&mut hasher);
+            hasher.finish()
+        };
+        let dir = std::env::temp_dir().join(format!("xpst-observe-{:08x}", digest as u32));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch profile");
         Self { dir }
@@ -227,15 +240,56 @@ fn config_dir_for(row: &Value, profile: &Profile) -> std::path::PathBuf {
     }
 }
 
-fn run(
-    binary: &str,
-    profile: &Profile,
-    argv: &[String],
-    env: &[(String, String)],
-    config_dir: &std::path::Path,
-    cwd: Option<&Path>,
-    row_clock: Option<&str>,
-) -> (i32, String, String) {
+/// Remove a `RichHandler` log block from merged pty output.
+///
+/// A `tty` row has one stream, so the shipped engine's `setup_logging` block
+/// arrives interleaved with the command's own lines. The Rust CLI has no
+/// logging subsystem, so the block is a named divergence — but the command's
+/// own output is still compared exactly, which means the block is removed
+/// rather than the whole row masked. Mirrors `strip_log_block` in
+/// `xtask/scripts/capture_local_surface.py`.
+fn strip_log_block(text: &str) -> String {
+    let gutter = " ".repeat(20);
+    text.split('\n')
+        .filter(|line| {
+            !line.starts_with("[<TIME>]") && !(line.starts_with(&gutter) && !line.trim().is_empty())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// POSIX single-quote a word for `script -qec`'s shell.
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// Everything one scenario needs to run the engine under test.
+///
+/// A struct rather than eight positional arguments: the last three are all
+/// optional knobs (`cwd`, a pinned clock, a pty) and a positional call site
+/// reads `None, None, false` with no clue which is which.
+struct Invocation<'a> {
+    binary: &'a str,
+    profile: &'a Profile,
+    argv: &'a [String],
+    env: &'a [(String, String)],
+    config_dir: &'a std::path::Path,
+    cwd: Option<&'a Path>,
+    row_clock: Option<&'a str>,
+    tty: bool,
+}
+
+fn run(invocation: Invocation<'_>) -> (i32, String, String) {
+    let Invocation {
+        binary,
+        profile,
+        argv,
+        env,
+        config_dir,
+        cwd,
+        row_clock,
+        tty,
+    } = invocation;
     let mut command = Command::new(binary);
     command.args(argv).env("XPST_CONFIG_DIR", config_dir);
     // A `cwd` scenario runs from the scratch profile so the config path in the
@@ -269,6 +323,34 @@ fn run(
     // key's presence drifts with the hour — the defect this pin exists for.
     if let Some(instant) = row_clock {
         command.env("XPST_NOW_MS", instant);
+    }
+    if tty {
+        // A `tty` row runs under a pseudo-terminal, because the engine auto-JSONs
+        // whenever stdout is a pipe. `script -qec` allocates the pty and merges
+        // stderr into it, so the row compares `stdout` only and `stderr` is
+        // empty by construction — the same shape the capture records.
+        let mut parts: Vec<String> = vec![binary.to_string()];
+        parts.extend(argv.iter().cloned());
+        let joined = parts
+            .iter()
+            .map(|part| shell_quote(part))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut scripted = Command::new("script");
+        scripted.args(["-qec", &joined, "/dev/null"]);
+        // `script` inherits the environment the caller built, so the pinned
+        // block and the row's own `env` still apply.
+        scripted.envs(command.get_envs().filter_map(|(name, value)| {
+            value.map(|value| (name.to_os_string(), value.to_os_string()))
+        }));
+        if let Some(dir) = cwd {
+            scripted.current_dir(dir);
+        }
+        let output = scripted.output().expect("the rust binary runs under a pty");
+        // A pty translates `\n` to `\r\n`; that is the terminal's doing, not the
+        // engine's output.
+        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        return (output.status.code().unwrap_or(-1), stdout, String::new());
     }
     let output = command.output().expect("the rust binary runs");
     (
@@ -774,6 +856,64 @@ fn dead_endpoint_env(env: &mut Vec<(String, String)>) {
     }
 }
 
+/// Take the engine's pidfile lock in a child that outlives the command.
+///
+/// The guard is an OS advisory lock, so the only honest way to prove it is to
+/// have a live holder. The capture script does the same thing in Python
+/// (`hold_pidfile`); this is the replay's half, and it must take the lock the
+/// same way — `flock(LOCK_EX)` on `<config>/xpst.pid` — or the row would be
+/// comparing two different questions.
+///
+/// The file records a dead pid on purpose: that is the shape the shipped
+/// `PidfileLock` warns about and still rejects, which is the behaviour pinned.
+struct PidfileHolder {
+    child: std::process::Child,
+}
+
+impl PidfileHolder {
+    fn acquire(config_dir: &std::path::Path) -> Self {
+        use std::io::Read;
+        std::fs::create_dir_all(config_dir).expect("config dir");
+        let path = config_dir.join("xpst.pid");
+        let script = format!(
+            "import fcntl, os, sys, time\n\
+             fd = os.open({path:?}, os.O_CREAT | os.O_RDWR)\n\
+             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n\
+             os.ftruncate(fd, 0)\n\
+             os.lseek(fd, 0, os.SEEK_SET)\n\
+             os.write(fd, b'{{\"pid\": 1, \"started_at\": \"2026-01-01T00:00:00\"}}')\n\
+             os.fsync(fd)\n\
+             sys.stdout.write('held\\n')\n\
+             sys.stdout.flush()\n\
+             time.sleep(120)\n",
+            path = path.display().to_string()
+        );
+        let mut child = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(script)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the pidfile holder");
+        let mut line = [0u8; 5];
+        child
+            .stdout
+            .as_mut()
+            .expect("holder stdout")
+            .read_exact(&mut line)
+            .expect("the holder reports it took the lock");
+        assert_eq!(&line, b"held\n");
+        Self { child }
+    }
+}
+
+impl Drop for PidfileHolder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 fn argv_for(row: &Value, profile: &Profile) -> Vec<String> {
     let mut argv: Vec<String> = row["argv"]
         .as_array()
@@ -982,20 +1122,29 @@ fn every_recorded_scenario_matches_the_python_engine() {
             dead_endpoint_env(&mut env);
         }
         let config_dir = config_dir_for(row, &profile);
+        // A `pidfile_held` row needs a live holder BEFORE the command starts:
+        // the guard is an OS advisory lock, so a stale file alone would be
+        // stolen rather than refused.
+        let _holder = row
+            .get("pidfile_held")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            .then(|| PidfileHolder::acquire(&config_dir));
         let cwd = row
             .get("cwd")
             .and_then(Value::as_str)
             .map(|_| profile.path().to_path_buf());
         let row_clock = row.get("window_clock").and_then(Value::as_str);
-        let (code, stdout, stderr) = run(
-            binary(),
-            &profile,
-            &argv,
-            &env,
-            &config_dir,
-            cwd.as_deref(),
+        let (code, stdout, stderr) = run(Invocation {
+            binary: binary(),
+            profile: &profile,
+            argv: &argv,
+            env: &env,
+            config_dir: &config_dir,
+            cwd: cwd.as_deref(),
             row_clock,
-        );
+            tty: row.get("tty").and_then(Value::as_bool).unwrap_or(false),
+        });
         let compare = row["compare"].as_str().expect("compare mode");
 
         match compare {
@@ -1048,11 +1197,24 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 let expected_stdout = row["stdout"]
                     .as_str()
                     .expect("text scenarios record stdout");
-                let actual_stdout = normalize_clock(&normalize_separators(
+                let mut actual_stdout = normalize_clock(&normalize_separators(
                     &stdout
                         .replace(&root, "<PROFILE>")
                         .replace("python -m xpst", "xpst"),
                 ));
+                if row
+                    .get("strip_log_block")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    // A `tty` row has ONE stream, so the shipped engine's
+                    // `setup_logging` block arrives interleaved with the
+                    // command's own lines. The Rust CLI has no logging
+                    // subsystem, so the block is a named divergence — but the
+                    // command's own output is still compared exactly, which
+                    // means the block is removed rather than the row masked.
+                    actual_stdout = strip_log_block(&actual_stdout);
+                }
                 assert_eq!(
                     actual_stdout, expected_stdout,
                     "scenario `{name}` stdout drifted"
@@ -1067,10 +1229,22 @@ fn every_recorded_scenario_matches_the_python_engine() {
                         .replace(&root, "<PROFILE>")
                         .replace("python -m xpst", "xpst"),
                 ));
-                assert_eq!(
-                    actual_stderr, expected_stderr,
-                    "scenario `{name}` stderr drifted"
-                );
+                if expected_stderr == "<DIVERGENT>" {
+                    // The row names its own divergence (`stderr_divergence`):
+                    // the shipped `setup_logging` RichHandler block, which the
+                    // Rust CLI does not run. The stdout bytes are still compared
+                    // exactly above; only this stream is exempt, and the reason
+                    // is in the fixture.
+                    assert!(
+                        row.get("stderr_divergence").is_some(),
+                        "scenario `{name}` masks stderr without naming why"
+                    );
+                } else {
+                    assert_eq!(
+                        actual_stderr, expected_stderr,
+                        "scenario `{name}` stderr drifted"
+                    );
+                }
                 assert_backups_match(row, &profile, name);
             }
             "digest" => {
@@ -1140,15 +1314,16 @@ fn a_fresh_profile_is_created_with_the_same_config_the_python_engine_writes() {
     // creates the default config rather than failing, and a QA lane that ran
     // only the Rust engine then looked at the profile must find the same file.
     let profile = Profile::new("fresh-config");
-    let (code, _stdout, stderr) = run(
-        binary(),
-        &profile,
-        &["status".to_string(), "--json".to_string()],
-        &[],
-        profile.path(),
-        None,
-        None,
-    );
+    let (code, _stdout, stderr) = run(Invocation {
+        binary: binary(),
+        profile: &profile,
+        argv: &["status".to_string(), "--json".to_string()],
+        env: &[],
+        config_dir: profile.path(),
+        cwd: None,
+        row_clock: None,
+        tty: false,
+    });
     assert_eq!(code, 0, "status must not fail on a fresh profile: {stderr}");
     let written = std::fs::read_to_string(profile.path().join("config.yaml"))
         .expect("status created the first-run config");
@@ -1186,19 +1361,20 @@ fn schedule_list_never_writes_into_the_profile() {
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().to_string())
         .collect::<Vec<_>>();
-    let (code, _stdout, stderr) = run(
-        binary(),
-        &profile,
-        &[
+    let (code, _stdout, stderr) = run(Invocation {
+        binary: binary(),
+        profile: &profile,
+        argv: &[
             "schedule".to_string(),
             "list".to_string(),
             "--json".to_string(),
         ],
-        &[],
-        profile.path(),
-        None,
-        None,
-    );
+        env: &[],
+        config_dir: profile.path(),
+        cwd: None,
+        row_clock: None,
+        tty: false,
+    });
     assert_eq!(code, 0, "{stderr}");
     let after = std::fs::read_dir(profile.path())
         .unwrap()

@@ -56,7 +56,7 @@ const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 11;
+const EXPECTED_SCENARIOS: usize = 12;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -350,8 +350,12 @@ fn profile(name: &str, scenario: &Value) -> PathBuf {
     // refresh Python attempts never leaves the machine.
     if let Some(files) = scenario.get("seed").and_then(Value::as_object) {
         for (name, body) in files {
+            let target = dir.join(name);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("seed directory");
+            }
             std::fs::write(
-                dir.join(name),
+                target,
                 body.as_str()
                     .unwrap_or_default()
                     .replace("<PROFILE>", &dir.display().to_string())

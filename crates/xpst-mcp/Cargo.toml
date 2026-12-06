@@ -43,6 +43,10 @@ xpst-surface = { path = "../xpst-surface" }
 # The publish composition root: `xpst_post`'s dry run serves the same document
 # the CLI's `post --dry-run` builds, from one crate below both surfaces.
 xpst-publish = { version = "1.3.0", path = "../xpst-publish" }
+# The batch tools (`xpst_run`, `xpst_backfill`, `xpst_failures_retry`) ask the
+# same source service the CLI's `run` does, so the two surfaces cannot disagree
+# about what is new at a source.
+xpst-source = { version = "1.3.0", path = "../xpst-source" }
 # The live `xpst_post` builds the Bluesky adapter through the composition root,
 # and the handler's generic bound names the transport trait. Same crate the
 # composition root already links, so no new dependency tree.

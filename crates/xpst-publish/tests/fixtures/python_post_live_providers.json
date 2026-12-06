@@ -614,7 +614,7 @@
       "env": {
         "TZ": "America/Denver"
       },
-      "exit_code": 3,
+      "exit_code": 1,
       "name": "post_live_youtube_no_credential",
       "now_ms": 1796400000000,
       "rate_limits": false,
@@ -654,7 +654,7 @@
             },
             "youtube": {
               "failures": 3,
-              "last_error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+              "last_error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
               "last_success": null,
               "status": "error"
             }
@@ -670,14 +670,14 @@
             "errors": {
               "youtube": {
                 "count": 1,
-                "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+                "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
                 "timestamp": "<STAMP>"
               }
             },
             "failed_attempts": {
               "youtube": {
                 "count": 1,
-                "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+                "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
                 "timestamp": "<STAMP>"
               }
             },
@@ -711,17 +711,16 @@
             "connect_command": null,
             "is_failure": true,
             "platform": "youtube",
-            "reason": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+            "reason": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
             "resume_after": null,
             "state": "failed"
           }
         ],
-        "exit_code": 3,
+        "exit_code": 1,
         "partial_success": false,
         "platforms": {
           "youtube": {
-            "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
-            "hint": "Re-authorize the platform (takes under a minute; the new token is stored encrypted): xpst connect youtube",
+            "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
             "outcome": "failed",
             "platform": "youtube",
             "post_id": null,
@@ -1842,7 +1841,7 @@
             },
             "youtube": {
               "failures": 3,
-              "last_error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+              "last_error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
               "last_success": null,
               "status": "error"
             }
@@ -1858,14 +1857,14 @@
             "errors": {
               "youtube": {
                 "count": 1,
-                "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+                "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
                 "timestamp": "<STAMP>"
               }
             },
             "failed_attempts": {
               "youtube": {
                 "count": 1,
-                "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+                "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
                 "timestamp": "<STAMP>"
               }
             },
@@ -1899,7 +1898,7 @@
             "connect_command": null,
             "is_failure": true,
             "platform": "youtube",
-            "reason": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+            "reason": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
             "resume_after": null,
             "state": "failed"
           }
@@ -1908,7 +1907,7 @@
         "quota_blocked": {},
         "results": {
           "youtube": {
-            "error": "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube",
+            "error": "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube",
             "metadata": {
               "caption_sent": "no token"
             },
@@ -1938,4 +1937,3 @@
     }
   ]
 }
-

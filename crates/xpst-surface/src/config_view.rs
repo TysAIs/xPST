@@ -458,6 +458,11 @@ const EXPANDED: &[(&str, &str)] = &[
 ];
 
 /// A resolved config, limited to the fields the provider surface reads.
+///
+/// `Clone` because a batch command hands the same resolved view to a source
+/// service and to the publish composition root; re-resolving it would be a
+/// second read of a file another process may have rewritten in between.
+#[derive(Clone)]
 pub struct ConfigView {
     config_dir: PathBuf,
     provider_mode: String,

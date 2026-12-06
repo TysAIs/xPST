@@ -4304,6 +4304,309 @@
       "dead_endpoints": true
     },
     {
+      "name": "batch",
+      "env": {
+        "XPST_MCP_ALLOW_MUTATIONS": "1",
+        "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+        "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+        "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp"
+      },
+      "network_probe": false,
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: <PROFILE>/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "downloads/tiktok_333.txt": "not a video",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n"
+      },
+      "snapshots": [
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-10T00:00:00+00:00",
+          900,
+          40,
+          8,
+          4
+        ],
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-20T00:00:00+00:00",
+          1000,
+          50,
+          10,
+          5
+        ],
+        [
+          "x",
+          "x-1",
+          "2026-11-20T00:00:00+00:00",
+          2000,
+          40,
+          20,
+          10
+        ],
+        [
+          "youtube",
+          "yt-2",
+          "2026-11-19T00:00:00+00:00",
+          500,
+          null,
+          5,
+          2
+        ],
+        [
+          "instagram",
+          "ig-2",
+          "2026-11-19T00:00:00+00:00",
+          800,
+          20,
+          4,
+          1
+        ],
+        [
+          "x",
+          "x-3",
+          "2026-11-18T00:00:00+00:00",
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "collection_runs": [],
+      "credentials": {},
+      "files": [],
+      "config_yaml_after": null,
+      "steps": [
+        {
+          "id": 1,
+          "method": "initialize",
+          "result": {
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {
+              "name": "xpst-mcp",
+              "version": "1.3.0"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "method": "tools/list",
+          "count": 47,
+          "names": [
+            "xpst_run",
+            "xpst_post",
+            "xpst_analytics",
+            "xpst_cross_post_analytics",
+            "xpst_followers",
+            "xpst_best_time",
+            "xpst_security_audit",
+            "xpst_suggest_caption",
+            "xpst_generate_ideas",
+            "xpst_transcript",
+            "xpst_search",
+            "xpst_activity",
+            "xpst_schedule_list",
+            "xpst_schedule_add",
+            "xpst_schedule_cancel",
+            "xpst_schedule_pause",
+            "xpst_schedule_resume",
+            "xpst_failures_retry",
+            "xpst_health",
+            "xpst_status",
+            "xpst_rate_limit_status",
+            "xpst_backfill",
+            "xpst_config_show",
+            "xpst_auth_status",
+            "xpst_byo_app",
+            "xpst_bio_get",
+            "xpst_capabilities",
+            "xpst_preflight",
+            "xpst_readiness",
+            "xpst_auth_start",
+            "xpst_providers",
+            "xpst_disconnect",
+            "xpst_delete",
+            "messenger_send",
+            "messenger_set_rules",
+            "xpst_messenger_check_comments",
+            "kb_add",
+            "kb_query",
+            "kb_organize",
+            "kb_areas",
+            "xpst_setup_start",
+            "xpst_setup_status",
+            "xpst_setup_resume",
+            "xpst_setup_reset",
+            "xpst_stream",
+            "xpst_chat",
+            "xpst_publish_job"
+          ],
+          "digest": "3604920244ebe152"
+        },
+        {
+          "id": 700,
+          "method": "tools/call",
+          "tool": "xpst_run",
+          "arguments": {},
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"attempted\": 0, \"uploads\": 0, \"published\": 0, \"processed\": 0, \"exit_code\": 0, \"batch_status\": \"nothing_to_do\", \"failed_destinations\": [], \"results\": []}"
+        },
+        {
+          "id": 701,
+          "method": "tools/call",
+          "tool": "xpst_run",
+          "arguments": {
+            "dry_run": true
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"fetch_count\": 0,\n  \"videos\": []\n}"
+        },
+        {
+          "id": 702,
+          "method": "tools/call",
+          "tool": "xpst_run",
+          "arguments": {
+            "dry_run": true,
+            "catch_up": true
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"fetch_count\": 0,\n  \"videos\": []\n}"
+        },
+        {
+          "id": 703,
+          "method": "tools/call",
+          "tool": "xpst_backfill",
+          "arguments": {
+            "dry_run": true
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"source\": \"tiktok\",\n  \"max_count\": 10,\n  \"targets\": [\n    \"youtube\"\n  ]\n}"
+        },
+        {
+          "id": 704,
+          "method": "tools/call",
+          "tool": "xpst_backfill",
+          "arguments": {
+            "dry_run": true,
+            "platforms": [
+              "youtube",
+              "x"
+            ],
+            "max_count": 3
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"dry_run\": true,\n  \"source\": \"tiktok\",\n  \"max_count\": 3,\n  \"targets\": [\n    \"youtube\",\n    \"x\"\n  ]\n}"
+        },
+        {
+          "id": 705,
+          "method": "tools/call",
+          "tool": "xpst_failures_retry",
+          "arguments": {
+            "video_id": "tiktok:999",
+            "platform": "youtube"
+          },
+          "is_error": true,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:999\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"VIDEO_NOT_FOUND\", \"message\": \"Unknown video id: tiktok:999\"}}"
+        },
+        {
+          "id": 706,
+          "method": "tools/call",
+          "tool": "xpst_failures_retry",
+          "arguments": {
+            "video_id": "tiktok:222",
+            "platform": "youtube"
+          },
+          "is_error": true,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:222\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_RECORDED_FAILURE\", \"message\": \"tiktok:222 has no recorded failure on youtube.\"}}"
+        },
+        {
+          "id": 707,
+          "method": "tools/call",
+          "tool": "xpst_failures_retry",
+          "arguments": {
+            "video_id": "tiktok:333",
+            "platform": "youtube"
+          },
+          "is_error": true,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:333\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_LOCAL_FILE\", \"message\": \"No local file for tiktok:333 in <PROFILE>/downloads. Re-run the source cycle (`xpst run`) or post manually with `xpst post`.\"}}"
+        },
+        {
+          "id": 708,
+          "method": "tools/call",
+          "tool": "xpst_failures_retry",
+          "arguments": {
+            "video_id": "tiktok:111",
+            "platform": "youtube"
+          },
+          "is_error": true,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\"}}"
+        }
+      ]
+    },
+    {
       "name": "auth_status_x_oauth1_and_self_hosted_pds",
       "env": {
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",

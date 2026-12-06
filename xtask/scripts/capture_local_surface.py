@@ -67,6 +67,7 @@ import json
 import zipfile
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -154,6 +155,152 @@ POST_ONE_DESTINATION_CONFIG = (
     "    cookies_file: PROFILE/credentials/x_cookies.json\n"
     "  instagram:\n    enabled: false\n"
     "  tiktok:\n    enabled: false\n"
+)
+
+#: A profile with no connected account: `run`/`watch` refuse before the source
+#: is asked, with the canonical `NO_CONNECTED_ACCOUNTS` error.
+NO_DESTINATIONS_CONFIG = (
+    "version: 4\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+    "  threads:\n    enabled: false\n"
+    "  facebook:\n    enabled: false\n"
+    "  messenger:\n    enabled: false\n"
+    "  local:\n    path: ''\n"
+)
+
+#: One connected destination (YouTube, no credential) and no source configured,
+#: so a `run` reaches the source fetch and answers the shipped "not configured"
+#: sentence without dialling.
+RUN_ONE_DESTINATION_CONFIG = (
+    "version: 4\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: Two connected destinations, for `backfill`'s missing-destination selection.
+RUN_TWO_DESTINATIONS_CONFIG = (
+    "version: 4\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: true\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: `failures retry`'s profile: the download directory is inside the scratch
+#: profile so the shipped glob is a property of the fixture, not of the host.
+RETRY_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: Three records: one with a YouTube failure and a local file, one with only an
+#: X failure, one with a YouTube failure and no media file.
+RETRY_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:111": {
+                "caption": "one",
+                "posted_to": {},
+                "errors": {"youtube": {"error": "boom"}},
+            },
+            "tiktok:222": {
+                "caption": "two",
+                "posted_to": {},
+                "errors": {"x": {"error": "boom"}},
+            },
+            "tiktok:333": {
+                "caption": "three",
+                "posted_to": {},
+                "errors": {"youtube": {"error": "boom"}},
+            },
+        },
+        "health": {"total_processed": 3, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: `backfill`'s state: a record missing X only, one missing both, one complete.
+#: Store order is deliberate — the candidates must come back in it.
+BACKFILL_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:aaa": {
+                "caption": "one",
+                "posted_to": {"youtube": {"id": "y1"}},
+            },
+            "tiktok:bbb": {"caption": "two", "posted_to": {}},
+            "tiktok:ccc": {
+                "caption": "three",
+                "posted_to": {"youtube": {"id": "y3"}, "x": {"id": "x3"}},
+            },
+        },
+        "health": {"total_processed": 3, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: `get_due()`'s selection: a future entry, a completed one, an unparseable
+#: stamp, and two due entries whose store order is the REVERSE of their
+#: scheduled order. The two due ones must come back in store order.
+SCHEDULE_DUE_ORDER = json.dumps(
+    [
+        {
+            "id": "e-future",
+            "scheduled_time": "2099-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "/tmp/a.mp4",
+            "caption": "future",
+            "platforms": ["youtube"],
+        },
+        {
+            "id": "e-due-2",
+            "scheduled_time": "2020-01-02T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "/tmp/b.mp4",
+            "caption": "due2",
+            "platforms": ["youtube"],
+        },
+        {
+            "id": "e-done",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "completed",
+            "video_path": "/tmp/c.mp4",
+            "caption": "done",
+            "platforms": ["youtube"],
+        },
+        {
+            "id": "e-due-1",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "/tmp/d.mp4",
+            "caption": "due1",
+            "platforms": ["youtube"],
+        },
+        {
+            "id": "e-bad",
+            "scheduled_time": "not-a-time",
+            "status": "pending",
+            "video_path": "/tmp/e.mp4",
+            "caption": "bad",
+            "platforms": ["youtube"],
+        },
+    ],
+    indent=2,
 )
 
 FFPROBE_STUB = (
@@ -4906,6 +5053,241 @@ SCENARIOS = [
         "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg", "COLUMNS": "200"},
         "compare": "stdout",
     },
+    # ── the batch commands (tranche 7) ────────────────────────────────────
+    #
+    # `run`, `watch`, `schedule run`, `backfill` and `failures retry` are the
+    # commands that compose a `PostRequest` and call the publish path once per
+    # candidate. Their parity surface is the payload each one prints, plus the
+    # four policies the design names: the pidfile guard, the interval policy,
+    # `get_due()`'s selection order and the failure-target resolution.
+    #
+    # `run` and `watch` reach the network probe (`check_network`), so those rows
+    # set `network_probe` — a loopback listener makes the ANSWER deterministic
+    # and the measured latency is masked. Nothing else here opens a socket: the
+    # sources are unconfigured, so the fetch answers the shipped "not
+    # configured" sentence without dialling.
+    {
+        # A run with no destination is refused BEFORE the source is asked, with
+        # the canonical `NO_CONNECTED_ACCOUNTS` error and exit 2. This is the
+        # guard that stops an empty run looking like a completed one.
+        "name": "run_refused_no_destinations",
+        "argv": ["run", "--json"],
+        "seed": {"config.yaml": NO_DESTINATIONS_CONFIG},
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # The same refusal in text mode: the sentence, the hint and the exit
+        # code, with no JSON envelope.
+        "name": "run_refused_no_destinations_text",
+        "tty": True,
+        "env": {"NO_COLOR": "1", "TERM": "dumb"},
+        "allow_nonzero": True,
+        "argv": ["run"],
+        "seed": {"config.yaml": NO_DESTINATIONS_CONFIG},
+        "network_probe": True,
+        "normalize_clock": True,
+        "compare": "text",
+    },
+    {
+        # A run whose only source is unconfigured: the fetch answers the shipped
+        # "not configured" sentence, nothing is fetched, and the run reports
+        # `no_new_videos` with exit 0 — an honest empty cycle, not a failure.
+        "name": "run_no_new_videos",
+        "argv": ["run", "--json"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # `--dry-run` reports the same cycle without publishing: the payload is
+        # `{dry_run, network, videos}` rather than `{status, network, results}`.
+        "name": "run_dry_run_no_new_videos",
+        "argv": ["run", "--dry-run", "--json"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # The pidfile guard: a live holder makes the run refuse with the shipped
+        # sentence on STDOUT (not stderr) and exit 1. `pidfile_held` makes the
+        # harness take the lock in a child that outlives the command.
+        "name": "run_refused_pidfile_held",
+        "allow_nonzero": True,
+        "mask_stderr": (
+            "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble"
+        ),
+        "argv": ["run", "--json"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "network_probe": True,
+        "pidfile_held": True,
+        "normalize_clock": True,
+        "compare": "text",
+    },
+    {
+        # `watch` refuses at startup for the same reason `run` does — a loop
+        # with no destination can never publish — and exits 2.
+        "name": "watch_refused_no_destinations",
+        "tty": True,
+        "env": {"NO_COLOR": "1", "TERM": "dumb"},
+        "allow_nonzero": True,
+        "argv": ["watch"],
+        "seed": {"config.yaml": NO_DESTINATIONS_CONFIG},
+        "network_probe": True,
+        "normalize_clock": True,
+        "compare": "text",
+    },
+    {
+        # `watch` with a live pidfile holder: the loop never starts.
+        "name": "watch_refused_pidfile_held",
+        "allow_nonzero": True,
+        "mask_stderr": (
+            "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble"
+        ),
+        "argv": ["watch"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "network_probe": True,
+        "pidfile_held": True,
+        "normalize_clock": True,
+        "compare": "text",
+    },
+    {
+        # `schedule run` on a paused queue fires nothing and exits 1. The marker
+        # is a sibling file (`schedule.paused.json`), not a field in the store.
+        "name": "schedule_run_paused",
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "schedule.json": "[]",
+            "schedule.paused.json": json.dumps(
+                {"paused": True, "paused_at": "2026-01-01T00:00:00+00:00", "reason": "operator"}
+            ),
+        },
+        "compare": "stdout",
+    },
+    {
+        # Nothing due: `nothing_due` with `processed: 0` and exit 0 — nothing was
+        # attempted, so nothing failed.
+        "name": "schedule_run_nothing_due",
+        "argv": ["schedule", "run", "--json"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG, "schedule.json": "[]"},
+        "compare": "stdout",
+    },
+    {
+        # `get_due()`'s selection order: store order, `pending` only, instant
+        # comparison. The fixture holds a future entry, a completed one, an
+        # unparseable stamp and two due entries in a deliberately non-sorted
+        # order — the two due ones must come back in STORE order, not sorted.
+        "name": "schedule_run_due_selection_order",
+        "argv": ["schedule", "run", "--dry-run", "--json"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "schedule.json": SCHEDULE_DUE_ORDER,
+        },
+        "compare": "stdout",
+    },
+    {
+        # `backfill --dry-run` selects the destinations each record is missing,
+        # in the requested order, over `posted_videos` in store order.
+        "name": "backfill_dry_run_candidates",
+        "argv": ["backfill", "--dry-run", "--json", "--platforms", "youtube,x"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_STATE,
+        },
+        "compare": "stdout",
+    },
+    {
+        # `--limit` truncates the scan before the missing-destination test, so a
+        # record past the limit is never a candidate.
+        "name": "backfill_dry_run_limit",
+        "argv": ["backfill", "--dry-run", "--json", "--platforms", "youtube,x", "--limit", "1"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_STATE,
+        },
+        "compare": "stdout",
+    },
+    {
+        # An empty state: no candidates, `status: ok`, exit 0.
+        "name": "backfill_dry_run_empty",
+        "argv": ["backfill", "--dry-run", "--json"],
+        "seed": {"config.yaml": RUN_TWO_DESTINATIONS_CONFIG},
+        "compare": "stdout",
+    },
+    {
+        # Failure-target resolution, refusal 1: no record with that id.
+        "name": "failures_retry_video_not_found",
+        "argv": ["failures", "retry", "tiktok:999", "--platform", "youtube", "--json"],
+        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "compare": "stdout",
+    },
+    {
+        # Refusal 2: the record exists but has no failure on that platform.
+        "name": "failures_retry_no_recorded_failure",
+        "argv": ["failures", "retry", "tiktok:222", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "state.json": RETRY_STATE,
+        },
+        "compare": "stdout",
+    },
+    {
+        # Refusal 3: a recorded failure but no local media file. The search is
+        # the shipped glob (`*<id-suffix>*` filtered to the four video suffixes),
+        # so a `.txt` beside the id is not a candidate.
+        "name": "failures_retry_no_local_file",
+        "argv": ["failures", "retry", "tiktok:333", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+            "downloads/tiktok_333.txt": "not a video",
+        },
+        "compare": "stdout",
+    },
+    {
+        # The plan resolves and the upload is attempted: the destination has no
+        # credential, so the retry reports the uploader's own sentence with
+        # `attempted: true` and `posted: false` — never a fabricated success.
+        # The media is a real (tiny) mp4 so the probe measures it and the mode
+        # question never arises.
+        "name": "failures_retry_attempted_no_credential",
+        "argv": ["failures", "retry", "tiktok:111", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+            "downloads/tiktok_111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+        },
+        "executable": ["bin/ffprobe"],
+        "env": {"XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"},
+        "compare": "stdout",
+    },
+    {
+        # The same retry in text mode: the "Retrying …" line, then the failure.
+        "name": "failures_retry_attempted_no_credential_text",
+        "tty": True,
+        "allow_nonzero": True,
+        "normalize_clock": True,
+        "strip_log_block": True,
+        "argv": ["failures", "retry", "tiktok:111", "--platform", "youtube"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+            "downloads/tiktok_111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+        },
+        "executable": ["bin/ffprobe"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "NO_COLOR": "1",
+            "TERM": "dumb",
+        },
+        "compare": "text",
+    },
 ]
 
 
@@ -5075,6 +5457,30 @@ def env_for(scenario: dict, profile: Path) -> dict[str, str]:
     if scenario.get("window_clock"):
         env["XPST_NOW_MS"] = window_clock()
     return env
+
+
+def strip_log_block(text: str) -> str:
+    """Remove a `RichHandler` log block from merged pty output.
+
+    A `tty` row has one stream, so the shipped engine's `setup_logging` block
+    arrives interleaved with the command's own lines. The Rust CLI has no
+    logging subsystem, so the block is a named divergence — but the command's
+    own output is still compared exactly, which means the block has to be
+    removed rather than the whole row masked.
+
+    A block line is either the `[MM/DD/YY HH:MM:SS] LEVEL    message` head or a
+    continuation under the 20-cell gutter (`LogRender`'s blank time column plus
+    the level column). Both are recognised after `normalize_clock` has replaced
+    the stamp, so the shape is `[<TIME>]` or 20 spaces.
+    """
+    kept = []
+    for line in text.split("\n"):
+        if line.startswith("[<TIME>]"):
+            continue
+        if line.startswith(" " * 20) and line.strip():
+            continue
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def mask_line_prefixes(text: str, prefixes: list[str] | None) -> str:
@@ -5404,10 +5810,51 @@ def mask_stdout(text: str, scenario: dict, prefix: list[str]) -> str:
     return masked + "\n"
 
 
+def hold_pidfile(config_dir: Path) -> "subprocess.Popen[bytes]":
+    """Take the engine's pidfile lock in a child that outlives the command.
+
+    The guard is an OS advisory lock, so the only honest way to prove it is to
+    have a live holder: a child process takes `flock(LOCK_EX)` on
+    `<config>/xpst.pid` and sleeps until the command under test has answered.
+    The child is killed by the caller, so the lock is released by the kernel.
+
+    The file is written with a dead pid on purpose — that is the shape the
+    shipped `PidfileLock` warns about ("records dead pid but lock is held by a
+    live instance") and still rejects, which is the behaviour being pinned.
+    """
+    import textwrap
+
+    script = textwrap.dedent(
+        """
+        import fcntl, os, sys, time
+        path = sys.argv[1]
+        fd = os.open(path, os.O_CREAT | os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, b'{"pid": 1, "started_at": "2026-01-01T00:00:00"}')
+        os.fsync(fd)
+        sys.stdout.write("held\\n")
+        sys.stdout.flush()
+        time.sleep(120)
+        """
+    )
+    config_dir.mkdir(parents=True, exist_ok=True)
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(config_dir / "xpst.pid")],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    assert child.stdout is not None
+    child.stdout.readline()  # "held" — the lock is taken
+    return child
+
+
 def observe(scenario: dict, prefix: list[str]) -> dict:
     """Run one scenario against one engine and return what it answered."""
     profile = Path(tempfile.mkdtemp(prefix="xpst-observe-"))
     listener = None
+    holder = None
     try:
         seed_profile(scenario, profile)
         env = env_for(scenario, profile)
@@ -5415,22 +5862,50 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
             listener = network_probe_env(env)
         if scenario.get("dead_endpoints"):
             dead_endpoint_env(env)
+        if scenario.get("pidfile_held"):
+            holder = hold_pidfile(config_dir_for(scenario, profile))
         # A scenario may narrow PATH (the `crontab` rows do, so the engine cannot
         # find a real crontab). That must not hide the engine itself, so resolve
         # the interpreter/binary to an absolute path before the child runs.
         resolved = shutil.which(prefix[0]) or prefix[0]
-        proc = subprocess.run(
-            [resolved, *prefix[1:], *argv_for(scenario, profile)],
-            # A `cwd` scenario runs from the scratch profile so the config path
-            # in the message is relative and therefore machine-independent.
-            cwd=str(profile) if scenario.get("cwd") == "PROFILE" else str(REPO),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        stdout = proc.stdout
-        stderr = proc.stderr
+        command = [resolved, *prefix[1:], *argv_for(scenario, profile)]
+        if scenario.get("tty"):
+            # A `tty` row runs under a pseudo-terminal, because the shipped
+            # engine auto-JSONs whenever stdout is a pipe (`json_option`'s
+            # `_stdout_is_tty`). Without one, a "text mode" row would record the
+            # JSON envelope instead of the text it claims to pin.
+            #
+            # `script -qec` allocates the pty and merges the child's stderr into
+            # it, so the two streams arrive interleaved on one fd. The row
+            # therefore compares `stdout` only, and `stderr` is empty by
+            # construction — which is honest: a pty has one stream.
+            proc = subprocess.run(
+                ["script", "-qec", " ".join(shlex.quote(part) for part in command), "/dev/null"],
+                cwd=str(profile) if scenario.get("cwd") == "PROFILE" else str(REPO),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            # `script` reports the child's exit status with `-e`; a pty also
+            # translates `\n` to `\r\n`, which is the terminal's own doing and
+            # not the engine's output.
+            stdout = proc.stdout.replace("\r\n", "\n")
+            stderr = ""
+        else:
+            proc = subprocess.run(
+                command,
+                # A `cwd` scenario runs from the scratch profile so the config
+                # path in the message is relative and therefore
+                # machine-independent.
+                cwd=str(profile) if scenario.get("cwd") == "PROFILE" else str(REPO),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            stdout = proc.stdout
+            stderr = proc.stderr
         if scenario.get("normalize_clock"):
             stdout = normalize_clock(stdout)
             stderr = normalize_clock(stderr)
@@ -5560,6 +6035,9 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
             "archives": archives,
         }
     finally:
+        if holder is not None:
+            holder.kill()
+            holder.wait(timeout=10)
         if listener is not None:
             listener.close()
         shutil.rmtree(profile, ignore_errors=True)
@@ -5678,6 +6156,10 @@ def run_scenario(scenario: dict, python: str) -> dict:
         record["binary"] = scenario["binary"]
     if scenario.get("network_probe"):
         record["network_probe"] = True
+    if scenario.get("pidfile_held"):
+        record["pidfile_held"] = True
+    if scenario.get("tty"):
+        record["tty"] = True
     if scenario.get("dead_endpoints"):
         record["dead_endpoints"] = True
     if scenario.get("allow_nonzero"):
@@ -5739,8 +6221,25 @@ def run_scenario(scenario: dict, python: str) -> dict:
         # Rust binary is `xpst` where Click prints `python -m xpst`. Normalising
         # it here (and in `local_surface.rs`) keeps the rest of the sentence a
         # byte comparison instead of a substring match.
-        record["stdout"] = program_name(observed["stdout_normalized"])
+        stdout_text = observed["stdout_normalized"]
+        if scenario.get("strip_log_block"):
+            # A `tty` row has ONE stream, so the shipped engine's log block
+            # arrives interleaved with the command's own lines. Removing it
+            # keeps the command's output a byte comparison; the block itself is
+            # the named divergence.
+            stdout_text = strip_log_block(stdout_text)
+        record["stdout"] = program_name(stdout_text)
         record["stderr"] = program_name(observed["stderr_normalized"])
+        if scenario.get("strip_log_block"):
+            record["strip_log_block"] = True
+        if scenario.get("mask_stderr"):
+            # A `mask_stderr` row records the stderr block as `<DIVERGENT>` and
+            # names why. It is for the one shape the Rust engine genuinely does
+            # not have: the shipped `setup_logging` RichHandler block, which the
+            # Rust CLI does not run (it has no logging subsystem). The stdout
+            # bytes — the command's own answer — are still compared exactly.
+            record["stderr"] = "<DIVERGENT>"
+            record["stderr_divergence"] = scenario["mask_stderr"]
         if scenario.get("normalize_clock"):
             record["normalize_clock"] = True
         if scenario.get("expect_backup"):

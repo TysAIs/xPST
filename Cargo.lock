@@ -3953,6 +3953,7 @@ dependencies = [
  "jiff",
  "regex",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3970,6 +3971,7 @@ dependencies = [
  "xpst-provider",
  "xpst-provider-x",
  "xpst-publish",
+ "xpst-source",
  "xpst-state",
  "xpst-store",
  "xpst-surface",
@@ -4040,6 +4042,7 @@ dependencies = [
  "xpst-provider-bluesky",
  "xpst-provider-x",
  "xpst-publish",
+ "xpst-source",
  "xpst-state",
  "xpst-store",
  "xpst-surface",
@@ -4171,6 +4174,15 @@ dependencies = [
 [[package]]
 name = "xpst-source"
 version = "1.3.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "thiserror 2.0.21",
+ "xpst-config",
+ "xpst-media",
+ "xpst-state",
+ "xpst-surface",
+]
 
 [[package]]
 name = "xpst-state"
@@ -4181,6 +4193,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
+ "xpst-config",
 ]
 
 [[package]]

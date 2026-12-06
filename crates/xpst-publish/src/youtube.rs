@@ -506,12 +506,15 @@ where
         // it is absent the configured `youtube.video_mode` decides, and `auto`
         // means "ask the probe". An unmeasurable or ambiguous file is refused
         // with the question, never defaulted.
+        // The per-post mode wins; otherwise `accounts.youtube.video_mode`
+        // decides. An unknown spelling is the shipped adapter's warning-and-fall-
+        // back-to-the-probe, not a failed post: `mode_from_config`'s `Err` is
+        // logged by the Python uploader and the probe answers instead.
         let requested = match mode_for(intent) {
             Some(mode) => Some(mode),
-            None => match xpst_provider_youtube::mode::mode_from_config(&self.configured_mode) {
-                Ok(mode) => mode,
-                Err(denied) => return refusal_outcome(&denied),
-            },
+            None => {
+                xpst_provider_youtube::mode::mode_from_config(&self.configured_mode).unwrap_or(None)
+            }
         };
         let mode = match resolve_mode(&path, requested) {
             Ok(mode) => mode,
@@ -708,8 +711,66 @@ pub enum AdapterError {
 /// `YOUTUBE_UPLOAD_ERROR: {truncate_error(error_msg)}`. Reproduced verbatim so
 /// the document matches — a different sentence here would be a different
 /// document for the same fact.
+///
+/// This is the **fallback** path. The engine always hands its uploaders a
+/// `SessionManager`, so the live sentence comes from
+/// [`credential_message`], which distinguishes three cases.
 pub const NOT_CONFIGURED: &str =
     "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube";
+
+/// `SessionManager.get_youtube_service`'s "never configured" sentence.
+///
+/// The stranger-install fix (audit 2026-09-28): a machine with no YouTube auth
+/// must not be told its credentials expired when none ever existed.
+pub const NOT_CONFIGURED_YET: &str =
+    "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube";
+
+/// `SessionManager.get_youtube_service`'s "present but unusable" sentence.
+///
+/// Raised when the token document will not load, or when it expired and the
+/// refresh failed — the two cases where a credential exists but cannot be used.
+pub const EXPIRED_OR_INVALID: &str =
+    "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or invalid. Run: xpst auth youtube";
+
+/// The credential sentence for a profile, decided the way the shipped engine
+/// decides it.
+///
+/// `document` is the stored token (the encrypted entry or the token file, as
+/// `youtube_token_document` resolves it) and `token_path` is the file the config
+/// names. The three branches are `SessionManager.get_youtube_service`'s:
+///
+/// * nothing stored and no file → [`NOT_CONFIGURED_YET`];
+/// * a document that is present but carries no usable access token and no
+///   refresh token → [`EXPIRED_OR_INVALID`];
+/// * otherwise the caller has a credential and this function is not asked.
+///
+/// A document that is present but unparseable reaches here as `None` with the
+/// file on disk, which is the "will not load" branch — `EXPIRED_OR_INVALID`.
+#[must_use]
+pub fn credential_message(document: Option<&serde_json::Value>, token_path: &str) -> String {
+    let had_token = document.is_some() || std::path::Path::new(token_path).is_file();
+    if !had_token {
+        return NOT_CONFIGURED_YET.to_owned();
+    }
+    let usable = document.is_some_and(|value| {
+        let token = value
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        let refresh = value
+            .get("refresh_token")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        !token.trim().is_empty() || !refresh.trim().is_empty()
+    });
+    if usable {
+        // A usable document means the adapter is built and the failure (if any)
+        // comes from the provider, not from the credential.
+        NOT_CONFIGURED.to_owned()
+    } else {
+        EXPIRED_OR_INVALID.to_owned()
+    }
+}
 
 /// Build the live adapter for a configured account.
 ///
@@ -763,6 +824,18 @@ pub const SCOPES: [&str; 3] = [
 pub fn live_publisher_refreshing(
     document: &serde_json::Value,
 ) -> Result<Box<dyn DestinationPublisher>, AdapterError> {
+    live_publisher_refreshing_with_mode(document, "auto")
+}
+
+/// [`live_publisher_refreshing`] with `accounts.youtube.video_mode` applied.
+///
+/// `auto` asks the probe; `shorts`/`long` are the operator's standing choice and
+/// reach the adapter, so a file the probe cannot measure is published with the
+/// configured mode instead of being refused with `YOUTUBE_MODE_UNMEASURABLE`.
+pub fn live_publisher_refreshing_with_mode(
+    document: &serde_json::Value,
+    configured_mode: &str,
+) -> Result<Box<dyn DestinationPublisher>, AdapterError> {
     let token = document
         .get("token")
         .and_then(serde_json::Value::as_str)
@@ -801,12 +874,14 @@ pub fn live_publisher_refreshing(
         Err(_) => build(),
     };
     match source {
-        Ok(Some(source)) => Ok(Box::new(YouTubePublisher::new(transport, source))),
+        Ok(Some(source)) => Ok(Box::new(
+            YouTubePublisher::new(transport, source).with_configured_mode(configured_mode),
+        )),
         // Nothing to refresh with: the stored bearer is the only credential.
-        Ok(None) => Ok(Box::new(YouTubePublisher::new(
-            transport,
-            FixedToken::new(token),
-        ))),
+        Ok(None) => Ok(Box::new(
+            YouTubePublisher::new(transport, FixedToken::new(token))
+                .with_configured_mode(configured_mode),
+        )),
         Err(error) => Err(error),
     }
 }

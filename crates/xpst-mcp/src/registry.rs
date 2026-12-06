@@ -37,8 +37,25 @@ pub enum Consent {
 /// How much of a tool this build actually implements.
 #[derive(Debug, Clone, Copy)]
 pub enum Implementation {
-    Ported { handler: Handler, render: Render },
-    Stub { reason: &'static str },
+    Ported {
+        handler: Handler,
+        render: Render,
+    },
+    /// A ported tool whose renderer depends on the PAYLOAD, not on the tool.
+    ///
+    /// `xpst_run` is the only one: its batch payload is `json.dumps(payload,
+    /// default=str)` (compact) while its dry-run payload is `json.dumps(...,
+    /// indent=2)`, because the shipped handler has two `json.dumps` calls in
+    /// two branches. A single `render` cannot describe both, and picking one
+    /// would silently re-render the other into a shape an agent's parser has
+    /// never seen.
+    PortedByPayload {
+        handler: Handler,
+        render: fn(&Value) -> Render,
+    },
+    Stub {
+        reason: &'static str,
+    },
 }
 
 /// How a ported tool's payload becomes the `content[0].text` body.
@@ -74,7 +91,10 @@ pub struct ToolEntry {
 
 impl ToolEntry {
     pub fn is_ported(&self) -> bool {
-        matches!(self.implementation, Implementation::Ported { .. })
+        matches!(
+            self.implementation,
+            Implementation::Ported { .. } | Implementation::PortedByPayload { .. }
+        )
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -83,7 +103,7 @@ impl ToolEntry {
 
     pub fn stub_reason(&self) -> Option<&'static str> {
         match self.implementation {
-            Implementation::Ported { .. } => None,
+            Implementation::Ported { .. } | Implementation::PortedByPayload { .. } => None,
             Implementation::Stub { reason } => Some(reason),
         }
     }
@@ -92,6 +112,19 @@ impl ToolEntry {
     pub fn render(&self) -> Option<Render> {
         match self.implementation {
             Implementation::Ported { render, .. } => Some(render),
+            // A payload-dependent renderer has no single answer; the server
+            // asks `render_for` with the payload instead.
+            Implementation::PortedByPayload { .. } => None,
+            Implementation::Stub { .. } => None,
+        }
+    }
+
+    /// The renderer for THIS payload, for a tool whose renderer is a function
+    /// of what it returned.
+    pub fn render_for(&self, payload: &Value) -> Option<Render> {
+        match self.implementation {
+            Implementation::Ported { render, .. } => Some(render),
+            Implementation::PortedByPayload { render, .. } => Some(render(payload)),
             Implementation::Stub { .. } => None,
         }
     }
@@ -138,8 +171,11 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_run",
         Consent::Mutating,
-        Implementation::Stub {
-            reason: "runs the posting pipeline, which is not ported",
+        // Two `json.dumps` calls in the shipped handler: the batch payload is
+        // compact, the dry-run payload is `indent=2`.
+        Implementation::PortedByPayload {
+            handler: crate::tools::batch::run,
+            render: crate::tools::batch::run_render,
         },
     ),
     (
@@ -273,8 +309,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_failures_retry",
         Consent::Mutating,
-        Implementation::Stub {
-            reason: "re-uploads through provider adapters, which are not ported",
+        Implementation::Ported {
+            handler: crate::tools::batch::failures_retry,
+            render: Render::Compact,
         },
     ),
     (
@@ -304,8 +341,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_backfill",
         Consent::Mutating,
-        Implementation::Stub {
-            reason: "re-posts through provider adapters, which are not ported",
+        Implementation::Ported {
+            handler: crate::tools::batch::backfill,
+            render: Render::Pretty,
         },
     ),
     (
@@ -597,7 +635,8 @@ impl Registry {
             name: name.to_string(),
         })?;
         match entry.implementation {
-            Implementation::Ported { handler, .. } => handler(ctx, arguments),
+            Implementation::Ported { handler, .. }
+            | Implementation::PortedByPayload { handler, .. } => handler(ctx, arguments),
             Implementation::Stub { reason } => Err(ToolError::NotImplemented {
                 tool: entry.name,
                 reason,

@@ -341,11 +341,12 @@ mod mcp_surface_note {
 #[test]
 fn dispatch_still_refuses_an_unimplemented_command() {
     // The other half of the contract: a stub must not silently print nothing
-    // and exit 0. `run` is a leaf with no required arguments.
+    // and exit 0. `onboard` is a leaf with no required arguments (`run` was the
+    // example until tranche 7 ported it; `serve` has no `--json` flag).
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = xpst_cli::run_with_io(
-        vec!["xpst".into(), "run".into(), "--json".into()],
+        vec!["xpst".into(), "onboard".into(), "--json".into()],
         &mut out,
         &mut err,
         true,
