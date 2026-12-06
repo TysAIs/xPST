@@ -79,15 +79,33 @@ struct Profile {
     dir: PathBuf,
 }
 
+/// The directory every scratch profile is created under.
+///
+/// `/tmp` when it exists, so the path length is the same on a CI runner and on
+/// a developer box whose `TMPDIR` is a long per-profile path. A `text` row can
+/// carry a wrapped path, and a different base length moves the wrap point.
+fn profile_root() -> std::path::PathBuf {
+    let pinned = std::path::Path::new("/tmp");
+    if pinned.is_dir() {
+        pinned.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 impl Profile {
     fn new(name: &str) -> Self {
-        // The directory name is a FIXED length on purpose. A `text` row can
+        // The directory path is a FIXED LENGTH on purpose. A `text` row can
         // carry a wrapped path (the pidfile refusal names the lock file, and
-        // Rich wraps it at 80 columns), so a profile whose name length differed
+        // Rich wraps it at 80 columns), so a profile whose path length differed
         // between the capture and the replay would move the wrap point and the
         // row would drift for a reason that has nothing to do with the engine.
-        // `xpst-observe-` + 8 hex characters matches the capture script's
-        // `tempfile.mkdtemp(prefix="xpst-observe-")`.
+        //
+        // `std::env::temp_dir()` is NOT fixed length: it honours `TMPDIR`, which
+        // is `/tmp` on a CI runner and a long per-profile path on a developer
+        // box. So the base is pinned to `/tmp` when it exists (the capture
+        // script does the same), and the name is `xpst-observe-` + 8 hex — the
+        // same shape `tempfile.mkdtemp(prefix="xpst-observe-")` produces.
         let digest = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -95,7 +113,7 @@ impl Profile {
             name.hash(&mut hasher);
             hasher.finish()
         };
-        let dir = std::env::temp_dir().join(format!("xpst-observe-{:08x}", digest as u32));
+        let dir = profile_root().join(format!("xpst-observe-{:08x}", digest as u32));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch profile");
         Self { dir }
@@ -1100,6 +1118,18 @@ fn every_recorded_scenario_matches_the_python_engine() {
     let mut checked = 0;
     for row in scenarios(&document) {
         let name = row["name"].as_str().expect("scenario name");
+        // A `pidfile_held` row needs `flock` and a `script`-allocated pty, so it
+        // is a Unix-only row. The capture records it on Linux; a Windows runner
+        // skips it rather than failing on a missing primitive. The count is
+        // still asserted above, so the row cannot silently disappear.
+        if row
+            .get("pidfile_held")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            && !cfg!(unix)
+        {
+            continue;
+        }
         let profile = Profile::new(name);
         profile.seed(&row["seed"]);
         profile.seed_binary(&row["binary"]);

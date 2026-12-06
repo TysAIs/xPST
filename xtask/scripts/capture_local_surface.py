@@ -5852,7 +5852,15 @@ def hold_pidfile(config_dir: Path) -> "subprocess.Popen[bytes]":
 
 def observe(scenario: dict, prefix: list[str]) -> dict:
     """Run one scenario against one engine and return what it answered."""
-    profile = Path(tempfile.mkdtemp(prefix="xpst-observe-"))
+    # The profile base is PINNED to `/tmp` when it exists, because a `text` row
+    # can carry a wrapped path (the pidfile refusal names the lock file, and
+    # Rich wraps it at 80 columns). `tempfile.mkdtemp` honours `TMPDIR`, which is
+    # `/tmp` on a CI runner and a long per-profile path on a developer box — a
+    # different base length moves the wrap point and the row would drift for a
+    # reason that has nothing to do with the engine. The Rust replay pins the
+    # same base (`profile_root` in `crates/xpst-cli/tests/local_surface.rs`).
+    base = "/tmp" if Path("/tmp").is_dir() else None
+    profile = Path(tempfile.mkdtemp(prefix="xpst-observe-", dir=base))
     listener = None
     holder = None
     try:

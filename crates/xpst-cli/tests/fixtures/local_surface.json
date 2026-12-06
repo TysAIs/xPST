@@ -24221,7 +24221,7 @@
       "network_probe": true,
       "pidfile_held": true,
       "allow_nonzero": true,
-      "stdout": "Error: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: \n<PROFILE>/xpst.pid)\n",
+      "stdout": "Error: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: <PROFILE>/xpst.pid)\n",
       "stderr": "<DIVERGENT>",
       "stderr_divergence": "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble",
       "normalize_clock": true
@@ -24260,7 +24260,7 @@
       "network_probe": true,
       "pidfile_held": true,
       "allow_nonzero": true,
-      "stdout": "xPST - Source: tiktok watching every 900s (Ctrl+C to stop)\nError: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: \n<PROFILE>/xpst.pid)\n",
+      "stdout": "xPST - Source: tiktok watching every 900s (Ctrl+C to stop)\nError: Another xPST instance is already running. Another xPST instance is \nrunning (lock file: <PROFILE>/xpst.pid)\n",
       "stderr": "<DIVERGENT>",
       "stderr_divergence": "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble",
       "normalize_clock": true

@@ -26,6 +26,11 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 fn scratch(name: &str) -> PathBuf {
+    // The name carries the test's own name AND the pid, and the directory is
+    // removed first: two tests in this binary run in parallel, and a shared
+    // `xpst-source-<pid>` base would let one test's `remove_dir_all` delete the
+    // other's script mid-run (measured: `a_scripted_source_lists_its_entries`
+    // failed once under `cargo test --workspace` and passed in isolation).
     let dir = std::env::temp_dir().join(format!("xpst-source-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
