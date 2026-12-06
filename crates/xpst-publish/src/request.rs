@@ -236,6 +236,16 @@ impl PostRequest {
 
         let caption_for = parse_overrides(arguments.get("overrides"))?;
 
+        // `video_mode` is the tool's per-post `--shorts`/`--long` spelling
+        // (`_handle_post` passes `args.get("video_mode")` straight to
+        // `post_manual`). An absent or empty value is "nothing requested", which
+        // is what the CLI's two flags also mean when neither is set.
+        let video_mode = arguments
+            .get("video_mode")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+
         Ok(Some(Self {
             media_paths,
             body,
@@ -243,7 +253,7 @@ impl PostRequest {
             platforms,
             all_connected: python_truthy(arguments.get("all")),
             visibility,
-            video_mode: None,
+            video_mode,
             caption_for,
             now: python_truthy(arguments.get("force")),
         }))

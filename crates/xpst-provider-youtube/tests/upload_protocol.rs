@@ -254,14 +254,27 @@ fn fast_policy() -> RetryPolicy {
 /// reply there would pass against a handler that cannot work in production, so
 /// the scripted responses in this file are asserted against the documented
 /// shapes instead of being taken on trust.
+///
+/// The finalise is the third entry and is NOT bodyless: it answers `200`/`201`
+/// with the video resource. It lives in the same registry because it is the same
+/// URL as a chunk and differs only in its `Content-Range` header, so the count
+/// guard covers all three and the bodyless assertion skips it by name.
 #[test]
 fn bodyless_successes_match_the_documented_shapes() {
     assert_eq!(
         NO_BODY_RESPONSES.len(),
-        2,
-        "both bodyless answers are documented"
+        3,
+        "the two bodyless answers and the finalise are documented"
     );
     for shape in NO_BODY_RESPONSES {
+        if shape.endpoint == "upload session PUT (finalise)" {
+            assert_eq!(
+                shape.body,
+                xpst_provider::BodyShape::JsonObject,
+                "the finalise answers with the video resource"
+            );
+            continue;
+        }
         assert_eq!(
             shape.body,
             xpst_provider::BodyShape::Empty,

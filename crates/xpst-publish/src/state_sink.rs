@@ -185,6 +185,7 @@ mod tests {
                     account: "default",
                     owner: "test",
                     state: Some(&mut sink),
+                    account_for: None,
                 },
             )
             .await
@@ -224,9 +225,7 @@ mod tests {
     async fn an_unconfirmed_attempt_writes_no_post_and_no_error() {
         let dir = scratch("unconfirmed");
         let publisher = FakePublisher::scripted("bluesky").then(
-            xpst_pipeline::provider::ProviderOutcome::Unknown {
-                detail: "answer lost".to_owned(),
-            },
+            xpst_pipeline::provider::ProviderOutcome::unknown("answer lost".to_owned()),
         );
         run(&dir, &publisher).await;
         let text = std::fs::read_to_string(dir.join("state.json")).unwrap_or_default();

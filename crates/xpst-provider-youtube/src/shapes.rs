@@ -6,6 +6,8 @@
 //!   URL in the `Location` header and nothing in the body.
 //! * **Resume** — a `PUT` of a chunk answers `308 Resume Incomplete` with the
 //!   bytes it already holds in the `Range` header and nothing in the body.
+//! * **Finalise** — a `PUT` with `Content-Range: bytes */{total}` and an empty
+//!   body answers `200`/`201` with the video resource.
 //!
 //! A fake transport that answered either with JSON would be testing a protocol
 //! Google does not implement. This table is what the protocol tests assert
@@ -26,5 +28,15 @@ pub const NO_BODY_RESPONSES: &[EndpointShape] = &[
         endpoint: "upload session PUT (resume)",
         success_statuses: &[308],
         body: BodyShape::Empty,
+    },
+    // The finalise: `PUT {session}` with `Content-Range: bytes */{total}` and an
+    // empty body ends the session and answers `200`/`201` with the video
+    // resource. It is a different call from a chunk on the same URL, which is
+    // why the registry names it separately.
+    EndpointShape {
+        provider: "youtube",
+        endpoint: "upload session PUT (finalise)",
+        success_statuses: &[200, 201],
+        body: BodyShape::JsonObject,
     },
 ];

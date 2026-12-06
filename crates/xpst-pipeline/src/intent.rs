@@ -71,6 +71,22 @@ pub struct PublicationContent {
     caption: String,
     media: Vec<MediaRef>,
     captions: BTreeMap<String, String>,
+    /// The upload-time visibility the caller asked for, verbatim.
+    ///
+    /// `None` is "nothing was requested", which is NOT the same as `"public"`:
+    /// the shipped engine keeps `--visibility` defaultless so a destination's
+    /// own default applies (design risk #8). A destination that cannot honour a
+    /// requested level is refused by the route plan before this value is ever
+    /// read; the adapters that can honour it (YouTube's `privacyStatus`) read it
+    /// here, and the ones that cannot (X has no per-post visibility at all)
+    /// ignore it and are reported as ADVISE destinations.
+    visibility: Option<String>,
+    /// The per-post format mode (`--shorts`/`--long`, MCP `video_mode`).
+    ///
+    /// `None` means "nothing was requested": the destination's own configured
+    /// mode applies, and for YouTube `auto` that means the media probe decides.
+    /// Frozen here for the same reason `visibility` is.
+    mode: Option<VideoMode>,
 }
 
 impl PublicationContent {
@@ -85,6 +101,8 @@ impl PublicationContent {
             caption: caption.into(),
             media: Vec::new(),
             captions: BTreeMap::new(),
+            visibility: None,
+            mode: None,
         }
     }
 
@@ -92,6 +110,32 @@ impl PublicationContent {
     pub fn with_media(mut self, media: Vec<MediaRef>) -> Self {
         self.media = media;
         self
+    }
+
+    /// The upload-time visibility the caller asked for (`None` = nothing asked).
+    #[must_use]
+    pub fn with_visibility(mut self, visibility: Option<String>) -> Self {
+        self.visibility = visibility;
+        self
+    }
+
+    /// The requested visibility, verbatim.
+    #[must_use]
+    pub fn visibility(&self) -> Option<&str> {
+        self.visibility.as_deref()
+    }
+
+    /// The per-post format mode (`None` = nothing requested).
+    #[must_use]
+    pub fn with_mode(mut self, mode: Option<VideoMode>) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// The requested format mode.
+    #[must_use]
+    pub const fn mode(&self) -> Option<VideoMode> {
+        self.mode
     }
 
     /// Override the caption for one destination (the CLI's `--caption-for`).
@@ -220,6 +264,13 @@ pub struct DestinationIntent {
     pub caption: String,
     pub media: Vec<MediaRef>,
     pub key: DeliveryKey,
+    /// The upload-time visibility the caller asked for, frozen with the rest of
+    /// the decision (`None` = nothing was requested, which is not `"public"`).
+    ///
+    /// It is frozen here rather than read from configuration at publish time so
+    /// a resumed plan publishes with the level the human confirmed, not whatever
+    /// the config says later.
+    pub visibility: Option<String>,
 }
 
 /// Who holds the attempt in flight, and until when.
@@ -573,10 +624,14 @@ pub fn confirm(
             let intent = DestinationIntent {
                 platform: platform.clone(),
                 content_type,
-                mode: verdict.mode,
                 caption: content.caption_for(&platform).to_owned(),
                 media: content.media().to_vec(),
                 key: DeliveryKey::new(&platform, content.content_hash()),
+                visibility: content.visibility().map(str::to_owned),
+                // The per-post mode wins over the route plan's own verdict: a
+                // human who said `--shorts` gets a Short, and the adapter holds
+                // it to that mode's envelope.
+                mode: content.mode().or(verdict.mode),
             };
             destinations.push(DestinationRecord {
                 platform,

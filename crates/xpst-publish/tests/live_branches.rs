@@ -132,7 +132,16 @@ fn context<'a>(
         account: &account,
         owner: "live-branches",
         shape: xpst_publish::compose::PlanShape::CLI,
+        // `publish_live` registers the adapter the test built; the factory is
+        // empty so a destination the caller did not supply is the
+        // `DESTINATION_NOT_IMPLEMENTED` refusal.
+        adapters: &no_adapters,
     }
+}
+
+/// No adapters: the branch tests register theirs through `publish_live`.
+fn no_adapters(_: &str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+    None
 }
 
 fn text_request(body: &str) -> PostRequest {

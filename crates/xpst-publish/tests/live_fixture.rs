@@ -386,6 +386,25 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     }
     let host = Host::new(&config, dir, &env);
     let now_ms = scenario["now_ms"].as_i64().expect("a pinned clock");
+    let fake = transport(scenario);
+    let publisher = BlueskyPublisher::with_transport(
+        fake,
+        BlueskyCredentials::new("xpst-fake.example", "app-password-for-tests"),
+    );
+    // The adapter is built lazily, exactly as both surfaces build it: a profile
+    // with no stored app password must fail the build, not publish. The factory
+    // answers `None` for Bluesky in that case, which the composition root turns
+    // into the uploader's own `BLUESKY_NOT_CONFIGURED` failure.
+    let no_credential = scenario["seed"]["credentials"]
+        .as_array()
+        .is_some_and(|credentials| credentials.is_empty());
+    let adapters =
+        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+            if platform != "bluesky" || no_credential {
+                return None;
+            }
+            Some(Box::new(publisher.clone()))
+        };
     let context = LiveContext {
         host: &host,
         config_dir: dir,
@@ -397,29 +416,7 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
         account: &account,
         owner: "fixture-replay",
         shape: xpst_publish::compose::PlanShape::CLI,
-    };
-    let fake = transport(scenario);
-    let publisher = BlueskyPublisher::with_transport(
-        fake,
-        BlueskyCredentials::new("xpst-fake.example", "app-password-for-tests"),
-    );
-    // The adapter is built lazily, exactly as both surfaces build it: a profile
-    // with no stored app password must fail the build, not publish.
-    let mut built: Option<Result<BlueskyPublisher<FakeTransport>, String>> = None;
-    let mut build = || {
-        if built.is_none() {
-            built = Some(
-                if scenario["seed"]["credentials"]
-                    .as_array()
-                    .is_some_and(|credentials| credentials.is_empty())
-                {
-                    Err(xpst_publish::live::NOT_CONFIGURED.to_owned())
-                } else {
-                    Ok(publisher.clone())
-                },
-            );
-        }
-        built.as_ref().expect("just filled").clone()
+        adapters: &adapters,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -428,7 +425,6 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
     let outcome = runtime.block_on(xpst_publish::live::publish_live_with(
         &context,
         &request_for(scenario, dir),
-        &mut build,
     ));
     let _ = root;
     let code = live_exit_code(&outcome);

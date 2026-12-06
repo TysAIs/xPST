@@ -105,7 +105,17 @@ fn context<'a>(
         account: &account,
         owner: "seam-test",
         shape: xpst_publish::compose::PlanShape::CLI,
+        // The seam tests drive `publish_live`, which registers its own adapter;
+        // the factory is empty so a destination the plan would publish to but
+        // the caller did not supply is the `DESTINATION_NOT_IMPLEMENTED`
+        // refusal, exactly as before.
+        adapters: &no_adapters,
     }
+}
+
+/// No adapters: the seam tests register theirs through `publish_live`.
+fn no_adapters(_: &str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+    None
 }
 
 fn publisher(fake: FakeTransport) -> BlueskyPublisher<FakeTransport> {
@@ -915,14 +925,14 @@ async fn a_missing_credential_is_one_failed_row_and_exit_three() {
     let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
 
     // The adapter cannot be built: the shipped uploader's own sentence, reported
-    // per destination, and the auth exit family.
-    let mut build = || Err(xpst_publish::live::NOT_CONFIGURED.to_owned());
-    let outcome = xpst_publish::live::publish_live_with::<FakeTransport, _>(
-        &ctx,
-        &text_request("hello"),
-        &mut build,
-    )
-    .await;
+    // per destination, and the auth exit family. The factory answers `None` for
+    // Bluesky, which the composition root turns into the uploader's own
+    // `BLUESKY_NOT_CONFIGURED` failure.
+    let ctx = LiveContext {
+        adapters: &no_adapters,
+        ..ctx
+    };
+    let outcome = xpst_publish::live::publish_live_with(&ctx, &text_request("hello")).await;
     let LiveOutcome::Published { states, status, .. } = outcome else {
         panic!("expected a report");
     };

@@ -38,8 +38,8 @@ it was taken on for the same reason.
 
 | D-4 metric | Target | Measured | Verdict |
 |---|---|---|---|
-| Engine payload, one binary | ≤ 25 MiB | **10,637,672 B = 10.14 MiB** (`xpst`, 40.6 % of target) | met, 14.9 MiB spare |
-| Second shipped binary | n/a (not a D-4 row) | 9,092,328 B = 8.67 MiB (`xpst-mcp`) | — |
+| Engine payload, one binary | ≤ 25 MiB | **10,759,272 B = 10.26 MiB** (`xpst`, 41.0 % of target) | met, 14.7 MiB spare |
+| Second shipped binary | n/a (not a D-4 row) | 9,240,040 B = 8.81 MiB (`xpst-mcp`) | — |
 | Install without media tools | ≤ 30 MiB | **19.62 MB across both binaries** (formal installer not built yet) | met on binaries alone |
 | Install with media tools | ≤ 120 MiB | not measurable by us — see §6, FFmpeg is not ours to ship | — |
 | Cold boot to usable | ≤ 1 s median | **326 ms median** for the engine process, cache dropped, on a host at load average 6.4 of 16 cores (2026-12-01); 288 ms for the same tree without the HTTP stack, so the delta is the larger binary's page-in, not a regression; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
@@ -57,13 +57,13 @@ python3 scripts/measure_rust_boot.py --binary target/release/xpst --runs 20
 Output of the size gate:
 
 ```
-generated: 2026-12-05T22:34:14+00:00
-xpst: 10637672 bytes (10.14 MiB)
-  budget 11534336 bytes (11.00 MiB)  -> 92.1% used, 905624 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 40.55% of it
-xpst-mcp: 9092328 bytes (8.67 MiB)
-  budget 9437184 bytes (9.00 MiB)  -> 96.3% used, 348440 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 34.67% of it
+generated: 2026-12-06T07:32:31+00:00
+xpst: 10759272 bytes (10.26 MiB)
+  budget 11534336 bytes (11.00 MiB)  -> 93.3% used, 775064 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 41.04% of it
+xpst-mcp: 9240040 bytes (8.81 MiB)
+  budget 9437184 bytes (9.00 MiB)  -> 97.9% used, 197144 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 35.25% of it
 size budget: PASS
 ```
 
@@ -192,7 +192,7 @@ Code by owning crate (symbol bytes, so it sums to slightly more than `.text`):
 The YAML parser is no longer a meaningful share: `granit_parser` 62,855 B plus
 `xpst_config` 61,557 B, against the 73,697 B the `unsafe_libyaml` + `serde_yaml`
 binding it replaced cost. That swap bought removal of the last unmaintained
-C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 10.14 MiB
+C-translation in the graph and cost ~204 kB at the time; it is 2 % of a 10.26 MiB
 binary.
 
 The parity manifest is no longer the largest object: `crates/xpst-cli/src/parity/cli_parity.json`
@@ -238,8 +238,8 @@ Budgets and their derivation:
 
 | Binary | Measured | Budget | Multiple | Share of the 25 MiB target |
 |---|---|---|---|---|
-| `xpst` | 10,637,672 B | 11,534,336 B (11 MiB) | 1.08× | 41 % |
-| `xpst-mcp` | 9,092,328 B | 9,437,184 B (9 MiB) | 1.04× | 35 % |
+| `xpst` | 10,759,272 B | 11,534,336 B (11 MiB) | 1.07× | 41 % |
+| `xpst-mcp` | 9,240,040 B | 9,437,184 B (9 MiB) | 1.02× | 35 % |
 
 The rule is "double the measured number, round up to a whole MiB". Both ceilings
 have now departed from it, every time for a dependency rather than for engine
