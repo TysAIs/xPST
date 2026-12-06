@@ -1012,6 +1012,11 @@ async fn a_missing_youtube_credential_fails_only_youtube_and_x_still_publishes()
     let _ = youtube;
     let mut request = video_request("youtube", &clip, "a clip");
     request.platforms = Some(vec!["youtube".to_owned(), "x".to_owned()]);
+    // The mode is pinned explicitly, exactly as the capture's argv does
+    // (`--shorts`): the seeded media is a placeholder the probe cannot measure
+    // on a runner without ffmpeg, and an unmeasurable file is refused by the
+    // PLAN (before either adapter) rather than guessed.
+    request.video_mode = Some("shorts".to_owned());
     let context = x_context(&host, &dir, &env, &adapters);
 
     let outcome = xpst_publish::live::publish_live_with(&context, &request).await;
@@ -1094,6 +1099,11 @@ async fn a_missing_x_credential_fails_only_x_and_youtube_still_publishes() {
     };
     let mut request = video_request("youtube", &clip, "a clip");
     request.platforms = Some(vec!["youtube".to_owned(), "x".to_owned()]);
+    // The mode is pinned explicitly, exactly as the capture's argv does
+    // (`--shorts`): the seeded media is a placeholder the probe cannot measure
+    // on a runner without ffmpeg, and an unmeasurable file is refused by the
+    // PLAN (before either adapter) rather than guessed.
+    request.video_mode = Some("shorts".to_owned());
     let context = x_context(&host, &dir, &env, &adapters);
 
     let outcome = xpst_publish::live::publish_live_with(&context, &request).await;
