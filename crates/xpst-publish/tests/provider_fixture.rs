@@ -398,6 +398,10 @@ fn serve(scenario: &Value, dir: &Path) -> (Value, i32, bool) {
 /// per-surface, and it names the fields rather than comparing a whole object —
 /// so a field this engine does not produce yet is a *named* gap, not a silent
 /// pass.
+///
+/// Every top-level field the shipped document carries is listed. A field this
+/// engine does not serve is a failure, not a silent pass: the list is the
+/// contract.
 fn compared_fields(surface: &str) -> Vec<&'static str> {
     if surface == "mcp" {
         vec![
@@ -409,6 +413,8 @@ fn compared_fields(surface: &str) -> Vec<&'static str> {
             "content_type",
             "target_source",
             "skipped_unconnected",
+            "quota_blocked",
+            "captions",
         ]
     } else {
         vec![
@@ -419,22 +425,127 @@ fn compared_fields(surface: &str) -> Vec<&'static str> {
             "partial_success",
             "content_type",
             "skipped_unconnected",
+            "captions",
         ]
     }
 }
 
-/// The per-destination row's compared fields.
-const ROW_FIELDS: [&str; 5] = [
+/// The per-destination row's compared fields — every key the shipped row has.
+const ROW_FIELDS: [&str; 6] = [
     "platform",
     "state",
+    "reason",
     "is_failure",
     "resume_after",
     "connect_command",
 ];
 
+/// The CLI `platforms.<p>` entry's compared fields — every key the shipped
+/// entry can carry. `retryable`/`terminal` are emitted only when the uploader
+/// declared one, so their ABSENCE is compared too (a row that serves
+/// `retryable: false` where the shipped engine serves no key is a diff).
+const CLI_ENTRY_FIELDS: [&str; 10] = [
+    "success",
+    "outcome",
+    "status",
+    "post_url",
+    "post_id",
+    "error",
+    "platform",
+    "retryable",
+    "terminal",
+    "hint",
+];
+
+/// The MCP `results.<p>` entry's compared fields — `asdict(UploadResult)`.
+///
+/// `metadata` is compared separately (key by key, with the two
+/// machine-dependent values masked), so it is not in this list.
+const MCP_ENTRY_FIELDS: [&str; 9] = [
+    "success",
+    "post_id",
+    "post_url",
+    "error",
+    "platform",
+    "outcome",
+    "retryable",
+    "status",
+    "caption_sent",
+];
+
 /// The rows whose *outcome* is a recorded divergence, not a document difference.
+///
+/// Exactly the six rows the ledger names: a lost answer (pending here,
+/// failed/UNVERIFIED there), a duplicate (skipped_duplicate here, a failed row
+/// there) and a provider 429 (a deferral here, a failed row there). The list is
+/// asserted by count below, so a `continue` that grows to cover a row is how a
+/// document stops being held.
 fn is_divergent(name: &str) -> bool {
     name.contains("lost_answer") || name.contains("duplicate") || name.contains("rate_limited")
+}
+
+/// The fields a divergent row is still compared on.
+///
+/// The divergence is the OUTCOME, not the shape: a divergent row must still
+/// serve the same keys, the same platform, the same `is_failure`/`resume_after`/
+/// `connect_command`, and the same top-level document. Only the fields the
+/// divergence itself changes (`state`, `reason`, `status`, the success flags,
+/// the entry's `success`/`outcome`/`status`/`error`/`post_id`/`post_url`/
+/// `retryable`/`terminal`/`hint`/`metadata`) are exempt.
+fn divergent_row_fields() -> &'static [&'static str] {
+    &["platform", "resume_after", "connect_command"]
+}
+
+/// Mask the two machine-dependent values inside an MCP `metadata` object.
+///
+/// `quality.preflight.path` is the scratch profile (the fixture records
+/// `<PROFILE>`), and `quality.preflight.checks[].detail` for the `probe` check
+/// carries the ffprobe binary's own error text. Both are environment facts, not
+/// engine behaviour; the check's NAME and STATUS are still compared.
+fn mask_metadata(value: &Value, dir: &Path) -> Value {
+    let mut masked = value.clone();
+    let profile = dir.display().to_string();
+    if let Some(preflight) = masked
+        .get_mut("quality")
+        .and_then(|quality| quality.get_mut("preflight"))
+    {
+        if let Some(path) = preflight.get_mut("path") {
+            if let Some(text) = path.as_str() {
+                *path = Value::String(text.replace(&profile, "<PROFILE>"));
+            }
+        }
+        if let Some(checks) = preflight.get_mut("checks").and_then(Value::as_array_mut) {
+            for check in checks {
+                if check.get("name").and_then(Value::as_str) == Some("probe") {
+                    if let Some(detail) = check.get_mut("detail") {
+                        *detail = Value::String("<FFPROBE-ERROR>".to_owned());
+                    }
+                }
+            }
+        }
+    }
+    masked
+}
+
+/// A JSON value with every object's keys sorted, recursively.
+///
+/// The fixture is `json.dumps(..., sort_keys=True)`; the engine builds its maps
+/// in the shipped `to_dict()` order. A comparison of parsed values must not
+/// depend on which of the two produced the document.
+fn canonical(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut sorted = serde_json::Map::new();
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort_unstable();
+            for key in keys {
+                sorted.insert(key.clone(), canonical(&map[key]));
+            }
+            Value::Object(sorted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        other => other.clone(),
+    }
 }
 
 /// Every scenario in the fixture, replayed.
@@ -538,7 +649,7 @@ fn every_captured_provider_document_is_reproduced() {
         } else {
             for (actual_row, expected_row) in actual_rows.iter().zip(expected_rows.iter()) {
                 let fields: &[&str] = if is_divergent(name) {
-                    &["platform"]
+                    divergent_row_fields()
                 } else {
                     &ROW_FIELDS
                 };
@@ -573,30 +684,131 @@ fn every_captured_provider_document_is_reproduced() {
         };
         let actual_entry = &actual[key][platform];
         let expected_entry = &expected[key][platform];
+        // Every key the shipped entry carries is compared — including the keys
+        // it does NOT carry (`retryable`/`terminal` are emitted only when the
+        // uploader declared one, so a row that serves `retryable: false` where
+        // the shipped engine serves no key is a diff). A divergent row is
+        // compared on the fields the divergence does not change: the platform,
+        // and the presence of every key.
         let entry_fields: &[&str] = if is_divergent(name) {
-            &[]
+            &["platform"]
+        } else if surface == "mcp" {
+            &MCP_ENTRY_FIELDS
         } else {
-            &["success", "outcome", "status"]
+            &CLI_ENTRY_FIELDS
         };
         for field in entry_fields {
-            if actual_entry.get(field) != expected_entry.get(field) {
+            let actual_value = actual_entry.get(field).cloned().unwrap_or(Value::Null);
+            let expected_value = expected_entry.get(field).cloned().unwrap_or(Value::Null);
+            if actual_value != expected_value {
                 failures.push(format!(
-                    "{name}: {key}.{platform}.{field} is {} but the shipped engine served {}",
-                    actual_entry.get(field).cloned().unwrap_or(Value::Null),
-                    expected_entry.get(field).cloned().unwrap_or(Value::Null)
+                    "{name}: {key}.{platform}.{field} is {actual_value} but the shipped engine served {expected_value}"
                 ));
             }
         }
-        if !is_divergent(name) {
-            for field in ["post_id", "post_url", "error"] {
-                if actual_entry.get(field) != expected_entry.get(field) {
-                    failures.push(format!(
-                        "{name}: {key}.{platform}.{field} is {} but the shipped engine served {}",
-                        actual_entry.get(field).cloned().unwrap_or(Value::Null),
-                        expected_entry.get(field).cloned().unwrap_or(Value::Null)
-                    ));
-                }
+        // The MCP `metadata` object is compared key by key, with the two
+        // machine-dependent values masked: the preflight's `path` is the scratch
+        // profile (the fixture records `<PROFILE>`), and the probe's `detail`
+        // carries the ffprobe binary's own error text (the fixture's stub
+        // ffprobe prints nothing, so Python reports `Expecting value: line 1
+        // column 1 (char 0)` where a real ffprobe reports its own sentence).
+        // Everything else — the key set, the title, the tags, the mode, the
+        // check names and statuses — is compared exactly.
+        if surface == "mcp" && !is_divergent(name) {
+            let actual_metadata = mask_metadata(&actual_entry["metadata"], &dir);
+            let expected_metadata = mask_metadata(&expected_entry["metadata"], &dir);
+            // The fixture is `json.dumps(..., sort_keys=True)`, so its objects
+            // are alphabetically ordered; the engine builds them in the shipped
+            // `to_dict()` order. Order is not part of the contract a parser
+            // sees, so both sides are canonicalised before comparing.
+            let actual_metadata = canonical(&actual_metadata);
+            let expected_metadata = canonical(&expected_metadata);
+            if actual_metadata != expected_metadata {
+                failures.push(format!(
+                    "{name}: {key}.{platform}.metadata is {actual_metadata} but the shipped engine served {expected_metadata}"
+                ));
             }
+        }
+        // The KEY SET is part of the document: a field this engine adds that the
+        // shipped entry does not carry (or drops) is a diff, for every row.
+        let mut actual_keys: Vec<&String> = actual_entry
+            .as_object()
+            .map(|object| object.keys().collect())
+            .unwrap_or_default();
+        let mut expected_keys: Vec<&String> = expected_entry
+            .as_object()
+            .map(|object| object.keys().collect())
+            .unwrap_or_default();
+        // The KEY SET is compared, not the key ORDER: the shipped document is
+        // `json.dumps(..., sort_keys=True)` in the fixture, so its order is
+        // alphabetical while the engine builds its map in the shipped
+        // `_result_to_dict` order. Order is not part of the contract a parser
+        // sees; presence is.
+        actual_keys.sort_unstable();
+        expected_keys.sort_unstable();
+        // A divergent row's OUTCOME is the divergence, and the outcome decides
+        // which keys the shipped entry carries: a provider 429 is a failed row
+        // there (so it carries `retryable`/`terminal`) and a deferral here, and
+        // a duplicate is a failed row there (so it carries `hint`) and a
+        // `skipped_duplicate` here. The keys those two facts add are therefore
+        // exempt for a divergent row — and only those.
+        let divergent_extra: &[&str] = if name.contains("duplicate") {
+            &["hint", "retryable", "terminal"]
+        } else if name.contains("rate_limited") {
+            &["retryable", "terminal"]
+        } else {
+            &[]
+        };
+        let actual_keys: Vec<&String> = actual_keys
+            .into_iter()
+            .filter(|key| !divergent_extra.contains(&key.as_str()))
+            .collect();
+        let expected_keys: Vec<&String> = expected_keys
+            .into_iter()
+            .filter(|key| !divergent_extra.contains(&key.as_str()))
+            .collect();
+        // The divergent rows' SENTENCES are still held: the outcome differs (a
+        // deferral here, a failed row there), but the uploader's own words are
+        // the same fact on both sides. A paraphrase — a missing
+        // `Text post failed: ` prefix, a different code — is a document diff
+        // that the outcome exemption must not hide.
+        //
+        // Two rows are exempt, and both are recorded divergences pinned
+        // Rust-side by `tranche6_providers.rs`: the DUPLICATE (the shipped X
+        // uploader treats X's 403/187 as a generic `X_POST_TEXT_ERROR`, so the
+        // two engines report the same fact with different words) and the
+        // YouTube throttle (the Rust driver parks the upload with its own
+        // sentence instead of holding a task).
+        if divergent && !name.contains("duplicate") && platform == "x" {
+            let actual_error = actual_entry["error"].as_str().unwrap_or_default();
+            let expected_error = expected_entry["error"].as_str().unwrap_or_default();
+            // The shipped text path wraps every failure in `Text post failed: `,
+            // so the PREFIX is part of the document — a row that dropped it is a
+            // different document for the same fault.
+            // The shipped text path wraps every failure in `Text post failed: `.
+            // The sentence AFTER the prefix is the recorded divergence for a
+            // lost answer (the engine's unconfirmed detail names the same fault
+            // in its own words), so only the prefix is compared there.
+            let shipped_prefix = if name.contains("rate_limited") {
+                "Text post failed: X_RATE_LIMITED: Too many requests, try again later"
+            } else {
+                "Text post failed: "
+            };
+            if !actual_error.starts_with(shipped_prefix) {
+                failures.push(format!(
+                    "{name}: the row's sentence is {actual_error:?}, which does not start with the shipped {shipped_prefix:?}"
+                ));
+            }
+            if !expected_error.starts_with(shipped_prefix) {
+                failures.push(format!(
+                    "{name}: the fixture's own sentence is {expected_error:?}, which does not start with {shipped_prefix:?}"
+                ));
+            }
+        }
+        if actual_keys != expected_keys {
+            failures.push(format!(
+                "{name}: {key}.{platform} carries {actual_keys:?} but the shipped engine served {expected_keys:?}"
+            ));
         }
 
         // `state.json`: a publish records the platform's own id under the

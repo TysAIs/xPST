@@ -40,9 +40,19 @@ pub enum ProviderOutcome {
         /// The account handle the post was published as, when the platform
         /// reported one.
         handle: Option<String>,
+        /// The uploader's own machine metadata, which the MCP document serves
+        /// verbatim under `results.<p>.metadata`. Empty when it reported none.
+        metadata: serde_json::Map<String, serde_json::Value>,
     },
     /// The platform already holds this content; nothing was posted.
-    Duplicate { existing_post_id: Option<String> },
+    ///
+    /// `detail` is the uploader's own sentence for the duplicate, when it has
+    /// one: the shipped document reports it as the row's `error`, so a surface
+    /// that dropped it would serve a different document for the same fact.
+    Duplicate {
+        existing_post_id: Option<String>,
+        detail: Option<String>,
+    },
     /// The platform said "not now" (a window, a maintenance pause).
     Deferred {
         resume_after_ms: i64,
@@ -57,6 +67,13 @@ pub enum ProviderOutcome {
         detail: String,
         /// The uploader's own machine-readable metadata, when it reported any.
         metadata: serde_json::Value,
+        /// Whether the uploader DECLARED a retryability class.
+        ///
+        /// The shipped `UploadResult.retryable` is `None` for most failures, and
+        /// `_result_to_dict` emits `retryable`/`terminal` only when it is not.
+        /// The pipeline always knows a [`FailureClass`], so the adapter records
+        /// whether the uploader said so; a surface serves the keys only then.
+        declared_retryable: bool,
     },
     /// The platform answered with a rate limit. Not a failure; the account has
     /// to wait, and the gate is told.
@@ -77,6 +94,10 @@ pub enum ProviderOutcome {
     Unknown {
         detail: String,
         code: Option<String>,
+        /// The uploader's own machine metadata for the attempt, when it
+        /// reported any. An unconfirmed attempt is still an `UploadResult` the
+        /// shipped engine built, and the MCP document serves its metadata.
+        metadata: serde_json::Map<String, serde_json::Value>,
     },
 }
 
@@ -87,6 +108,7 @@ impl ProviderOutcome {
         Self::Unknown {
             detail: detail.into(),
             code: None,
+            metadata: serde_json::Map::new(),
         }
     }
 
@@ -98,6 +120,7 @@ impl ProviderOutcome {
             code: code.into(),
             detail: detail.into(),
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         }
     }
 
@@ -109,6 +132,7 @@ impl ProviderOutcome {
             code: code.into(),
             detail: detail.into(),
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         }
     }
 }

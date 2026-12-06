@@ -45,7 +45,6 @@
 //!   is `xpst-provider-youtube`'s `mode` module, not a second implementation.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use xpst_core::envelope::VideoMode;
@@ -55,26 +54,13 @@ use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOu
 use xpst_provider_youtube::token::{AccessToken, TokenError, TokenSource};
 use xpst_provider_youtube::transport::{HttpResponse, MediaSource, Transport, TransportError};
 use xpst_provider_youtube::upload::{
-    FailureClass as UploadClass, NoReconciler, Privacy, ReconcileVerdict, Reconciler,
-    UploadFailure, UploadPlan, Uploader, VideoMetadata,
+    FailureClass as UploadClass, NoReconciler, Privacy, ReconcileRequest, ReconcileVerdict,
+    Reconciler, UploadFailure, UploadPlan, Uploader, VideoMetadata,
 };
 use xpst_provider_youtube::HttpRequest;
 
 /// The platform id this adapter publishes to.
 pub const PLATFORM: &str = "youtube";
-
-/// The sentence the shipped uploader raises when the token is gone.
-///
-/// `YouTubeUploader.upload` maps an `unauthorized`/`login` failure to
-/// `YOUTUBE_AUTH_EXPIRED: Run 'xpst auth youtube'`; the upload service turns it
-/// into a failed `UploadResult` and the run exits the auth family. Reproduced
-/// verbatim so the document matches.
-pub const AUTH_EXPIRED: &str = "YOUTUBE_AUTH_EXPIRED: Run 'xpst auth youtube'";
-
-/// The sentence the shipped uploader raises when the upload answered without a
-/// usable video id.
-pub const UPLOAD_UNVERIFIED: &str =
-    "YOUTUBE_UPLOAD_UNVERIFIED: Upload response did not contain a video ID";
 
 /// The YouTube destination, as the pipeline sees it.
 ///
@@ -96,6 +82,39 @@ pub struct YouTubePublisher<T, K, R = NoReconciler> {
     endpoint: String,
     /// `accounts.youtube.video_mode` (`auto` asks the probe).
     configured_mode: String,
+    /// The facts the last attempt put on the wire, which a read-back has to
+    /// match on.
+    ///
+    /// A reconcile is asked about a delivery key, and the key alone names no
+    /// video (YouTube mints the id). The facts a read-back needs are the ones
+    /// the lost attempt put on the wire, so the adapter keeps them: the metadata
+    /// (title, tags, privacy), the mode, and the bytes submitted. A fresh
+    /// process that never saw the attempt has the defaults, and its reconciler
+    /// answers `Unknown` — which is the honest answer.
+    ///
+    /// Behind a lock because `DestinationPublisher::reconcile` takes `&self`
+    /// (the set is shared across destinations) while `publish` is what records
+    /// them.
+    last_attempt: std::sync::Arc<std::sync::Mutex<LastAttempt>>,
+}
+
+/// What the last attempt put on the wire.
+#[derive(Debug, Clone)]
+struct LastAttempt {
+    metadata: VideoMetadata,
+    mode: VideoMode,
+    bytes_submitted: u64,
+}
+
+impl Default for LastAttempt {
+    fn default() -> Self {
+        Self {
+            metadata: VideoMetadata::from_caption("", VideoMode::Shorts)
+                .expect("an empty caption is always a valid title"),
+            mode: VideoMode::Shorts,
+            bytes_submitted: 0,
+        }
+    }
 }
 
 impl<T: Clone, K: Clone, R: Clone> Clone for YouTubePublisher<T, K, R> {
@@ -106,6 +125,7 @@ impl<T: Clone, K: Clone, R: Clone> Clone for YouTubePublisher<T, K, R> {
             reconciler: self.reconciler.clone(),
             endpoint: self.endpoint.clone(),
             configured_mode: self.configured_mode.clone(),
+            last_attempt: std::sync::Arc::clone(&self.last_attempt),
         }
     }
 }
@@ -120,6 +140,7 @@ impl<T, K> YouTubePublisher<T, K, NoReconciler> {
             reconciler: NoReconciler,
             endpoint: xpst_provider_youtube::capability::UPLOAD_ENDPOINT.to_owned(),
             configured_mode: "auto".to_owned(),
+            last_attempt: std::sync::Arc::new(std::sync::Mutex::new(LastAttempt::default())),
         }
     }
 }
@@ -134,6 +155,7 @@ impl<T, K, R> YouTubePublisher<T, K, R> {
             reconciler,
             endpoint: self.endpoint,
             configured_mode: self.configured_mode,
+            last_attempt: self.last_attempt,
         }
     }
 
@@ -171,11 +193,16 @@ impl<T, K, R> YouTubePublisher<T, K, R> {
 /// design keeps `--visibility` defaultless (risk #8). The adapter therefore
 /// applies `public` for `None` — the platform's own default — and refuses a
 /// value the API does not accept rather than coercing it.
+///
+/// The refusal is the shipped uploader's own sentence, `Invalid YouTube
+/// visibility {visibility!r}: …` — Python's `!r` on a string is the single-quoted
+/// repr, so `friends-only` renders as `'friends-only'`. A paraphrase here is a
+/// different document for the same fact.
 pub fn privacy_for(visibility: Option<&str>) -> Result<Privacy, String> {
     match visibility {
         None => Ok(Privacy::Public),
         Some(raw) => Privacy::parse(raw).ok_or_else(|| {
-            format!("Invalid YouTube visibility {raw:?}: must be one of public, unlisted, private")
+            format!("Invalid YouTube visibility '{raw}': must be one of public, unlisted, private")
         }),
     }
 }
@@ -286,14 +313,6 @@ fn metadata_for(
     Ok(VideoMetadata::from_caption(caption, mode)?.with_privacy(privacy))
 }
 
-/// The `Retry-After` a response carried, in milliseconds.
-fn retry_after_ms(response: &HttpResponse) -> Option<i64> {
-    let raw = response.header("retry-after")?;
-    xpst_provider::http::RetryAfter::parse(raw)
-        .map(|value| value.delay(std::time::SystemTime::now()))
-        .map(|delay| i64::try_from(delay.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// The uploader's own metadata for a failure, which the MCP document serves.
 fn failure_metadata(failure: &UploadFailure) -> serde_json::Value {
     let mut metadata = serde_json::Map::new();
@@ -308,6 +327,45 @@ fn failure_metadata(failure: &UploadFailure) -> serde_json::Value {
     serde_json::Value::Object(metadata)
 }
 
+/// `quality_report` — the shipped upload service's own fidelity record.
+///
+/// `upload_to_platform` builds `{"transcoded": encoded_path != video_path}`,
+/// adds the probed width/height/bit rate when the probe answers, and then
+/// `quality_report["preflight"] = verify_media(...).to_dict()`. The Rust engine
+/// never re-encodes (the adapter uploads the file it was given), so
+/// `transcoded` is false; the preflight is `xpst-media`'s own verdict, which is
+/// the same check list the shipped `verify_media` produces.
+fn quality_report(path: &str) -> serde_json::Value {
+    let verdict = xpst_media::specs::verify_media(Path::new(path), PLATFORM, false);
+    let checks: Vec<serde_json::Value> = verdict
+        .checks
+        .iter()
+        .map(|check| {
+            serde_json::json!({
+                "name": check.name,
+                "status": check.status.as_str(),
+                "detail": check.detail,
+            })
+        })
+        .collect();
+    let ok = !verdict
+        .checks
+        .iter()
+        .any(|check| check.status == xpst_core::preflight::CheckStatus::Error);
+    // The shipped `MediaReport.to_dict()` key order: path, platform, ok, checks.
+    // The fixture is `json.dumps(..., sort_keys=True)`, so the replay compares
+    // the parsed objects; the order here is the shipped one for a reader.
+    serde_json::json!({
+        "transcoded": false,
+        "preflight": {
+            "path": path,
+            "platform": PLATFORM,
+            "ok": ok,
+            "checks": checks,
+        },
+    })
+}
+
 /// The `ProviderOutcome` for one upload failure.
 fn outcome_for(failure: UploadFailure) -> ProviderOutcome {
     let detail = xpst_core::errors::truncate_error(&failure.message);
@@ -317,12 +375,16 @@ fn outcome_for(failure: UploadFailure) -> ProviderOutcome {
         UploadClass::Unconfirmed => ProviderOutcome::Unknown {
             detail,
             code: Some(failure.code.to_owned()),
+            metadata: serde_json::Map::new(),
         },
         UploadClass::NeedsReauth => ProviderOutcome::Failed {
             class: FailureClass::Permanent,
             code: failure.code.to_owned(),
             detail,
             metadata: serde_json::json!({"code": "auth"}),
+            // The shipped uploader's `YOUTUBE_AUTH_EXPIRED` result declares no
+            // retryability, so the row carries neither key.
+            declared_retryable: false,
         },
         UploadClass::Retryable
             if failure.code == xpst_provider_youtube::upload::CODE_RATE_LIMITED =>
@@ -347,6 +409,7 @@ fn outcome_for(failure: UploadFailure) -> ProviderOutcome {
             code: failure.code.to_owned(),
             detail,
             metadata: failure_metadata(&failure),
+            declared_retryable: true,
         },
         // A spent daily bucket is the shipped `YOUTUBE_QUOTA_EXCEEDED: Daily
         // quota limit reached` sentence (plus the `Retry-After` hint when Google
@@ -365,6 +428,9 @@ fn outcome_for(failure: UploadFailure) -> ProviderOutcome {
                 code: failure.code.to_owned(),
                 detail: format!("YOUTUBE_QUOTA_EXCEEDED: Daily quota limit reached{hint}"),
                 metadata: failure_metadata(&failure),
+                // The shipped `YOUTUBE_QUOTA_EXCEEDED` result declares no
+                // retryability, so the row carries neither key.
+                declared_retryable: false,
             }
         }
         UploadClass::Permanent => ProviderOutcome::Failed {
@@ -372,6 +438,7 @@ fn outcome_for(failure: UploadFailure) -> ProviderOutcome {
             code: failure.code.to_owned(),
             detail,
             metadata: failure_metadata(&failure),
+            declared_retryable: false,
         },
     }
 }
@@ -462,10 +529,22 @@ where
                 return refusal(refusal_error.code(), refusal_error.message().to_owned())
             }
         };
+        let sent = metadata.clone();
         let plan = match UploadPlan::new(mode, metadata, media.total_bytes()) {
             Ok(plan) => plan,
             Err(error) => return refusal("YOUTUBE_PLAN_REFUSED", error.to_string()),
         };
+        // Keep what the attempt is about to put on the wire, so a read-back
+        // after a lost answer has something to match on.
+        {
+            let mut last = self
+                .last_attempt
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            last.metadata = plan.metadata.clone();
+            last.mode = mode;
+            last.bytes_submitted = media.total_bytes();
+        }
 
         // ── The upload ─────────────────────────────────────────────────────
         let sleeper = xpst_provider_youtube::upload::SystemSleeper;
@@ -473,12 +552,32 @@ where
             .with_reconciler(&self.reconciler);
         let outcome = uploader.upload(&media, &plan).await;
         match outcome {
-            Ok(published) => ProviderOutcome::Published {
-                post_id: published.video_id.clone(),
-                url: Some(published.url),
-                cid: None,
-                handle: None,
-            },
+            Ok(published) => {
+                // The shipped `UploadResult.metadata` for a YouTube publish is
+                // `{caption_sent, quality, tags, title, video_mode}`: the
+                // uploader's own `{title, tags, video_mode}` (the title it
+                // actually put on the wire — a Short carries `#Shorts`), plus
+                // the two fields the upload service stamps around it — the exact
+                // copy it handed over (`caption_sent`) and the quality report it
+                // built before the upload (`setdefault("quality", …)`). The MCP
+                // document serves the whole object verbatim.
+                let mut reported = serde_json::Map::new();
+                reported.insert("caption_sent".to_owned(), serde_json::json!(intent.caption));
+                reported.insert("quality".to_owned(), quality_report(&path));
+                reported.insert("tags".to_owned(), serde_json::json!(sent.tags));
+                reported.insert("title".to_owned(), serde_json::json!(sent.title));
+                reported.insert(
+                    "video_mode".to_owned(),
+                    serde_json::json!(published.mode.as_str()),
+                );
+                ProviderOutcome::Published {
+                    post_id: published.video_id.clone(),
+                    url: Some(published.url),
+                    cid: None,
+                    handle: None,
+                    metadata: reported,
+                }
+            }
             Err(failure) => outcome_for(failure),
         }
     }
@@ -490,12 +589,42 @@ where
     /// `Unknown` — the destination stays blocked rather than retried blind —
     /// unless a caller supplies a reconciler, which is the seam a future
     /// `videos.list` read-back plugs into.
+    ///
+    /// A supplied reconciler is asked with the facts a read-back needs: the
+    /// metadata the lost upload was carrying, the mode, and the bytes that went
+    /// on the wire. Its verdict is the answer, mapped by
+    /// [`reconcile_outcome`] — `Published` → `Found`, `NotPublished` → `Absent`,
+    /// `Unknown` → `Unknown`. With no reconciler the default's own `Unknown`
+    /// detail is what a caller sees, so the sentence names the real reason.
     async fn reconcile(&self, key: &DeliveryKey) -> ReconcileOutcome {
-        ReconcileOutcome::unknown(format!(
-            "youtube mints the video id, so {} cannot be looked up from the delivery key \
-             alone; the attempt stays unconfirmed until a read-back names it",
-            key.as_str()
-        ))
+        // `platform:content_hash` → the content hash (the separator is the first
+        // `:`, and a content hash never contains one).
+        let content_hash = key
+            .as_str()
+            .split_once(':')
+            .map_or_else(|| key.as_str(), |(_, hash)| hash);
+        let last = self
+            .last_attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let request = ReconcileRequest {
+            metadata: &last.metadata,
+            mode: last.mode,
+            bytes_submitted: last.bytes_submitted,
+            total_bytes: last.bytes_submitted,
+            // No response ended the session: the answer was lost, not a 404.
+            status: 0,
+        };
+        let verdict = self.reconciler.reconcile(&request).await;
+        match verdict {
+            ReconcileVerdict::Unknown { detail } => ReconcileOutcome::unknown(format!(
+                "youtube mints the video id, so {content_hash} cannot be looked up from the \
+                 delivery key alone; the attempt stays unconfirmed until a read-back names it \
+                 ({detail})"
+            )),
+            other => reconcile_outcome(other),
+        }
     }
 }
 
@@ -605,6 +734,83 @@ pub fn live_publisher(
     Ok(YouTubePublisher::new(transport, FixedToken::new(token)))
 }
 
+/// The scopes the shipped uploader asks for (`YouTubeUploader.SCOPES`).
+pub const SCOPES: [&str; 3] = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+];
+
+/// The live adapter for a stored `google.oauth2.credentials` document.
+///
+/// The shipped engine refreshes an expired access token before it uploads
+/// (`YouTubeUploader._get_service_direct`: `if not creds or not creds.valid: …
+/// creds.refresh(Request())`), and a Rust post that handed the stored bearer to
+/// a fixed source would work only while that token was unexpired — then report
+/// `YOUTUBE_AUTH_EXPIRED` where Python refreshes and publishes.
+///
+/// So the live path builds `yup-oauth2`'s authorized-user authenticator from the
+/// same document (`client_id`, `client_secret`, `refresh_token`) and wraps it in
+/// [`xpst_provider_youtube::GoogleTokenSource`], which returns the cached token
+/// while it is valid and performs the refresh grant itself when it is not. The
+/// refresh is the crate's job, not ours — that is the whole point of the licence
+/// decision.
+///
+/// A document with no `refresh_token` (or no client pair) cannot be refreshed;
+/// it falls back to the stored bearer, which is what a caller with a
+/// short-lived token in hand has. Nothing here dials: the authenticator is built
+/// lazily and the first request happens on the first publish.
+pub fn live_publisher_refreshing(
+    document: &serde_json::Value,
+) -> Result<Box<dyn DestinationPublisher>, AdapterError> {
+    let token = document
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let refresh_token = document
+        .get("refresh_token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if token.trim().is_empty() && refresh_token.trim().is_empty() {
+        return Err(AdapterError::Credential(NOT_CONFIGURED.to_owned()));
+    }
+    let transport = xpst_provider_youtube::HttpTransport::live()
+        .map_err(|error| AdapterError::Transport(error.to_string()))?;
+    // The authenticator is built on a private current-thread runtime: it is a
+    // constructor (no request is sent), and the live surfaces are synchronous
+    // here. The refresh itself happens later, inside the publish's own runtime.
+    //
+    // `block_in_place` when a runtime is already running (the MCP handler
+    // dispatches from inside one), so the nested runtime is legal there too.
+    let build = || -> Result<_, AdapterError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                AdapterError::Transport(format!("no runtime for the token source: {error}"))
+            })?;
+        runtime
+            .block_on(xpst_provider_youtube::token::refreshing_source(
+                document, &SCOPES,
+            ))
+            .map_err(|error| AdapterError::Credential(error.to_string()))
+    };
+    let source = match tokio::runtime::Handle::try_current() {
+        Ok(_) => tokio::task::block_in_place(build),
+        Err(_) => build(),
+    };
+    match source {
+        Ok(Some(source)) => Ok(Box::new(YouTubePublisher::new(transport, source))),
+        // Nothing to refresh with: the stored bearer is the only credential.
+        Ok(None) => Ok(Box::new(YouTubePublisher::new(
+            transport,
+            FixedToken::new(token),
+        ))),
+        Err(error) => Err(error),
+    }
+}
+
 /// A `Transport` that answers from a script, for the behaviour proof.
 ///
 /// It validates every canned response against the upload path's documented
@@ -623,13 +829,6 @@ pub struct ScriptedTransport {
 }
 
 impl ScriptedTransport {
-    /// An empty script: every call fails, which is useful for a request-shape
-    /// test.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Answer from `steps`, in order.
     #[must_use]
     pub fn scripted(steps: Vec<Result<HttpResponse, TransportError>>) -> Self {
@@ -718,18 +917,6 @@ fn validate_shape(request: &HttpRequest, response: &HttpResponse) {
             panic!("{violation}\n  request: {request:?}");
         }
     }
-}
-
-/// The `Retry-After` a response carried, for a caller that wants it.
-#[must_use]
-pub fn response_retry_after_ms(response: &HttpResponse) -> Option<i64> {
-    retry_after_ms(response)
-}
-
-/// A duration as milliseconds, saturating.
-#[must_use]
-pub fn duration_ms(duration: Duration) -> i64 {
-    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// The reconcile verdict a caller's read-back produced, as the pipeline's

@@ -4130,6 +4130,7 @@ name = "xpst-provider-youtube"
 version = "1.3.0"
 dependencies = [
  "httpdate",
+ "hyper-rustls",
  "hyper-util",
  "serde",
  "serde_json",

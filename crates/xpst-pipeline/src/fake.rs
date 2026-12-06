@@ -286,6 +286,7 @@ impl DestinationPublisher for FakePublisher {
             url: None,
             cid: None,
             handle: None,
+            metadata: serde_json::Map::new(),
         }
     }
 

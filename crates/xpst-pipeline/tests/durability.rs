@@ -31,6 +31,10 @@ use xpst_pipeline::{
     ReconcileOutcome, StateSink, DEFAULT_LEASE_TTL_MS,
 };
 
+/// No destination in these tests has a missing credential.
+static NO_BUILD_FAILURES: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+    std::sync::LazyLock::new(std::collections::BTreeMap::new);
+
 const NOW: i64 = 1_700_000_000_000;
 const OWNER: &str = "run-owner";
 
@@ -153,6 +157,7 @@ async fn second_process_child_resumes() {
                 owner: "child-process",
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -209,6 +214,7 @@ async fn a_second_process_publishes_only_what_the_first_process_left() {
                 owner: OWNER,
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -344,6 +350,7 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
             url: None,
             cid: None,
             handle: None,
+            metadata: serde_json::Map::new(),
         });
     let publishers = PublisherSet::new().with(&alpha);
     let mut pipeline = Pipeline::new(&mut gate, publishers);
@@ -357,6 +364,7 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
                 owner: "live-owner",
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -387,6 +395,7 @@ async fn a_lease_from_a_killed_owner_blocks_until_it_expires_then_is_reclaimed()
                 owner: "live-owner",
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -444,6 +453,7 @@ async fn the_persisted_record_counts_match_the_report() {
                 owner: OWNER,
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -515,6 +525,7 @@ async fn confirming_the_same_plan_again_resumes_it_instead_of_resetting_it() {
                 owner: OWNER,
                 state: Some(&mut sink),
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -621,6 +632,7 @@ fn an_erroring_sink_is_reported_on_the_destination_and_never_rewrites_the_outcom
                     owner: OWNER,
                     state: Some(&mut sink),
                     account_for: None,
+                    build_failures: &NO_BUILD_FAILURES,
                 },
             )
             .await

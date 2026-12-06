@@ -38,9 +38,9 @@ it was taken on for the same reason.
 
 | D-4 metric | Target | Measured | Verdict |
 |---|---|---|---|
-| Engine payload, one binary | ≤ 25 MiB | **10,759,272 B = 10.26 MiB** (`xpst`, 41.0 % of target) | met, 14.7 MiB spare |
-| Second shipped binary | n/a (not a D-4 row) | 9,240,040 B = 8.81 MiB (`xpst-mcp`) | — |
-| Install without media tools | ≤ 30 MiB | **19.62 MB across both binaries** (formal installer not built yet) | met on binaries alone |
+| Engine payload, one binary | ≤ 25 MiB | **11,638,504 B = 11.10 MiB** (`xpst`, 44.4 % of target) | met, 13.9 MiB spare |
+| Second shipped binary | n/a (not a D-4 row) | 10,158,312 B = 9.69 MiB (`xpst-mcp`) | — |
+| Install without media tools | ≤ 30 MiB | **20.80 MB across both binaries** (formal installer not built yet) | met on binaries alone |
 | Install with media tools | ≤ 120 MiB | not measurable by us — see §6, FFmpeg is not ours to ship | — |
 | Cold boot to usable | ≤ 1 s median | **326 ms median** for the engine process, cache dropped, on a host at load average 6.4 of 16 cores (2026-12-01); 288 ms for the same tree without the HTTP stack, so the delta is the larger binary's page-in, not a regression; 4.1 ms median on a quiet host (2026-11-17) | met for the engine half; the shell half is P4 |
 | Install path | one binary, no interpreter | `xpst` + its data dir only | met |
@@ -57,13 +57,13 @@ python3 scripts/measure_rust_boot.py --binary target/release/xpst --runs 20
 Output of the size gate:
 
 ```
-generated: 2026-12-06T07:32:31+00:00
-xpst: 10759272 bytes (10.26 MiB)
-  budget 11534336 bytes (11.00 MiB)  -> 93.3% used, 775064 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 41.04% of it
-xpst-mcp: 9240040 bytes (8.81 MiB)
-  budget 9437184 bytes (9.00 MiB)  -> 97.9% used, 197144 bytes headroom
-  D-4 target 26214400 bytes (25 MiB)  -> 35.25% of it
+generated: 2026-12-06T13:36:41+00:00
+xpst: 11638504 bytes (11.10 MiB)
+  budget 12582912 bytes (12.00 MiB)  -> 92.5% used, 944408 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 44.4% of it
+xpst-mcp: 10158312 bytes (9.69 MiB)
+  budget 11534336 bytes (11.00 MiB)  -> 88.1% used, 1376024 bytes headroom
+  D-4 target 26214400 bytes (25 MiB)  -> 38.75% of it
 size budget: PASS
 ```
 
@@ -222,8 +222,8 @@ reads the platform's `zoneinfo` database instead and only embeds one where the
 platform has none (Windows), which is why the Linux build lost 1,356,096 B and
 the Windows build gains a smaller bundle rather than inheriting a frozen table.
 
-`xpst` is at 91.6 % of its budget and `xpst-mcp` at 95.9 %, so the MCP binary is
-now the tight one: 382,744 bytes of headroom. It is written down so that the *next*
+`xpst` is at 92.5 % of its budget and `xpst-mcp` at 88.1 %, so the CLI binary is
+now the tight one: 944,408 bytes of headroom. It is written down so that the *next*
 dependency decision has a baseline to be measured against — and so that the next
 one is a deliberate raise with a measurement, not a surprise red lane.
 
@@ -238,8 +238,8 @@ Budgets and their derivation:
 
 | Binary | Measured | Budget | Multiple | Share of the 25 MiB target |
 |---|---|---|---|---|
-| `xpst` | 10,759,272 B | 11,534,336 B (11 MiB) | 1.07× | 41 % |
-| `xpst-mcp` | 9,240,040 B | 9,437,184 B (9 MiB) | 1.02× | 35 % |
+| `xpst` | 11,638,504 B | 12,582,912 B (12 MiB) | 1.08× | 44 % |
+| `xpst-mcp` | 10,158,312 B | 11,534,336 B (11 MiB) | 1.13× | 39 % |
 
 The rule is "double the measured number, round up to a whole MiB". Both ceilings
 have now departed from it, every time for a dependency rather than for engine
@@ -255,9 +255,11 @@ the 4×-of-measured rule `tests/test_rust_binary_size_gate.py` enforces. It also
 means the D-4 target cannot be missed quietly: the budget fires at 37 % of
 25 MiB, sixteen MiB before the target does.
 
-**Three raises in a week is the signal, not the noise.** All three were dependency
-arrivals: the MCP-in-CLI move, the CLI's HTTP stack for `refresh-tokens`, and now
-the MCP binary's HTTP stack for `xpst_auth_status` (tranche 3). The remaining
+**Five raises in two weeks is the signal, not the noise.** All five were dependency
+arrivals: the MCP-in-CLI move, the CLI's HTTP stack for `refresh-tokens`, the MCP
+binary's HTTP stack for `xpst_auth_status` (tranche 3), the Bluesky adapter
+(tranche 5), and the YouTube/X adapters plus the refreshing token source
+(tranche 6). The remaining
 parity tranches (4–13 in `docs/technical/rust-provider-integration-design.md` §5)
 add more adapters, not more CLI code, so the next raise is the one to answer
 structurally: the MCP-server split (card `t_796d144e`) returns the CLI to

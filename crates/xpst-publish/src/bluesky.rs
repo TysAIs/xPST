@@ -149,12 +149,27 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
             .publish_text_with_rkey(&intent.caption, &rkey)
             .await
         {
-            PublishOutcome::Published(post) => ProviderOutcome::Published {
-                post_id: post.uri,
-                url: post.url,
-                cid: Some(post.cid),
-                handle: Some(self.provider.credentials().identifier.clone()),
-            },
+            PublishOutcome::Published(post) => {
+                // The shipped `UploadResult.metadata` for a Bluesky publish is
+                // `{cid, content_type, handle, images, rkey}` — the fields the
+                // uploader reported — and the MCP document serves it verbatim.
+                // `rkey` is the record key an agent needs to delete the post.
+                let handle = self.provider.credentials().identifier.clone();
+                let rkey = post.uri.rsplit('/').next().unwrap_or_default().to_owned();
+                let mut metadata = serde_json::Map::new();
+                metadata.insert("cid".to_owned(), serde_json::json!(post.cid));
+                metadata.insert("content_type".to_owned(), serde_json::json!("text"));
+                metadata.insert("handle".to_owned(), serde_json::json!(handle));
+                metadata.insert("images".to_owned(), serde_json::json!(0));
+                metadata.insert("rkey".to_owned(), serde_json::json!(rkey));
+                ProviderOutcome::Published {
+                    post_id: post.uri,
+                    url: post.url,
+                    cid: Some(post.cid),
+                    handle: Some(handle),
+                    metadata,
+                }
+            }
             PublishOutcome::Refused(refusal) => ProviderOutcome::Refused {
                 code: format!("BLUESKY_{}", refusal.code.as_str().to_uppercase()),
                 detail: refusal.message,
@@ -166,6 +181,9 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                 // The shipped `UploadResult` for a 401 carries the uploader's
                 // `rejected` code, which the MCP document serves verbatim.
                 metadata: serde_json::json!({"code": "rejected"}),
+                // The shipped `BLUESKY_SESSION_ERROR` result declares
+                // `retryable=False`, so the row carries both keys.
+                declared_retryable: true,
             },
             PublishOutcome::Unconfirmed(unconfirmed) => {
                 ProviderOutcome::unknown(xpst_core::errors::truncate_error(&unconfirmed.detail))
@@ -210,6 +228,9 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                             "code": code.as_str(),
                             "retry_after_s": retry_after_ms.map(|ms| ms / 1000),
                         }),
+                        // The shipped `_http_failure` sets `retryable` from the
+                        // provider's own class, so the row carries both keys.
+                        declared_retryable: true,
                     }
                 }
             }

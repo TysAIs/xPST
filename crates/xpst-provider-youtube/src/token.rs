@@ -227,6 +227,59 @@ where
     }
 }
 
+/// The refreshing source's concrete type: `yup-oauth2`'s default rustls client.
+///
+/// Named here so a caller can hold the adapter without depending on
+/// `yup-oauth2` itself — the crate is approved for the token lifecycle, and the
+/// composition root should not have to know its connector type.
+pub type GoogleTokenSourceLive = GoogleTokenSource<
+    hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
+>;
+
+/// Build a refreshing source from a stored `google.oauth2.credentials` document.
+///
+/// The shipped engine refreshes an expired access token before it uploads
+/// (`YouTubeUploader._get_service_direct`), and a caller that handed the stored
+/// bearer to a fixed source would work only while that token was unexpired.
+/// `yup-oauth2`'s authorized-user authenticator performs the refresh grant from
+/// the same document (`client_id`, `client_secret`, `refresh_token`), and
+/// [`GoogleTokenSource`] returns the cached token while it is valid.
+///
+/// `Ok(None)` when the document carries no `refresh_token` (or no client pair):
+/// there is nothing to refresh with, and the caller falls back to the stored
+/// bearer. `Err` when the OAuth client itself cannot be built.
+pub async fn refreshing_source(
+    document: &serde_json::Value,
+    scopes: &[&'static str],
+) -> Result<Option<GoogleTokenSourceLive>, TokenError> {
+    let field = |name: &str| -> String {
+        document
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let refresh_token = field("refresh_token");
+    let client_id = field("client_id");
+    let client_secret = field("client_secret");
+    if refresh_token.trim().is_empty() || client_id.trim().is_empty() {
+        return Ok(None);
+    }
+    let secret = yup_oauth2::authorized_user::AuthorizedUserSecret {
+        client_id,
+        client_secret,
+        refresh_token,
+        key_type: "authorized_user".to_owned(),
+    };
+    let authenticator = yup_oauth2::AuthorizedUserAuthenticator::builder(secret)
+        .build()
+        .await
+        .map_err(|error| TokenError::Fatal {
+            detail: format!("the OAuth client could not be built: {error}"),
+        })?;
+    Ok(Some(GoogleTokenSource::new(authenticator, scopes)))
+}
+
 impl<C> TokenSource for GoogleTokenSource<C>
 where
     C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,

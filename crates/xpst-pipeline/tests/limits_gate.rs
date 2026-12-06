@@ -21,6 +21,10 @@ use xpst_pipeline::{
     PublishContext, PublisherSet, RefusalSource,
 };
 
+/// No destination in these tests has a missing credential.
+static NO_BUILD_FAILURES: std::sync::LazyLock<std::collections::BTreeMap<String, String>> =
+    std::sync::LazyLock::new(std::collections::BTreeMap::new);
+
 const NOW: i64 = 1_700_000_000_000;
 const ACCOUNT: &str = "acct-pipeline";
 
@@ -109,6 +113,7 @@ async fn the_ledger_cooldown_refuses_before_the_provider_is_called() {
                 owner: "run-owner",
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -166,6 +171,7 @@ async fn the_ledger_turns_a_too_soon_second_post_into_a_deferral() {
                 owner: "run-owner",
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await
@@ -182,6 +188,7 @@ async fn the_ledger_turns_a_too_soon_second_post_into_a_deferral() {
                 owner: "run-owner",
                 state: None,
                 account_for: None,
+                build_failures: &NO_BUILD_FAILURES,
             },
         )
         .await

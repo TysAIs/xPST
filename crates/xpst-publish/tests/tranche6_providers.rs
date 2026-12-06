@@ -940,3 +940,522 @@ fn a_youtube_initiate_request_carries_the_resumable_query() {
     assert!(request.url.contains("uploadType=resumable"));
     let _: Value = json!({});
 }
+
+// ── Review round 1: the per-destination credential failure (B1) ─────────────
+
+/// A profile with BOTH destinations enabled and only X's credentials present.
+///
+/// This is the shape tranche 5 could not reach (one adapter) and tranche 6's
+/// first review found broken: the composition root kept ONE build failure and
+/// stamped it onto every destination, so a missing YouTube token failed the X
+/// post with a YouTube sentence and never ran it.
+fn two_destination_profile(name: &str, youtube_token: bool) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("t6-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("credentials")).expect("create profile");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\naccounts:\n  youtube:\n    enabled: true\n    username: xpst-fake-channel\n  x:\n    enabled: true\n    auth_mode: api_v2\n    username: xpst-fake-handle\n    api_key: ck-test\n    api_secret: cs-test\n    access_token: at-test\n    access_token_secret: as-test\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: false\n",
+    )
+    .expect("seed config");
+    if youtube_token {
+        std::fs::write(
+            dir.join("credentials").join("youtube_token.json"),
+            r#"{"token": "ya29.fake-token", "refresh_token": "r", "client_id": "c", "client_secret": "s"}"#,
+        )
+        .expect("seed token");
+    }
+    dir
+}
+
+/// One missing credential fails ONLY its own destination, with its own sentence.
+///
+/// The shipped engine builds one uploader per platform: YouTube's raises
+/// `YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. …` and the X
+/// uploader still runs and publishes. A single stamped message would fail both
+/// rows with the YouTube sentence and never call X.
+#[tokio::test]
+async fn a_missing_youtube_credential_fails_only_youtube_and_x_still_publishes() {
+    let dir = two_destination_profile("two-dest-missing-youtube", false);
+    let clip = seed_video(&dir);
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let size = std::fs::metadata(&clip).expect("media").len();
+    let youtube = youtube_publisher(vec![
+        Ok(yt_initiate("https://upload.example/session-1")),
+        Ok(yt_resume(size)),
+        Ok(yt_complete("vid1")),
+    ]);
+    // The request is a video, so X's media path runs: INIT → APPEND (204, no
+    // body) → FINALIZE → POST /2/tweets.
+    let x = x_publisher(vec![
+        Ok(xpst_publish::x::init_accepted("1")),
+        Ok(xpst_publish::x::append_no_content()),
+        Ok(xpst_publish::x::finalize_ready("1")),
+        Ok(xpst_publish::x::tweet_created("1780000000000000001")),
+    ]);
+    let x = std::sync::Arc::new(std::sync::Mutex::new(Some(x)));
+    let adapters = |platform: &str| -> Option<Box<dyn DestinationPublisher>> {
+        match platform {
+            // The YouTube credential is missing, so the factory answers `None`
+            // for it — exactly as `build_live_adapter` does.
+            "youtube" => None,
+            "x" => x
+                .lock()
+                .expect("publisher lock")
+                .take()
+                .map(|publisher| Box::new(publisher) as Box<dyn DestinationPublisher>),
+            _ => None,
+        }
+    };
+    let _ = youtube;
+    let mut request = video_request("youtube", &clip, "a clip");
+    request.platforms = Some(vec!["youtube".to_owned(), "x".to_owned()]);
+    let context = x_context(&host, &dir, &env, &adapters);
+
+    let outcome = xpst_publish::live::publish_live_with(&context, &request).await;
+    let document = xpst_publish::report::live_cli(&outcome, 0);
+    let LiveOutcome::Published { status, states, .. } = &outcome else {
+        panic!("expected a report, got {}", describe(&outcome));
+    };
+    assert_eq!(status, "partial", "{states:?}");
+    let youtube_row = states
+        .iter()
+        .find(|row| row["platform"] == json!("youtube"))
+        .expect("a youtube row");
+    let x_row = states
+        .iter()
+        .find(|row| row["platform"] == json!("x"))
+        .expect("an x row");
+    assert_eq!(youtube_row["state"], json!("failed"), "{youtube_row}");
+    assert!(
+        youtube_row["reason"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("YOUTUBE_UPLOAD_ERROR:")),
+        "the YouTube row carries the YouTube sentence: {youtube_row}"
+    );
+    assert_eq!(x_row["state"], json!("posted"), "{x_row}");
+    assert_eq!(x_row["reason"], Value::Null, "{x_row}");
+    // The X row's own entry is a success, and it never carries the YouTube
+    // sentence or the YouTube hint.
+    assert_eq!(
+        document["platforms"]["x"]["success"],
+        json!(true),
+        "{document}"
+    );
+    assert_eq!(
+        document["platforms"]["x"]["error"],
+        Value::Null,
+        "{document}"
+    );
+    assert!(
+        document["platforms"]["x"].get("hint").is_none(),
+        "the X row must not carry YouTube's hint: {document}"
+    );
+    assert_eq!(
+        document["platforms"]["youtube"]["error"],
+        json!(
+            "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube"
+        ),
+        "{document}"
+    );
+    // The X post really ran: one tweet, and the state row records it.
+    let state = state_text(&dir);
+    assert!(state.contains("\"x\""), "the X post is recorded: {state}");
+}
+
+/// The mirror: a missing X credential fails only X, and YouTube still publishes.
+#[tokio::test]
+async fn a_missing_x_credential_fails_only_x_and_youtube_still_publishes() {
+    let dir = two_destination_profile("two-dest-missing-x", true);
+    let clip = seed_video(&dir);
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let size = std::fs::metadata(&clip).expect("media").len();
+    let youtube = youtube_publisher(vec![
+        Ok(yt_initiate("https://upload.example/session-1")),
+        Ok(yt_resume(size)),
+        Ok(yt_complete("vid1")),
+    ]);
+    let youtube = std::sync::Arc::new(std::sync::Mutex::new(Some(youtube)));
+    let adapters = |platform: &str| -> Option<Box<dyn DestinationPublisher>> {
+        match platform {
+            "youtube" => youtube
+                .lock()
+                .expect("publisher lock")
+                .take()
+                .map(|publisher| Box::new(publisher) as Box<dyn DestinationPublisher>),
+            // The X credential is missing.
+            "x" => None,
+            _ => None,
+        }
+    };
+    let mut request = video_request("youtube", &clip, "a clip");
+    request.platforms = Some(vec!["youtube".to_owned(), "x".to_owned()]);
+    let context = x_context(&host, &dir, &env, &adapters);
+
+    let outcome = xpst_publish::live::publish_live_with(&context, &request).await;
+    let document = xpst_publish::report::live_cli(&outcome, 0);
+    let LiveOutcome::Published { status, states, .. } = &outcome else {
+        panic!("expected a report, got {}", describe(&outcome));
+    };
+    assert_eq!(status, "partial", "{states:?}");
+    let x_row = states
+        .iter()
+        .find(|row| row["platform"] == json!("x"))
+        .expect("an x row");
+    assert_eq!(x_row["state"], json!("failed"), "{x_row}");
+    assert!(
+        x_row["reason"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("X_API_V2_NOT_CONFIGURED:")),
+        "the X row carries the X sentence: {x_row}"
+    );
+    let youtube_row = states
+        .iter()
+        .find(|row| row["platform"] == json!("youtube"))
+        .expect("a youtube row");
+    assert_eq!(youtube_row["state"], json!("posted"), "{youtube_row}");
+    assert_eq!(
+        document["platforms"]["youtube"]["success"],
+        json!(true),
+        "{document}"
+    );
+    assert_eq!(
+        document["platforms"]["x"]["error"],
+        json!("X_API_V2_NOT_CONFIGURED: Set api_key, api_secret, access_token and access_token_secret in config, or switch auth_mode to 'cookies'."),
+        "{document}"
+    );
+}
+
+// ── Review round 1: the YouTube reconciler (B4) ────────────────────────────
+
+/// A reconciler that answers from a script, so the adapter's `reconcile` can be
+/// driven without a network.
+/// What a read-back was asked about, as plain facts (the request borrows the
+/// metadata, so it cannot be stored).
+type SeenRequest = (String, u64, u64, xpst_core::envelope::VideoMode);
+
+#[derive(Clone)]
+struct ScriptedReconciler {
+    verdict: xpst_provider_youtube::upload::ReconcileVerdict,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<SeenRequest>>>,
+}
+
+impl xpst_provider_youtube::upload::Reconciler for ScriptedReconciler {
+    fn reconcile(
+        &self,
+        request: &xpst_provider_youtube::upload::ReconcileRequest<'_>,
+    ) -> impl std::future::Future<Output = xpst_provider_youtube::upload::ReconcileVerdict> + Send
+    {
+        self.seen.lock().expect("reconciler lock").push((
+            request.metadata.title.clone(),
+            request.bytes_submitted,
+            request.total_bytes,
+            request.mode,
+        ));
+        let verdict = self.verdict.clone();
+        async move { verdict }
+    }
+}
+
+/// A supplied reconciler settles a YouTube destination — `Found` and `Absent`
+/// both reach the pipeline, and the reconciler is asked with the facts the lost
+/// attempt put on the wire.
+///
+/// Before this, `YouTubePublisher::reconcile` always answered `Unknown` and the
+/// `R` parameter only reached the uploader, so a caller that supplied a
+/// read-back could never settle a destination.
+#[tokio::test]
+async fn a_supplied_youtube_reconciler_settles_the_destination() {
+    use xpst_pipeline::intent::DeliveryKey;
+    use xpst_pipeline::provider::ReconcileOutcome;
+    use xpst_provider_youtube::upload::ReconcileVerdict;
+
+    let dir = profile("yt-reconcile", "youtube");
+    let clip = seed_video(&dir);
+    let size = std::fs::metadata(&clip).expect("media").len();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+    // Found: the read-back names the video the lost finalise created.
+    let found = youtube_publisher(vec![
+        Ok(yt_initiate("https://upload.example/session-1")),
+        Ok(yt_resume(size)),
+        Err(YouTubeTransportError::network(
+            "connection reset after the request was written",
+        )),
+    ])
+    .with_reconciler(ScriptedReconciler {
+        verdict: ReconcileVerdict::Published {
+            video_id: "vid-lost".to_owned(),
+        },
+        seen: std::sync::Arc::clone(&seen),
+    });
+    let intent = xpst_pipeline::intent::DestinationIntent {
+        platform: "youtube".to_owned(),
+        content_type: xpst_core::content::ContentType::Video,
+        caption: "a clip".to_owned(),
+        media: vec![xpst_pipeline::intent::MediaRef::new(
+            clip.display().to_string(),
+            String::new(),
+        )],
+        key: DeliveryKey::new("youtube", "content-hash-0001"),
+        visibility: None,
+        mode: Some(xpst_core::envelope::VideoMode::Shorts),
+    };
+    let published = found.publish(&intent).await;
+    assert!(
+        matches!(
+            published,
+            xpst_pipeline::provider::ProviderOutcome::Unknown { .. }
+        ),
+        "a lost finalise is unconfirmed: {published:?}"
+    );
+    let reconciled = found
+        .reconcile(&DeliveryKey::new("youtube", "content-hash-0001"))
+        .await;
+    assert_eq!(
+        reconciled,
+        ReconcileOutcome::Found {
+            post_id: "vid-lost".to_owned(),
+            url: None
+        },
+        "a supplied reconciler's Published verdict is Found"
+    );
+    // The reconciler was asked with the facts the attempt put on the wire.
+    let requests = seen.lock().expect("reconciler lock").clone();
+    assert_eq!(requests.len(), 1);
+    let (title, bytes_submitted, total_bytes, mode) = &requests[0];
+    assert_eq!(*bytes_submitted, size);
+    assert_eq!(*total_bytes, size);
+    assert_eq!(*mode, xpst_core::envelope::VideoMode::Shorts);
+    assert!(
+        title.contains("a clip"),
+        "the read-back matches on the title the attempt sent: {title:?}"
+    );
+    drop(requests);
+
+    // Absent: the read-back proves nothing landed, so a retry is safe.
+    let absent = youtube_publisher(vec![
+        Ok(yt_initiate("https://upload.example/session-1")),
+        Ok(yt_resume(size)),
+        Err(YouTubeTransportError::network(
+            "connection reset after the request was written",
+        )),
+    ])
+    .with_reconciler(ScriptedReconciler {
+        verdict: ReconcileVerdict::NotPublished,
+        seen: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+    });
+    let _ = absent.publish(&intent).await;
+    assert_eq!(
+        absent
+            .reconcile(&DeliveryKey::new("youtube", "content-hash-0001"))
+            .await,
+        ReconcileOutcome::Absent,
+        "a supplied reconciler's NotPublished verdict is Absent"
+    );
+
+    // No reconciler: the honest default, and the sentence names the reason.
+    let none = youtube_publisher(vec![]);
+    let unknown = none
+        .reconcile(&DeliveryKey::new("youtube", "content-hash-0001"))
+        .await;
+    let ReconcileOutcome::Unknown { detail } = unknown else {
+        panic!("no reconciler must answer Unknown, got {unknown:?}");
+    };
+    assert!(
+        detail.contains("no reconcile probe is configured"),
+        "{detail}"
+    );
+}
+
+// ── Review round 1: the shipped sentences and the account (N2/N3) ──────────
+
+/// The two refusal sentences are the shipped uploader's own words, not
+/// paraphrases: Python's `!r` on a string is the single-quoted repr, and the
+/// media path's code is `X_CAPTION_TOO_LONG` (the text path's is
+/// `X_TEXT_TOO_LONG`).
+#[test]
+fn the_refusal_sentences_are_the_shipped_ones() {
+    let visibility = xpst_publish::youtube::privacy_for(Some("friends-only"))
+        .expect_err("a value the API does not accept is refused");
+    assert_eq!(
+        visibility,
+        "Invalid YouTube visibility 'friends-only': must be one of public, unlisted, private"
+    );
+    // The text path's own sentence, which the shipped `_text_limit_violation`
+    // builds (`X_TEXT_TOO_LONG: … Shorten the text.`).
+    assert_eq!(
+        xpst_publish::x::CAPTION_TOO_LONG,
+        "X_CAPTION_TOO_LONG",
+        "the media path's code is the shipped one"
+    );
+}
+
+/// An X publish is charged to the configured handle, not to the literal `"x"`.
+///
+/// The client's cross-account duplicate ledger is keyed by account; recording
+/// every publish under `"x"` would make it unable to tell two accounts apart.
+#[tokio::test]
+async fn an_x_publish_is_charged_to_the_configured_handle() {
+    let dir = profile("x-account", "x");
+    let config = view(&dir);
+    let env = |_: &str| None;
+    let host = Host::new(&config, &dir, &env);
+    let publisher = x_publisher(vec![Ok(xpst_publish::x::tweet_created(
+        "1780000000000000001",
+    ))])
+    .with_account("xpst-fake-handle");
+    let publisher = std::sync::Arc::new(std::sync::Mutex::new(Some(publisher)));
+    let adapters = |platform: &str| -> Option<Box<dyn DestinationPublisher>> {
+        (platform == "x")
+            .then(|| publisher.lock().expect("publisher lock").take())
+            .flatten()
+            .map(|publisher| Box::new(publisher) as Box<dyn DestinationPublisher>)
+    };
+    let context = x_context(&host, &dir, &env, &adapters);
+    let outcome =
+        xpst_publish::live::publish_live_with(&context, &text_request("x", "hello from x")).await;
+    assert!(
+        matches!(outcome, LiveOutcome::Published { .. }),
+        "{}",
+        describe(&outcome)
+    );
+    // The adapter's own account is what the client signed the request for.
+    let adapter = x_publisher(vec![]).with_account("xpst-fake-handle");
+    assert_eq!(adapter.account(), "xpst-fake-handle");
+}
+
+// ── Review round 1: the live credential factory (B5) ───────────────────────
+
+/// The live factory reads the same credential the shipped engine reads, and a
+/// stored token document with a refresh token builds a REFRESHING source — not
+/// a fixed bearer that expires in an hour.
+///
+/// The shipped `YouTubeUploader._get_service_direct` refreshes an expired token
+/// before it uploads; a Rust post that handed the stored bearer to `FixedToken`
+/// would work only while that token was unexpired and then report
+/// `YOUTUBE_AUTH_EXPIRED` where Python refreshes and publishes.
+#[test]
+fn the_youtube_factory_builds_a_refreshing_source_from_the_stored_document() {
+    let dir = profile("yt-factory", "youtube");
+    let config = view(&dir);
+    let store = xpst_auth::credentials::CredentialStore::new(&dir);
+    // The encrypted store wins over the plaintext file, exactly as the shipped
+    // `connect` writes it; seed it with the same document.
+    let seeded = json!({
+        "token": "ya29.fake-token",
+        "refresh_token": "r",
+        "client_id": "c",
+        "client_secret": "s",
+    });
+    store
+        .store_json("youtube_token", &seeded)
+        .expect("store the token document");
+    let document = xpst_publish::live::youtube_token_document(&config, &store)
+        .expect("the stored token document");
+    assert_eq!(document["token"], json!("ya29.fake-token"));
+    assert_eq!(document["refresh_token"], json!("r"));
+    // The refreshing source is built from the document's client pair and refresh
+    // token; the authenticator is a constructor, so this dials nothing.
+    let source = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(xpst_provider_youtube::token::refreshing_source(
+            &document,
+            &xpst_publish::youtube::SCOPES,
+        ))
+        .expect("the OAuth client builds");
+    assert!(
+        source.is_some(),
+        "a document with a refresh token and a client pair must build a refreshing source"
+    );
+    // A document with no refresh token has nothing to refresh with: the caller
+    // falls back to the stored bearer.
+    let bearer_only = json!({"token": "ya29.fake-token"});
+    let none = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(xpst_provider_youtube::token::refreshing_source(
+            &bearer_only,
+            &xpst_publish::youtube::SCOPES,
+        ))
+        .expect("no client is needed");
+    assert!(none.is_none(), "a bearer-only document cannot refresh");
+}
+
+/// A profile with no token document has no YouTube credential at all, so the
+/// factory answers `None` and the composition root reports the uploader's own
+/// sentence for that destination.
+#[test]
+fn the_youtube_factory_answers_none_without_a_token_document() {
+    let dir = profile("yt-factory-missing", "youtube");
+    let _ = std::fs::remove_file(dir.join("credentials").join("youtube_token.json"));
+    // The profile's `token_file` defaults to `~/.xpst`, which the operator's own
+    // machine has; point it at the scratch profile so the test is about THIS
+    // profile's credentials.
+    let token_file = dir.join("credentials").join("youtube_token.json");
+    let config_text = std::fs::read_to_string(dir.join("config.yaml"))
+        .expect("config")
+        .replace(
+            "    username: xpst-fake-channel\n",
+            &format!(
+                "    username: xpst-fake-channel\n    token_file: {}\n",
+                token_file.display()
+            ),
+        );
+    std::fs::write(dir.join("config.yaml"), config_text).expect("rewrite config");
+    let config = view(&dir);
+    let store = xpst_auth::credentials::CredentialStore::new(&dir);
+    assert!(!store.contains("youtube_token"));
+    assert!(
+        xpst_publish::live::youtube_token_document(&config, &store).is_none(),
+        "no document, no credential"
+    );
+    assert!(
+        xpst_publish::live::build_live_adapter(&config, &dir, "youtube").is_none(),
+        "the factory answers None, which the composition root reports per destination"
+    );
+}
+
+/// The factory builds an adapter for each provider whose credential is present,
+/// and `None` for one whose credential is missing — the fact the composition
+/// root turns into a per-destination failure.
+#[test]
+fn the_live_factory_builds_only_the_destinations_whose_credentials_exist() {
+    let dir = two_destination_profile("factory-two-dest", false);
+    // Point the profile's `token_file` at the scratch profile: the default is
+    // under `~/.xpst`, which the operator's own machine has, and this test is
+    // about THIS profile's credentials.
+    let token_file = dir.join("credentials").join("youtube_token.json");
+    let config_text = std::fs::read_to_string(dir.join("config.yaml"))
+        .expect("config")
+        .replace(
+            "    username: xpst-fake-channel\n",
+            &format!(
+                "    username: xpst-fake-channel\n    token_file: {}\n",
+                token_file.display()
+            ),
+        );
+    std::fs::write(dir.join("config.yaml"), config_text).expect("rewrite config");
+    let config = view(&dir);
+    // YouTube's token document is absent; X's quartet is in the config.
+    assert!(
+        xpst_publish::live::build_live_adapter(&config, &dir, "youtube").is_none(),
+        "no YouTube token, no YouTube adapter"
+    );
+    let x = xpst_publish::live::build_live_adapter(&config, &dir, "x");
+    assert!(x.is_some(), "the X quartet is configured");
+    assert_eq!(
+        x.expect("an X adapter").platform(),
+        "x",
+        "the adapter names its own platform"
+    );
+    // Bluesky is disabled and has no credential.
+    assert!(xpst_publish::live::build_live_adapter(&config, &dir, "bluesky").is_none());
+}

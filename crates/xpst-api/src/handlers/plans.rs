@@ -788,6 +788,7 @@ pub async fn publish(context: &RequestContext<'_>) -> Response {
                 owner: "http",
                 state: None,
                 account_for: None,
+                build_failures: &std::collections::BTreeMap::new(),
             },
         ));
         Ok((confirmed_plan, report))

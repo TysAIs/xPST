@@ -144,80 +144,16 @@ fn block_on_publish(context: &LiveContext<'_>, request: &PostRequest) -> LiveOut
 /// Build the adapter for one destination, or `None` when its credential is
 /// missing.
 ///
-/// The same three providers the CLI builds, from the same credential sources:
-/// the encrypted store's `bluesky_identifier`/`bluesky_app_password`, the
-/// `youtube_token` entry, and the OAuth 1.0a quartet in `accounts.x`.
+/// The factory is [`xpst_publish::live::build_live_adapter`] — the ONE place both
+/// live surfaces read a credential, so the CLI and the MCP tool cannot drift
+/// apart about which credential a destination needs (or about refreshing
+/// YouTube's token). A missing credential is `None`, not an error: the
+/// composition root turns it into the uploader's own sentence for that
+/// destination, so the document and the error flag match the shipped handler.
 fn build_adapter(
     view: &xpst_surface::config_view::ConfigView,
     config_dir: &std::path::Path,
     platform: &str,
 ) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
-    let store = xpst_auth::credentials::CredentialStore::new(config_dir);
-    match platform {
-        "bluesky" => {
-            let service = view.python_text("bluesky", "service");
-            let identifier = {
-                let from_store = store.retrieve("bluesky_identifier").unwrap_or_default();
-                if from_store.trim().is_empty() {
-                    view.python_text("bluesky", "identifier")
-                } else {
-                    from_store
-                }
-            };
-            let app_password = store.retrieve("bluesky_app_password").unwrap_or_default();
-            xpst_publish::live_publisher(&service, &identifier, &app_password)
-                .ok()
-                .map(|publisher| {
-                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
-                })
-        }
-        "youtube" => {
-            let token = youtube_access_token(view, &store);
-            xpst_publish::youtube::live_publisher(&token)
-                .ok()
-                .map(|publisher| {
-                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
-                })
-        }
-        "x" => {
-            let credentials = xpst_provider_x::Credentials::new(
-                view.python_text("x", "api_key"),
-                view.python_text("x", "api_secret"),
-                view.python_text("x", "access_token"),
-                view.python_text("x", "access_token_secret"),
-            );
-            xpst_publish::x::live_publisher(credentials)
-                .ok()
-                .map(|publisher| {
-                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
-                })
-        }
-        _ => None,
-    }
-}
-
-/// The YouTube access token the credential store holds (`connect` writes the
-/// `google.oauth2.credentials` JSON under `youtube_token`).
-fn youtube_access_token(
-    view: &xpst_surface::config_view::ConfigView,
-    store: &xpst_auth::credentials::CredentialStore,
-) -> String {
-    let document = store.retrieve_json("youtube_token").or_else(|| {
-        let path = view.python_text("youtube", "token_file");
-        let path = if path.trim().is_empty() {
-            "~/.xpst/credentials/youtube_token.json".to_owned()
-        } else {
-            path
-        };
-        let path = xpst_config::expand_home(&path);
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-    });
-    document
-        .as_ref()
-        .and_then(|document| document.get("token"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    xpst_publish::live::build_live_adapter(view, config_dir, platform)
 }

@@ -87,8 +87,35 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
             entry.insert("status".to_owned(), json!("published"));
             entry.insert("post_url".to_owned(), Value::Null);
             entry.insert("post_id".to_owned(), json!(duplicate.existing_post_id));
-            entry.insert("error".to_owned(), Value::Null);
+            // The uploader's own sentence for the duplicate, which the shipped
+            // document reports as the row's `error` (X's `X_DUPLICATE_TEXT: …`).
+            entry.insert(
+                "error".to_owned(),
+                duplicate
+                    .detail
+                    .as_ref()
+                    .map_or(Value::Null, |detail| json!(detail)),
+            );
             entry.insert("platform".to_owned(), json!(platform));
+            // `_result_to_dict` adds the hint for any failed row carrying an
+            // error. The shipped X duplicate IS a failed row, so its hint is
+            // part of the compared document; the hint is therefore emitted
+            // whenever the sentence matches a known family, exactly as
+            // `_result_to_dict` does for a failed row.
+            if let Some(detail) = duplicate.detail.as_deref() {
+                if let Some(hint) = remediation_hint(platform, detail) {
+                    entry.insert("hint".to_owned(), json!(hint));
+                }
+            }
+            // The shipped X duplicate is a FAILED row, so `_result_to_dict`
+            // emits `retryable`/`terminal` for it (`retryable=False` on the
+            // uploader's own result). A duplicate this engine reports as a
+            // success row still serves the same two keys, because the shipped
+            // document does.
+            if duplicate.detail.is_some() {
+                entry.insert("retryable".to_owned(), json!(false));
+                entry.insert("terminal".to_owned(), json!(true));
+            }
         }
         DestinationOutcome::Deferred(deferred) => {
             // A provider rate limit is the uploader's own failure in the shipped
@@ -157,14 +184,25 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
             entry.insert("post_id".to_owned(), Value::Null);
             entry.insert("error".to_owned(), json!(failed.detail));
             entry.insert("platform".to_owned(), json!(platform));
-            entry.insert(
-                "retryable".to_owned(),
-                json!(failed.class.as_str() == "retryable"),
-            );
-            entry.insert(
-                "terminal".to_owned(),
-                json!(failed.class.as_str() != "retryable"),
-            );
+            // `_result_to_dict` emits `retryable`/`terminal` only when
+            // `UploadResult.retryable is not None`. The shipped uploaders leave
+            // it `None` for most failures (a quota 403, a missing credential, a
+            // generic upload error) and set it only where they declared a class
+            // (a 429 is `True`, a duplicate/limit refusal is `False`). The
+            // pipeline's `FailureClass` is always known, so the adapter records
+            // whether the uploader DECLARED one and this serves the keys only
+            // then — a row that always carries `retryable: false` is a
+            // different document from the shipped one.
+            if failed.declared_retryable {
+                entry.insert(
+                    "retryable".to_owned(),
+                    json!(failed.class.as_str() == "retryable"),
+                );
+                entry.insert(
+                    "terminal".to_owned(),
+                    json!(failed.class.as_str() != "retryable"),
+                );
+            }
             if let Some(hint) = remediation_hint(platform, &failed.detail) {
                 entry.insert("hint".to_owned(), json!(hint));
             }
@@ -390,8 +428,10 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
             payload.insert("status".to_owned(), json!(status));
             // The copy each destination actually received, so a per-destination
             // override is visible in the machine-readable outcome. The shipped
-            // engine only records it on the media routes; a text post's
-            // `result.captions` stays empty, so this follows the same rule.
+            // engine records it for every destination it ATTEMPTED — including
+            // one whose uploader then failed (the caption was still handed over)
+            // — and leaves it empty for a text post, whose route never fills
+            // `result.captions`.
             if !captions.is_empty() && composition.detected_content_type != "text" {
                 payload.insert("captions".to_owned(), json!(captions));
             }
@@ -687,42 +727,34 @@ fn mcp_entry_from_state(state: &Value) -> Value {
 
 /// The MCP tool's `results.<p>` entry: `asdict(UploadResult)`.
 ///
-/// The shipped `UploadResult` carries `metadata`, and a Bluesky publish fills it
-/// with `{cid, content_type, handle, images, rkey}` — the fields the uploader
-/// reported. Reproduced here so an agent that reads `metadata.rkey` (the record
-/// key it would need to delete the post) finds it.
+/// The shipped `UploadResult` carries `metadata`, and each uploader fills it with
+/// its own fields — Bluesky `{cid, content_type, handle, images, rkey}`, YouTube
+/// `{caption_sent, quality, tags, title, video_mode}`, X
+/// `{auth_mode, content_type, text_length}`. The adapter records what its
+/// uploader reported and this serves it verbatim, so an agent that reads
+/// `metadata.rkey` (the record key it would need to delete the post) or
+/// `metadata.media_id` finds it.
 #[must_use]
 pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
     let (success, status, post_id, post_url, error, retryable, metadata) = match outcome {
-        DestinationOutcome::Published(published) => {
-            let mut metadata = serde_json::Map::new();
-            if let Some(cid) = &published.cid {
-                metadata.insert("cid".to_owned(), json!(cid));
-            }
-            metadata.insert("content_type".to_owned(), json!("text"));
-            if let Some(handle) = &published.handle {
-                metadata.insert("handle".to_owned(), json!(handle));
-            }
-            metadata.insert("images".to_owned(), json!(0));
-            if let Some(rkey) = published.post_id.rsplit('/').next() {
-                metadata.insert("rkey".to_owned(), json!(rkey));
-            }
-            (
-                true,
-                "published",
-                json!(published.post_id),
-                json!(published.url),
-                Value::Null,
-                None,
-                Value::Object(metadata),
-            )
-        }
+        DestinationOutcome::Published(published) => (
+            true,
+            "published",
+            json!(published.post_id),
+            json!(published.url),
+            Value::Null,
+            None,
+            Value::Object(published.metadata.clone()),
+        ),
         DestinationOutcome::SkippedDuplicate(duplicate) => (
             true,
             "published",
             json!(duplicate.existing_post_id),
             Value::Null,
-            Value::Null,
+            duplicate
+                .detail
+                .as_ref()
+                .map_or(Value::Null, |detail| json!(detail)),
             None,
             json!({}),
         ),
@@ -775,7 +807,7 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             Value::Null,
             json!(unconfirmed.detail),
             None,
-            json!({}),
+            Value::Object(unconfirmed.metadata.clone()),
         ),
         DestinationOutcome::Failed(failed) => (
             false,
@@ -783,7 +815,12 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             Value::Null,
             Value::Null,
             json!(failed.detail),
-            Some(failed.class.as_str() == "retryable"),
+            // `asdict(UploadResult)` always carries `retryable`; its VALUE is
+            // `null` when the uploader declared nothing, which is what the
+            // shipped document serves for a quota 403 or a missing credential.
+            failed
+                .declared_retryable
+                .then(|| failed.class.as_str() == "retryable"),
             failed.metadata.clone(),
         ),
     };
@@ -1058,6 +1095,7 @@ mod tests {
             detail: "BLUESKY_RATE_LIMITED: throttled".to_owned(),
             attempts: 1,
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         });
         assert_eq!(failure_exit_code(&outcome), Some(4));
     }
@@ -1070,6 +1108,7 @@ mod tests {
             detail: "BLUESKY_AUTH_FAILED: credentials rejected".to_owned(),
             attempts: 1,
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         });
         assert_eq!(failure_exit_code(&outcome), Some(3));
     }
@@ -1082,6 +1121,7 @@ mod tests {
             detail: "InvalidRequest".to_owned(),
             attempts: 1,
             metadata: serde_json::Value::Null,
+            declared_retryable: true,
         });
         assert_eq!(failure_exit_code(&outcome), Some(1));
     }
@@ -1096,6 +1136,7 @@ mod tests {
                 evidence: xpst_pipeline::outcome::PublishEvidence::Provider,
                 cid: Some("bafyrecord".to_owned()),
                 handle: Some("xpst-fake.example".to_owned()),
+                metadata: serde_json::Map::new(),
             }),
         );
         assert_eq!(entry["post_id"], json!("at://did/app.bsky.feed.post/abc"));
