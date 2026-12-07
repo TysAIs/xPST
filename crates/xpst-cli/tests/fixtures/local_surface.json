@@ -24481,7 +24481,8 @@
         "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
         "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
         "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n"
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "stdout",
       "exit_code": 1,
@@ -24507,17 +24508,20 @@
         "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
         "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
         "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n"
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "text",
       "exit_code": 1,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
         "NO_COLOR": "1",
         "TERM": "dumb"
       },
       "executable": [
-        "bin/ffprobe"
+        "bin/ffprobe",
+        "bin/ffmpeg"
       ],
       "tty": true,
       "allow_nonzero": true,
