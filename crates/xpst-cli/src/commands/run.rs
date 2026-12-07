@@ -255,6 +255,15 @@ pub fn run(
         exit_code = exit::GENERAL;
     }
 
+    // The cycle stamp: the shipped `check_and_post` ends with
+    // `state.update_last_check_time()` + `save()`, so a cycle that fetched and
+    // failed every upload still records that it ran. `xpst status` renders this
+    // as `last_check`; leaving it null made the two engines disagree about
+    // whether the engine had ever run.
+    if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
+        let _ = manager.update_last_check_time();
+    }
+
     // The shipped status vocabulary: `no_new_videos` (nothing was attempted
     // because there was nothing to do), `offline_no_network` (the same, with the
     // probe's own reason), `ok` (the batch ran) and `source_failed` (a source

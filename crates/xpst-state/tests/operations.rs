@@ -309,8 +309,8 @@ fn a_failure_is_recorded_but_never_becomes_a_post() {
         .unwrap();
     let video = &manager.state().posted_videos["vid-1"];
     assert!(video.posted_to.is_empty());
-    assert_eq!(video.errors["tiktok"].count, 2, "failures accumulate");
-    assert_eq!(video.failed_attempts["tiktok"].count, 2);
+    assert_eq!(video.errors["tiktok"].count, Some(2), "failures accumulate");
+    assert_eq!(video.failed_attempts["tiktok"].count, Some(2));
     assert!(!manager.is_posted("vid-1", "tiktok").unwrap());
     assert_eq!(
         manager.state().health.platforms["tiktok"].last_error(),

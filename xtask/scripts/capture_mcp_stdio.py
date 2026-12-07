@@ -1741,10 +1741,28 @@ def run_scenario(python: str, scenario: dict) -> dict:
     for name, body in scenario.get("seed", {}).items():
         target = profile / name
         target.parent.mkdir(parents=True, exist_ok=True)
+        # A scenario that seeds `state.json` REPLACES the shared document
+        # instead of being overwritten by it. The shared `STATE` is written
+        # above (every scenario needs *a* state), so a scenario-specific one
+        # has to win — otherwise the `batch` scenario's three failure records
+        # were silently replaced by the shared two, and `xpst_failures_retry`
+        # answered `VIDEO_NOT_FOUND` for a record the fixture declared.
+        if name == "state.json":
+            continue
         target.write_text(
             body.replace("<PROFILE>", str(profile)).replace(
                 "<DEAD_ENDPOINT>", DEAD_ENDPOINT
             ),
+            encoding="utf-8",
+        )
+    # The scenario's own `state.json`, when it declares one (see the skip
+    # above): written after the shared document so it is the one both engines
+    # read.
+    if "state.json" in scenario.get("seed", {}):
+        (profile / "state.json").write_text(
+            scenario["seed"]["state.json"]
+            .replace("<PROFILE>", str(profile))
+            .replace("<DEAD_ENDPOINT>", DEAD_ENDPOINT),
             encoding="utf-8",
         )
     # The encrypted store the `writers` scenario disconnects from, written

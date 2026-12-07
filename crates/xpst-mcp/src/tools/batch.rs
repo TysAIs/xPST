@@ -164,6 +164,15 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         .map(xpst_publish::candidates::batch_result)
         .collect();
     let batch = batch_outcome(&batch_rows);
+
+    // The cycle stamp: the shipped handler calls `engine.check_and_post`, whose
+    // last act is `state.update_last_check_time()` + `save()`, so a cycle that
+    // failed every upload still records that it ran. `xpst_status` renders it
+    // as `last_check`.
+    if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
+        let _ = manager.update_last_check_time();
+    }
+
     let uploads = results
         .iter()
         .filter_map(|document| document.get("results").and_then(Value::as_object))
@@ -349,9 +358,18 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
     let config_dir = ctx.paths.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
 
+    // The record as the shipped `StateManager.get_video` returns it: the RAW
+    // `posted_videos[video_id]` document, so the plan's `failure` block is
+    // whatever the file holds rather than a re-serialised typed record. Read
+    // through the tolerant loader `status` uses — the typed `StateManager`
+    // round-trip ADDS `timestamp: ""`/`count: 0` to a seeded `{"error": "boom"}`.
     let state = xpst_state::status::effective_state(&config_dir);
+    let record = state
+        .get("posted_videos")
+        .and_then(|videos| videos.get(&video_id))
+        .cloned();
     let downloads = download_dir(&view, &env);
-    let plan = plan_failure_retry(&state, &downloads, &video_id, &platform);
+    let plan = plan_failure_retry(record.as_ref(), &downloads, &video_id, &platform);
 
     if dry_run || !plan.ok() {
         let payload = plan.to_payload(dry_run, false, false, None, None, None);

@@ -105,6 +105,20 @@ impl StateManager {
         self.file.update(|state| mutate(&mut state.health))
     }
 
+    /// `StateManager.update_last_check_time()`.
+    ///
+    /// The shipped `check_and_post` stamps this at the END of every cycle that
+    /// got as far as fetching — including a cycle where every upload failed —
+    /// and `xpst status` renders it as `last_check`. Without it a Rust `run`
+    /// left `last_check: null` where the shipped engine recorded the cycle, so
+    /// the two engines disagreed about whether the engine had ever run.
+    pub fn update_last_check_time(&mut self) -> Result<(), StateError> {
+        let now = utc_now_iso();
+        self.update_health(|health| {
+            health.last_check = Some(now);
+        })
+    }
+
     /// `StateManager.clear_dead_letter_queue(video_id)` for one record.
     ///
     /// A successful retry clears the record's `errors` (and the legacy
@@ -230,13 +244,13 @@ impl StateManager {
             let count = video
                 .errors
                 .get(platform)
-                .map(|entry| entry.count)
+                .and_then(|entry| entry.count)
                 .unwrap_or(0)
                 + 1;
             let record = FailureRecord {
-                error: error.to_string(),
-                timestamp: now.clone(),
-                count,
+                error: Some(error.to_string()),
+                timestamp: Some(now.clone()),
+                count: Some(count),
                 extra: BTreeMap::new(),
             };
             video.errors.insert(platform.to_string(), record.clone());
@@ -369,6 +383,26 @@ impl StateManager {
     }
 
     // ── Queries ────────────────────────────────────────────────────────────
+
+    /// `StateManager.get_video(video_id)` — the record as the shipped engine
+    /// hands it to `plan_failure_retry`.
+    ///
+    /// The shipped `get_video` returns the raw `posted_videos[video_id]` dict,
+    /// so a retry plan's `failure` document is whatever the file holds: a
+    /// seeded `{"error": "boom"}` stays exactly that, and a record written by
+    /// `record_failure` carries `error`/`timestamp`/`count`. Re-serialising the
+    /// typed `VideoRecord` instead would ADD the fields the file never had
+    /// (`timestamp: ""`, `count: 0`), which is a different document for the
+    /// same fact — measured: the `batch` MCP scenario's `xpst_failures_retry`
+    /// body drifted on `tiktok:333`.
+    ///
+    /// `None` when the record is absent, exactly as `dict.get` answers.
+    pub fn get_video(&mut self, video_id: &str) -> Result<Option<Value>, StateError> {
+        let state = self.file.refresh()?;
+        Ok(state
+            .video(video_id)
+            .and_then(|video| serde_json::to_value(video).ok()))
+    }
 
     /// Is this video published on `platform`, with the post still live?
     ///
@@ -513,9 +547,12 @@ mod tests {
             .unwrap();
         let video = &manager.state().posted_videos["vid-1"];
         assert!(video.posted_to.is_empty(), "a failure is not a post");
-        assert_eq!(video.errors["tiktok"].error, "rate limited");
-        assert_eq!(video.errors["tiktok"].count, 1);
-        assert_eq!(video.failed_attempts["tiktok"].count, 1);
+        assert_eq!(
+            video.errors["tiktok"].error.as_deref(),
+            Some("rate limited")
+        );
+        assert_eq!(video.errors["tiktok"].count, Some(1));
+        assert_eq!(video.failed_attempts["tiktok"].count, Some(1));
         assert_eq!(manager.state().health.platforms["tiktok"].failures, 1);
         assert_eq!(manager.state().health.platforms["tiktok"].status, "error");
         let _ = std::fs::remove_dir_all(&dir);

@@ -201,6 +201,14 @@ pub fn run(
             }
         }
 
+        // `update_last_check_time` + `save`: the shipped `Scheduler._run_check`
+        // stamps the cycle's clock after `check_and_post` returns, so a cycle
+        // that failed every upload still records that it ran. `xpst status`
+        // renders it as `last_check`.
+        if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
+            let _ = manager.update_last_check_time();
+        }
+
         // `update_last_wake_check` + `save`: the catch-up heuristic's clock.
         let _ = record_wake_check(&config_dir);
 

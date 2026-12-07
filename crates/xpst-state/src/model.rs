@@ -211,14 +211,22 @@ impl PostEntry {
 }
 
 /// One `errors` / `failed_attempts` entry.
+///
+/// **The three known fields are `Option` and skipped when absent.** The shipped
+/// engine mutates the raw dict, so a record it never wrote keeps whatever keys
+/// the file had — a seeded `{"error": "boom"}` stays exactly that. A typed
+/// `String`/`u64` with `#[serde(default)]` re-serialises as
+/// `{"error": "boom", "timestamp": "", "count": 0}`, which is a different
+/// document for the same fact: the `batch` MCP scenario's `xpst_failures_retry`
+/// body compares the plan's `failure` block byte for byte and caught it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FailureRecord {
-    #[serde(default)]
-    pub error: String,
-    #[serde(default)]
-    pub timestamp: String,
-    #[serde(default)]
-    pub count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
