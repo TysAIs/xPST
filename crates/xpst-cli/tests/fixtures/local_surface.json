@@ -24179,12 +24179,19 @@
         "--json"
       ],
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "stdout",
       "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
       "mask": [
         "network.detail"
+      ],
+      "executable": [
+        "bin/ffmpeg"
       ],
       "network_probe": true,
       "stdout": "{\"status\": \"no_new_videos\", \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"results\": []}",

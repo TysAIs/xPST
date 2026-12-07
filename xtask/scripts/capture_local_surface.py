@@ -5097,7 +5097,12 @@ SCENARIOS = [
         "name": "run_no_new_videos",
         "batch_clock": True,
         "argv": ["run", "--json"],
-        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "network_probe": True,
         "mask": ["network.detail"],
         "compare": "stdout",
