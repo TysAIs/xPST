@@ -460,6 +460,10 @@ fn request_for(entry: &Value, route: &str) -> PostRequest {
         video_mode: None,
         caption_for,
         now: false,
+        // A scheduled entry fires through `post_manual`/`post_text`, which key
+        // on the file (or the text); the entry's own id is the schedule store's,
+        // not a `posted_videos` key.
+        record_id: None,
     }
 }
 

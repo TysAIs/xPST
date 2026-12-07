@@ -155,6 +155,10 @@ pub fn run(
             video_mode: None,
             caption_for: std::collections::BTreeMap::new(),
             now: false,
+            // The shipped `backfill` re-posts through `post_manual`, which keys
+            // on the file; the record it is completing already exists under the
+            // source id, so the publish must not create a second one.
+            record_id: Some(candidate.video_id.clone()),
         };
         let now = xpst_publish::now(&env);
         let account = |platform: &str| {
@@ -183,7 +187,7 @@ pub fn run(
         };
         let outcome = runtime.block_on(publish_live_with(&context, &request));
         let code = xpst_publish::report::live_exit_code(&outcome);
-        results.push(xpst_publish::report::live_cli(&outcome, code));
+        results.push(xpst_publish::report::batch_cli(&outcome, code));
         outcomes.push(outcome);
     }
 
@@ -285,15 +289,22 @@ mod tests {
     }
 
     #[test]
-    fn the_limit_applies_after_the_filter() {
+    fn the_limit_applies_before_the_filter() {
+        // `cli.py:1938` slices `list(posted_videos.items())[:limit]` FIRST and
+        // only then asks which destinations are missing, so a fully-posted
+        // record still consumes the budget.
         let state = json!({
             "posted_videos": {
-                "a": {"posted_to": {}},
+                "a": {"posted_to": {"youtube": {"id": "y"}, "x": {"id": "x"}}},
                 "b": {"posted_to": {}},
                 "c": {"posted_to": {}},
             }
         });
+        // The first record is complete, so `--limit 1` selects nothing at all.
+        assert!(candidates(&state, &["youtube".to_string()], 1).is_empty());
+        // `--limit 2` reaches `b` and stops there.
         let found = candidates(&state, &["youtube".to_string()], 2);
-        assert_eq!(found.len(), 2);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].video_id, "b");
     }
 }

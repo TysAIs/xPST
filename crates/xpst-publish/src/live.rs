@@ -411,7 +411,13 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
 
     // ── 5. The pipeline's plan and confirm ─────────────────────────────────
     let content_hash = content_identity(request, &route);
-    let video_id = video_id_for(request, &route);
+    // The record key: the caller's own id when it has one (a batch command keys
+    // on the SOURCE's `video_id`, which is what `filter_new` asks about), else
+    // the manual-post rule.
+    let video_id = request
+        .record_id
+        .clone()
+        .unwrap_or_else(|| video_id_for(request, &route));
     let measurements: Vec<MediaMeasurement> = request
         .media_paths
         .iter()
@@ -592,6 +598,26 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         // BEFORE the uploader runs, so a destination whose uploader then failed
         // still carries it.
         let captions = attempted_captions(&confirmed, &report, &composition.detected_content_type);
+        // …and it records the FAILURE too (`mark_video_failed`), so the record
+        // exists for an attempt that never published. Without this write a run
+        // that failed every destination left no `state.json`, and `failures
+        // retry` answered `VIDEO_NOT_FOUND` for the failure the engine had just
+        // reported.
+        let mut state_write_error = None;
+        match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash) {
+            Ok(mut sink) => {
+                for entry in report.entries() {
+                    let detail = match &entry.outcome {
+                        Some(DestinationOutcome::Failed(failed)) => failed.detail.as_str(),
+                        _ => continue,
+                    };
+                    if let Err(error) = sink.record_failure(&entry.platform, detail) {
+                        state_write_error = Some(error.to_string());
+                    }
+                }
+            }
+            Err(error) => state_write_error = Some(error.to_string()),
+        }
         return LiveOutcome::Published {
             composition: Box::new(composition),
             report: Box::new(report),
@@ -601,7 +627,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
             caption: request.body.clone(),
             captions,
             rate_limits: Vec::new(),
-            cooldown_write_error: None,
+            cooldown_write_error: state_write_error,
             now_ms: context.now_ms,
         };
     }

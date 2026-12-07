@@ -37,6 +37,7 @@
 
 pub mod batch;
 pub mod bluesky;
+pub mod candidates;
 pub mod compose;
 pub mod defer;
 pub mod dry_run;

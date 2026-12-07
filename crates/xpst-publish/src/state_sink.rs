@@ -78,6 +78,21 @@ impl StateDocumentSink {
         &self.manager
     }
 
+    /// Record one destination's failure directly.
+    ///
+    /// The pipeline's sink path settles a destination and then records it; the
+    /// credential-failure branch never reaches the pipeline (there is no
+    /// adapter to run), so it records the same fact here. The shipped engine
+    /// does exactly this: its uploader raises, `upload_to_platform` catches it
+    /// and calls `mark_video_failed`, so the record exists for a failed attempt
+    /// and `failures retry` can find it. Without this write a run that failed
+    /// every destination left no `state.json` at all.
+    pub fn record_failure(&mut self, platform: &str, detail: &str) -> Result<(), StateWriteError> {
+        self.manager
+            .record_failure(&self.video_id, platform, detail)
+            .map_err(|error| StateWriteError::new(format!("state.json: {error}")))
+    }
+
     /// Write one destination's standing outcome into `state.json`.
     fn apply(&mut self, record: &DestinationRecord) -> Result<(), StateWriteError> {
         let platform = record.platform().to_owned();

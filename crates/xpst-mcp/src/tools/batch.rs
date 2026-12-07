@@ -124,25 +124,46 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         }));
     }
 
-    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
+    let downloads = download_dir(&view, &env);
+    let owner = format!("xpst-mcp:{}", std::process::id());
+    let batch = xpst_publish::candidates::BatchContext {
+        runtime: None,
+        view: &view,
+        config_dir: &config_dir,
+        env: &env,
+        host: &host,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::MCP,
+    };
     for video in &new_videos {
-        let request = request_for(video, &targets);
-        outcomes.push(publish(&view, &config_dir, &env, &host, &request));
+        // The download is the source's own step (a yt-dlp listing carries no
+        // media path); a download that fails is a per-candidate failure, so the
+        // tool reports it instead of publishing the item URL.
+        batch_runs.push(xpst_publish::candidates::publish_candidate(
+            &batch, &service, video, &targets, &downloads,
+        ));
     }
 
-    let results: Vec<Value> = outcomes
+    let results: Vec<Value> = batch_runs
         .iter()
-        .enumerate()
-        .map(|(index, outcome)| {
-            let mut document = xpst_publish::report::live_mcp(outcome);
-            document["video_id"] = json!(new_videos
-                .get(index)
-                .map(|video| video.video_id.clone())
-                .unwrap_or_default());
+        .map(|run| {
+            let mut document = match &run.outcome {
+                Some(outcome) => xpst_publish::report::batch_mcp(outcome),
+                // A candidate that never reached a provider: the shipped engine
+                // returns an empty `CrossPostResult`, which serialises to no
+                // platform rows at all.
+                None => json!({"video_id": run.video_id, "caption": run.caption, "results": {}, "all_success": false, "partial_success": false, "quota_blocked": {}}),
+            };
+            document["video_id"] = json!(run.video_id);
             document
         })
         .collect();
-    let batch = batch_outcome(&batch_results(&outcomes));
+    let batch_rows: Vec<BatchResult> = batch_runs
+        .iter()
+        .map(xpst_publish::candidates::batch_result)
+        .collect();
+    let batch = batch_outcome(&batch_rows);
     let uploads = results
         .iter()
         .filter_map(|document| document.get("results").and_then(Value::as_object))
@@ -235,7 +256,17 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     let candidates = candidates(&state, &targets, max_count);
     let downloads = download_dir(&view, &env);
 
-    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
+    let owner = format!("xpst-mcp:{}", std::process::id());
+    let batch = xpst_publish::candidates::BatchContext {
+        runtime: None,
+        view: &view,
+        config_dir: &config_dir,
+        env: &env,
+        host: &host,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::MCP,
+    };
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
@@ -251,23 +282,37 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
             video_mode: None,
             caption_for: std::collections::BTreeMap::new(),
             now: false,
+            // The shipped `backfill` re-posts through `post_manual`, which keys
+            // on the file; the record it is completing already exists under the
+            // source id, so the publish must not create a second one.
+            record_id: Some(candidate.video_id.clone()),
         };
-        outcomes.push(publish(&view, &config_dir, &env, &host, &request));
+        let outcome = xpst_publish::candidates::publish_request(&batch, &request);
+        batch_runs.push(xpst_publish::candidates::CandidateRun {
+            video_id: candidate.video_id.clone(),
+            caption: candidate.caption.clone(),
+            media_path: Some(video_path.display().to_string()),
+            download_error: None,
+            outcome: Some(outcome),
+        });
     }
 
-    let results: Vec<Value> = outcomes
+    let results: Vec<Value> = batch_runs
         .iter()
-        .enumerate()
-        .map(|(index, outcome)| {
-            let mut document = xpst_publish::report::live_mcp(outcome);
-            document["video_id"] = json!(candidates
-                .get(index)
-                .map(|candidate| candidate.video_id.clone())
-                .unwrap_or_default());
+        .map(|run| {
+            let mut document = match &run.outcome {
+                Some(outcome) => xpst_publish::report::batch_mcp(outcome),
+                None => json!({"video_id": run.video_id, "caption": run.caption, "results": {}, "all_success": false, "partial_success": false, "quota_blocked": {}}),
+            };
+            document["video_id"] = json!(run.video_id);
             document
         })
         .collect();
-    let batch = batch_outcome(&batch_results(&outcomes));
+    let batch_rows: Vec<BatchResult> = batch_runs
+        .iter()
+        .map(xpst_publish::candidates::batch_result)
+        .collect();
+    let batch = batch_outcome(&batch_rows);
     let successful = results
         .iter()
         .filter(|document| document.get("all_success").and_then(Value::as_bool) == Some(true))
@@ -338,6 +383,10 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         video_mode: None,
         caption_for: std::collections::BTreeMap::new(),
         now: false,
+        // The shipped `execute_failure_retry` re-posts through `post_manual`,
+        // which keys on the file; the record being retried already exists under
+        // the source id.
+        record_id: Some(plan.video_id.clone()),
     };
     let outcome = publish(&view, &config_dir, &env, &host, &request);
     let document = xpst_publish::report::live_mcp(&outcome);
@@ -376,23 +425,17 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
 }
 
 /// The `PostRequest` one fetched video becomes.
+///
+/// Kept as a thin wrapper over the shared helper so the record id (the source's
+/// own `video_id`) is the same one the CLI's `run` uses.
+#[allow(dead_code)]
 fn request_for(video: &xpst_source::service::VideoMetadata, targets: &[String]) -> PostRequest {
     let media = video
         .media_paths
         .first()
         .cloned()
         .unwrap_or_else(|| video.url.clone());
-    PostRequest {
-        media_paths: vec![media],
-        body: video.caption.clone(),
-        content_type: Some(video.content_type.clone()),
-        platforms: Some(targets.to_vec()),
-        all_connected: false,
-        visibility: None,
-        video_mode: None,
-        caption_for: std::collections::BTreeMap::new(),
-        now: false,
-    }
+    xpst_publish::candidates::request_for(video, &media, targets)
 }
 
 /// Drive one publish from the synchronous handler.
@@ -442,6 +485,7 @@ fn publish(
 }
 
 /// The batch rule's view of the outcomes.
+#[allow(dead_code)]
 fn batch_results(outcomes: &[LiveOutcome]) -> Vec<BatchResult> {
     outcomes
         .iter()

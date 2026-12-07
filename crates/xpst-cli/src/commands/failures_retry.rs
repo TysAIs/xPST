@@ -155,6 +155,10 @@ fn execute(
         video_mode: None,
         caption_for: std::collections::BTreeMap::new(),
         now: false,
+        // The shipped `execute_failure_retry` re-posts through `post_manual`,
+        // which keys on the file; the record being retried already exists under
+        // the source id.
+        record_id: Some(plan.video_id.clone()),
     };
     let now = xpst_publish::now(env);
     let account = |platform: &str| {
