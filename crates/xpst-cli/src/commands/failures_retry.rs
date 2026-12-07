@@ -66,9 +66,22 @@ pub fn run(
 
     // Resolve the target BEFORE constructing anything: a retry that is going to
     // be refused must not run crash recovery or rotate a state file.
+    // The record as the shipped `StateManager.get_video` returns it: the RAW
+    // `posted_videos[video_id]` document, so the plan's `failure` block is
+    // whatever the file holds rather than a re-serialised typed record.
+    //
+    // Read through the tolerant loader `status` uses, NOT through the typed
+    // `StateManager`: the manager deserialises into `VideoRecord` and
+    // re-serialises it, which ADDS the fields the file never had
+    // (`timestamp: ""`, `count: 0`) to a seeded `{"error": "boom"}`. The
+    // `batch` MCP scenario's `xpst_failures_retry` body caught exactly that.
     let state = xpst_state::status::effective_state(&config_dir);
+    let record = state
+        .get("posted_videos")
+        .and_then(|videos| videos.get(&video_id))
+        .cloned();
     let downloads = download_dir(&view, &env);
-    let plan = plan_failure_retry(&state, &downloads, &video_id, &platform);
+    let plan = plan_failure_retry(record.as_ref(), &downloads, &video_id, &platform);
 
     let payload = if plan.ok() {
         if json_mode {
@@ -242,26 +255,19 @@ fn clear_dead_letter(config_dir: &Path, video_id: &str) -> Result<(), xpst_state
 mod tests {
     use super::*;
 
-    fn state_with(video_id: &str, platform: &str) -> Value {
+    /// The RAW `posted_videos[video_id]` record, which is what the shipped
+    /// `StateManager.get_video` hands the planner.
+    fn record_with(platform: &str) -> Value {
         json!({
-            "posted_videos": {
-                video_id: {
-                    "caption": "the caption",
-                    "posted_to": {},
-                    "errors": {platform: {"error": "boom", "timestamp": "t", "count": 1}},
-                }
-            }
+            "caption": "the caption",
+            "posted_to": {},
+            "errors": {platform: {"error": "boom", "timestamp": "t", "count": 1}},
         })
     }
 
     #[test]
     fn an_unknown_video_is_refused_with_its_own_code() {
-        let plan = plan_failure_retry(
-            &json!({"posted_videos": {}}),
-            Path::new("/nonexistent"),
-            "x",
-            "youtube",
-        );
+        let plan = plan_failure_retry(None, Path::new("/nonexistent"), "x", "youtube");
         assert_eq!(plan.error_code.as_deref(), Some(RETRY_VIDEO_NOT_FOUND));
         assert_eq!(plan.error_message.as_deref(), Some("Unknown video id: x"));
         assert!(!plan.ok());
@@ -269,8 +275,8 @@ mod tests {
 
     #[test]
     fn a_record_without_that_failure_is_refused() {
-        let state = state_with("clip", "youtube");
-        let plan = plan_failure_retry(&state, Path::new("/nonexistent"), "clip", "x");
+        let record = record_with("youtube");
+        let plan = plan_failure_retry(Some(&record), Path::new("/nonexistent"), "clip", "x");
         assert_eq!(plan.error_code.as_deref(), Some(RETRY_NO_RECORDED_FAILURE));
         assert_eq!(
             plan.error_message.as_deref(),
@@ -283,8 +289,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xpst-retry-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
-        let state = state_with("clip", "youtube");
-        let plan = plan_failure_retry(&state, &dir, "clip", "youtube");
+        let record = record_with("youtube");
+        let plan = plan_failure_retry(Some(&record), &dir, "clip", "youtube");
         assert_eq!(plan.error_code.as_deref(), Some(RETRY_NO_LOCAL_FILE));
         assert!(plan
             .error_message
@@ -299,8 +305,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("tiktok-123.mp4"), b"x").expect("media");
-        let state = state_with("tiktok:123", "youtube");
-        let plan = plan_failure_retry(&state, &dir, "tiktok:123", "youtube");
+        let record = record_with("youtube");
+        let plan = plan_failure_retry(Some(&record), &dir, "tiktok:123", "youtube");
         assert!(plan.ok(), "{:?}", plan.error_code);
         assert_eq!(
             plan.media_path
@@ -319,8 +325,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::write(dir.join("clip.txt"), b"x").expect("text");
-        let state = state_with("clip", "youtube");
-        let plan = plan_failure_retry(&state, &dir, "clip", "youtube");
+        let record = record_with("youtube");
+        let plan = plan_failure_retry(Some(&record), &dir, "clip", "youtube");
         assert_eq!(plan.error_code.as_deref(), Some(RETRY_NO_LOCAL_FILE));
         let _ = std::fs::remove_dir_all(&dir);
     }

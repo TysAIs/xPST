@@ -364,9 +364,15 @@ fn a_failed_attempt_is_recorded_in_state_json() {
         "the failure carries the uploader's own sentence: {record}"
     );
 
-    // The retry plan now resolves — the whole point of the record.
-    let plan =
-        xpst_publish::batch::plan_failure_retry(&state, &dir.join("downloads"), "111", "youtube");
+    // The retry plan now resolves — the whole point of the record. The planner
+    // takes the RAW record, exactly as the shipped `StateManager.get_video`
+    // hands it over.
+    let plan = xpst_publish::batch::plan_failure_retry(
+        Some(record),
+        &dir.join("downloads"),
+        "111",
+        "youtube",
+    );
     assert!(
         plan.ok(),
         "the recorded failure is retryable: {:?} {:?}",

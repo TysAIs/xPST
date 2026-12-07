@@ -667,16 +667,21 @@ impl RetryPlan {
 ///
 /// Side-effect free: the verdict is what the executing path will act on, so a
 /// retry that is going to be refused never constructs an engine.
+///
+/// **`video` is the RAW record**, not a re-serialised one. The shipped
+/// `StateManager.get_video` returns `posted_videos[video_id]` verbatim, so the
+/// plan's `failure` document is whatever the file holds — a seeded
+/// `{"error": "boom"}` stays exactly that. Handing this function a typed
+/// `VideoRecord` round-trip instead ADDS the fields the file never had
+/// (`timestamp: ""`, `count: 0`), which is a different document for the same
+/// fact; the `batch` MCP scenario's `xpst_failures_retry` body caught it.
 #[must_use]
 pub fn plan_failure_retry(
-    state: &Value,
+    video: Option<&Value>,
     download_dir: &std::path::Path,
     video_id: &str,
     platform: &str,
 ) -> RetryPlan {
-    let video = state
-        .get("posted_videos")
-        .and_then(|videos| videos.get(video_id));
     let Some(video) = video else {
         return RetryPlan {
             video_id: video_id.to_string(),

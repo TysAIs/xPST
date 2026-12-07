@@ -204,10 +204,22 @@ fn migrate_legacy_posted_video_ids(state: &mut Map<String, Value>) {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let videos = state
-        .entry("posted_videos".to_string())
-        .or_insert_with(|| json!({}));
-    let Some(videos) = videos.as_object_mut() else {
+    // Python's `_migrate_state` writes `state["posted_videos"][video_id] = {...}`
+    // for every id the legacy list names, so a record that exists only in
+    // `posted_video_ids` arrives with the full seven-key shape. The Rust port
+    // built a fresh map and dropped the records already in `posted_videos` — a
+    // v1 document that carried both keys lost them, and `failures retry` then
+    // answered `VIDEO_NOT_FOUND` for a record the shipped engine still had.
+    //
+    // The map is edited IN PLACE rather than cloned first: a clone would carry
+    // the typed `VideoRecord` round-trip's added fields (`timestamp: ""`,
+    // `count: 0`) into every record the migration did not touch, which is a
+    // different document for the same fact — the `batch` MCP scenario's
+    // `xpst_failures_retry` body caught exactly that.
+    let Some(videos) = state
+        .get_mut("posted_videos")
+        .and_then(Value::as_object_mut)
+    else {
         return;
     };
     for video_id in video_ids.iter().filter_map(Value::as_str) {
@@ -240,9 +252,22 @@ fn migrate_legacy_posted_video_ids(state: &mut Map<String, Value>) {
 }
 
 fn migrate_legacy_cross_posted(state: &mut Map<String, Value>) {
-    let Some(cross_posted) = state.get("cross_posted").and_then(Value::as_object) else {
+    let Some(cross_posted) = state
+        .get("cross_posted")
+        .and_then(Value::as_object)
+        .cloned()
+    else {
         return;
     };
+    // Python's guard is `not state.get("posted_videos")` — an EMPTY dict is
+    // falsy, so a document whose `posted_videos` is `{}` still migrates. A
+    // `is_some_and(!is_empty)` guard reads the same for a populated map and
+    // differs for an empty one, which is exactly the v1 shape.
+    //
+    // A POPULATED map is the other half: Python's `_migrate_state` runs
+    // `posted_video_ids` first and then skips this block, so a v1 document that
+    // carries both keys keeps the records it already had. The Rust port merged
+    // `cross_posted` over them, which rewrote a record's `errors` away.
     let already_migrated = state
         .get("posted_videos")
         .and_then(Value::as_object)
@@ -250,8 +275,23 @@ fn migrate_legacy_cross_posted(state: &mut Map<String, Value>) {
     if already_migrated {
         return;
     }
-    let mut migrated = Map::new();
-    for (composite_key, platforms) in cross_posted {
+    // Python's `_migrate_state` writes `state["posted_videos"][video_id] = {...}`
+    // for every composite key, so a record that exists only in `cross_posted`
+    // arrives with the full seven-key shape. The Rust port built a fresh map and
+    // dropped the records already in `posted_videos` — a v1 document that
+    // carried both keys lost them, and `failures retry` then answered
+    // `VIDEO_NOT_FOUND` for a record the shipped engine still had.
+    //
+    // The map is edited in place rather than cloned first: a clone would carry
+    // the typed `VideoRecord` round-trip's added fields (`timestamp: ""`,
+    // `count: 0`) into every record the migration did not touch.
+    let Some(videos) = state
+        .get_mut("posted_videos")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for (composite_key, platforms) in &cross_posted {
         let (source_platform, video_id) = match composite_key.split_once(':') {
             Some((source, id)) => (source.to_string(), id.to_string()),
             None => ("unknown".to_string(), composite_key.clone()),
@@ -272,7 +312,7 @@ fn migrate_legacy_cross_posted(state: &mut Map<String, Value>) {
                 );
             }
         }
-        migrated.insert(
+        videos.insert(
             video_id,
             json!({
                 "source_url": "",
@@ -285,7 +325,6 @@ fn migrate_legacy_cross_posted(state: &mut Map<String, Value>) {
             }),
         );
     }
-    state.insert("posted_videos".to_string(), Value::Object(migrated));
     // Python keeps the legacy `cross_posted` map in the document; deleting it
     // would make the written file differ from the shipped engine's.
 }
