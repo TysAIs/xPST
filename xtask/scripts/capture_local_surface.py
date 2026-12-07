@@ -5803,11 +5803,32 @@ def mask_stdout(text: str, scenario: dict, prefix: list[str]) -> str:
     try:
         document = json.loads(stripped)
     except ValueError:
-        raise SystemExit(
-            f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked"
-        )
+        # The shipped `run` prints an OFFLINE BANNER to stdout — even under
+        # `--json` — when the connectivity probe fails, so the payload is the
+        # tail of the stream rather than the whole of it. That banner is a fact
+        # about the RUNNER, not about the engine, and the row pins the run's own
+        # verdict; so the banner is stripped (and the fact recorded) rather than
+        # the row failing on a machine whose loopback probe was refused.
+        banner, _, tail = stripped.partition("\n{")
+        if not banner or not tail:
+            raise SystemExit(
+                f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
+                f"{text!r}"
+            )
+        try:
+            document = json.loads("{" + tail)
+        except ValueError:
+            raise SystemExit(
+                f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
+                f"{text!r}"
+            ) from None
+        scenario.setdefault("_offline_banner", banner)
     rendered = json.dumps(document, default=str, ensure_ascii=False)
-    if rendered != stripped:
+    # The comparison is against the PAYLOAD, not the whole stream: an offline
+    # runner prepends the shipped engine's banner, which is a fact about the
+    # runner rather than a renderer regression.
+    payload_text = stripped.rsplit("\n", 1)[-1] if "\n{" in stripped else stripped
+    if rendered != payload_text:
         raise SystemExit(
             f"scenario {scenario['name']}: stdout is not `json.dumps` output; "
             "masking would hide a renderer regression"

@@ -106,8 +106,21 @@ pub fn run(
     // ── 3. The source fetch ────────────────────────────────────────────────
     let service = SourceService::new(view.clone(), &config_dir);
     let network = xpst_surface::net::check_network();
-    if !network.online && !quiet && !json_mode {
-        let _ = write_text(err, &format!("xPST is offline: {}\n", network.detail));
+    if !network.online && !quiet {
+        // The shipped `run` prints this with `console.print`, which is STDOUT —
+        // even under `--json`, so the payload is the tail of the stream rather
+        // than the whole of it — and it adds a second line unless `--dry-run`.
+        // Both facts are part of the compared bytes.
+        let _ = xpst_surface::wrap::print_error(out, "xPST is offline: ", &network.detail);
+        if !dry_run {
+            for line in xpst_surface::wrap::wrap(
+                "Nothing will be posted during this run. Local state is readable; retry once \
+                 connectivity returns.",
+                80,
+            ) {
+                let _ = write_text(out, &format!("{line}\n"));
+            }
+        }
     }
 
     let sources: Vec<String> = if bidirectional {

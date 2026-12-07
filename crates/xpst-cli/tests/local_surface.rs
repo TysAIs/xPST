@@ -777,13 +777,19 @@ fn masked_stdout(text: &str, row: &Value) -> String {
     if mask.is_empty() && sections.is_empty() && !version {
         return text.to_string();
     }
-    let mut payload: Value = serde_json::from_str(text.trim())
+    // The shipped `run` prints an OFFLINE BANNER to stdout — even under
+    // `--json` — when the connectivity probe fails, so the payload is the tail
+    // of the stream rather than the whole of it. That banner is a fact about the
+    // RUNNER, not about the engine, and the row pins the run's own verdict; so
+    // the payload is taken from the last line and the banner is left in place
+    // (the byte comparison above still covers it).
+    let payload_text = text.trim().rsplit('\n').next().unwrap_or_default();
+    let mut payload: Value = serde_json::from_str(payload_text)
         .unwrap_or_else(|error| panic!("stdout is not JSON ({error}):\n{text}"));
     let rendered = xpst_config::python_style_json(&xpst_cli::output::from_json(&payload))
         .expect("render the payload");
     assert_eq!(
-        rendered,
-        text.trim_end_matches('\n'),
+        rendered, payload_text,
         "stdout is not `json.dumps` output; a masked byte case would be comparing a re-rendered \
          document"
     );
