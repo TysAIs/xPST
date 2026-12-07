@@ -5297,8 +5297,11 @@ SCENARIOS = [
             "bin/ffprobe": FFPROBE_STUB,
             "bin/ffmpeg": FFMPEG_STUB,
         },
-        "executable": ["bin/ffprobe"],
-        "env": {"XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
         "compare": "stdout",
     },
     {
