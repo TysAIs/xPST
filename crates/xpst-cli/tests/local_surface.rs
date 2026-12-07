@@ -834,6 +834,18 @@ fn masked_stdout(text: &str, row: &Value) -> String {
 fn network_probe_env(env: &mut Vec<(String, String)>) -> std::net::TcpListener {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback listener");
     let port = listener.local_addr().expect("listener address").port();
+    // The listener must ACCEPT for the whole run, not merely be bound: the
+    // shipped engine prints an offline banner to STDOUT (even under `--json`)
+    // when the probe fails, so an offline runner makes the payload unparseable.
+    // A background thread accepts and closes, so a connect always succeeds.
+    let accepting = listener.try_clone().expect("clone listener");
+    std::thread::spawn(move || {
+        for stream in accepting.incoming() {
+            if stream.is_err() {
+                return;
+            }
+        }
+    });
     env.push((
         "XPST_NETWORK_PROBE_HOST".to_string(),
         "127.0.0.1".to_string(),

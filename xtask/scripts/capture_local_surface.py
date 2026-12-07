@@ -5687,13 +5687,30 @@ def network_probe_env(env: dict[str, str]) -> "socket.socket | None":
     `check_network()` is the one environment check whose answer depends on the
     machine (and whose detail carries a measured latency). A listener makes the
     answer deterministically "online" on every runner; the detail is masked.
+
+    The listener must be ACCEPTING for the whole run, not merely bound: the
+    shipped engine prints an offline banner to STDOUT (even under `--json`) when
+    the probe fails, so an offline runner makes the payload unparseable and the
+    row cannot be masked at all. A background thread accepts and closes, so a
+    connect always succeeds and the answer is "online" everywhere.
     """
     import socket
+    import threading
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 0))
-    listener.listen(8)
+    listener.listen(64)
+
+    def accept_forever() -> None:
+        while True:
+            try:
+                connection, _ = listener.accept()
+            except OSError:
+                return
+            connection.close()
+
+    threading.Thread(target=accept_forever, daemon=True).start()
     env["XPST_NETWORK_PROBE_HOST"] = "127.0.0.1"
     env["XPST_NETWORK_PROBE_PORT"] = str(listener.getsockname()[1])
     return listener
