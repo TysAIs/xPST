@@ -5108,7 +5108,12 @@ SCENARIOS = [
         "name": "run_dry_run_no_new_videos",
         "batch_clock": True,
         "argv": ["run", "--dry-run", "--json"],
-        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "network_probe": True,
         "mask": ["network.detail"],
         "compare": "stdout",
@@ -5123,7 +5128,12 @@ SCENARIOS = [
             "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble"
         ),
         "argv": ["run", "--json"],
-        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "network_probe": True,
         "pidfile_held": True,
         "normalize_clock": True,
@@ -5150,7 +5160,12 @@ SCENARIOS = [
             "the shipped `setup_logging` RichHandler block: the Rust CLI has no logging subsystem, so it prints the refusal without the INFO/WARNING preamble"
         ),
         "argv": ["watch"],
-        "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "network_probe": True,
         "pidfile_held": True,
         "normalize_clock": True,
