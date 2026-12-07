@@ -5219,7 +5219,10 @@ SCENARIOS = [
         "seed": {
             "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
             "state.json": BACKFILL_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
         },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "compare": "stdout",
     },
     {
@@ -5230,14 +5233,22 @@ SCENARIOS = [
         "seed": {
             "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
             "state.json": BACKFILL_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
         },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "compare": "stdout",
     },
     {
         # An empty state: no candidates, `status: ok`, exit 0.
         "name": "backfill_dry_run_empty",
         "argv": ["backfill", "--dry-run", "--json"],
-        "seed": {"config.yaml": RUN_TWO_DESTINATIONS_CONFIG},
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
         "compare": "stdout",
     },
     {

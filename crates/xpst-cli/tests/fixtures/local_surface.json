@@ -24353,10 +24353,17 @@
       ],
       "seed": {
         "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
-        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "stdout",
       "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
       "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:aaa\", \"missing_platforms\": [\"x\"]}, {\"video_id\": \"tiktok:bbb\", \"missing_platforms\": [\"youtube\", \"x\"]}]}\n"
     },
     {
@@ -24372,10 +24379,17 @@
       ],
       "seed": {
         "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
-        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:aaa\": {\n      \"caption\": \"one\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:bbb\": {\n      \"caption\": \"two\",\n      \"posted_to\": {}\n    },\n    \"tiktok:ccc\": {\n      \"caption\": \"three\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y3\"\n        },\n        \"x\": {\n          \"id\": \"x3\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "stdout",
       "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
       "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:aaa\", \"missing_platforms\": [\"x\"]}]}\n"
     },
     {
@@ -24386,10 +24400,17 @@
         "--json"
       ],
       "seed": {
-        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
       },
       "compare": "stdout",
       "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
       "stdout": "{\"dry_run\": true, \"candidates\": []}\n"
     },
     {
