@@ -105,6 +105,20 @@ impl StateManager {
         self.file.update(|state| mutate(&mut state.health))
     }
 
+    /// `StateManager.update_last_check_time()`.
+    ///
+    /// The shipped `check_and_post` stamps this at the END of every cycle that
+    /// got as far as fetching — including a cycle where every upload failed —
+    /// and `xpst status` renders it as `last_check`. Without it a Rust `run`
+    /// left `last_check: null` where the shipped engine recorded the cycle, so
+    /// the two engines disagreed about whether the engine had ever run.
+    pub fn update_last_check_time(&mut self) -> Result<(), StateError> {
+        let now = utc_now_iso();
+        self.update_health(|health| {
+            health.last_check = Some(now);
+        })
+    }
+
     /// `StateManager.clear_dead_letter_queue(video_id)` for one record.
     ///
     /// A successful retry clears the record's `errors` (and the legacy
