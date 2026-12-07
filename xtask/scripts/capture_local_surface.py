@@ -5811,9 +5811,14 @@ def mask_stdout(text: str, scenario: dict, prefix: list[str]) -> str:
         # the row failing on a machine whose loopback probe was refused.
         banner, _, tail = stripped.partition("\n{")
         if not banner or not tail:
+            # Carry the exit code and stderr: an EMPTY stdout means the engine
+            # died before it printed anything, and the traceback is the only
+            # thing that says why.
             raise SystemExit(
                 f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
-                f"{text!r}"
+                f"  stdout: {text!r}\n"
+                f"  exit:   {scenario.get('_exit_code')}\n"
+                f"  stderr: {scenario.get('_stderr')!r}"
             )
         try:
             document = json.loads("{" + tail)
@@ -6059,6 +6064,8 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
                 "bytes": stat.st_size,
                 "mode": f"0o{stat.st_mode & 0o777:o}",
             }
+        scenario["_exit_code"] = proc.returncode
+        scenario["_stderr"] = stderr[-2000:]
         return {
             "exit_code": proc.returncode,
             "payload": payload,
