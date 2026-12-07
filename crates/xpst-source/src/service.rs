@@ -464,6 +464,13 @@ impl SourceService {
     /// A video is new when at least one destination has not posted it. With no
     /// destination every video vacuously looks fully posted, so the shipped
     /// engine keeps nothing and warns — reproduced here as an empty result.
+    ///
+    /// **The key is the RAW `video_id`, not the composite one.** The shipped
+    /// `filter_new` asks `state.is_video_posted(video.video_id, platform)`, and
+    /// `StateManager.mark_video_posted` keys `posted_videos` by the id the
+    /// engine passed — which for a run is the source's own id (`111`, `clip1`).
+    /// Asking under `tiktok:111` finds nothing, so every candidate looks new and
+    /// `run`/`watch` re-publish the same video on every cycle.
     #[must_use]
     pub fn filter_new(
         videos: Vec<VideoMetadata>,
@@ -476,10 +483,9 @@ impl SourceService {
         videos
             .into_iter()
             .filter(|video| {
-                let id = video.composite_id();
                 platforms
                     .iter()
-                    .any(|platform| !is_posted(state, &id, platform))
+                    .any(|platform| !is_posted(state, &video.video_id, platform))
             })
             .collect()
     }
@@ -586,10 +592,11 @@ mod tests {
 
     #[test]
     fn filter_new_keeps_a_partially_posted_video() {
+        // The shipped engine keys `posted_videos` by the RAW source id.
         let state = serde_json::json!({
             "posted_videos": {
-                "tiktok:1": {"posted_to": {"youtube": {"id": "abc"}}},
-                "tiktok:2": {"posted_to": {"youtube": {"id": "def"}, "x": {"id": "ghi"}}},
+                "1": {"posted_to": {"youtube": {"id": "abc"}}},
+                "2": {"posted_to": {"youtube": {"id": "def"}, "x": {"id": "ghi"}}},
             }
         });
         let platforms = vec!["youtube".to_string(), "x".to_string()];
@@ -603,10 +610,24 @@ mod tests {
     }
 
     #[test]
+    fn a_fully_posted_video_is_not_new() {
+        // The regression this pins: asking under `tiktok:1` finds nothing, so
+        // every candidate looked new and `run`/`watch` re-published forever.
+        let state = serde_json::json!({
+            "posted_videos": {
+                "1": {"posted_to": {"youtube": {"id": "abc"}, "x": {"id": "def"}}},
+            }
+        });
+        let platforms = vec!["youtube".to_string(), "x".to_string()];
+        let kept = SourceService::filter_new(vec![video("1", "tiktok")], &state, &platforms);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
     fn a_tombstone_is_not_a_post() {
         let state = serde_json::json!({
             "posted_videos": {
-                "tiktok:1": {"posted_to": {"youtube": {"id": "abc", "deleted": true}}},
+                "1": {"posted_to": {"youtube": {"id": "abc", "deleted": true}}},
             }
         });
         let platforms = vec!["youtube".to_string()];

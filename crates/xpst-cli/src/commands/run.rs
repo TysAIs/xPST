@@ -33,14 +33,13 @@ use std::path::PathBuf;
 use clap::ArgMatches;
 use serde_json::{json, Value};
 use xpst_config::output::{write_python_json_value, write_text};
-use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
+use xpst_publish::live::LiveOutcome;
 use xpst_publish::request::PostRequest;
 use xpst_source::service::{FetchOutcome, SourceService};
 use xpst_surface::preflight::Host;
 
 use crate::commands::config_view::{self, ConfigView};
 use crate::commands::pidfile::Pidfile;
-use crate::commands::post::build_adapter;
 use crate::{exit, flag, leaf_string, GlobalOptions};
 
 /// Run `xpst run`.
@@ -186,6 +185,19 @@ pub fn run(
     }
 
     // ── 4. The publish, once per new video ─────────────────────────────────
+    //
+    // The shipped `_run_check_and_post` announces the cycle before it fetches
+    // anything: `xPST - Checking <source> for new videos...` (or the
+    // bidirectional line), on stdout, never under `--json` or `--quiet`.
+    if !json_mode && !quiet {
+        let banner = if bidirectional {
+            "xPST - Bidirectional cross-posting check...".to_string()
+        } else {
+            format!("xPST - Checking {source} for new videos...")
+        };
+        let _ = write_text(out, &format!("{banner}\n"));
+    }
+
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -197,48 +209,49 @@ pub fn run(
         }
     };
 
+    let downloads = download_dir(&view, &env);
+    let owner = format!("xpst-cli:{}", std::process::id());
+    let batch = xpst_publish::candidates::BatchContext {
+        runtime: Some(&runtime),
+        view: &view,
+        config_dir: &config_dir,
+        env: &env,
+        host: &host,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::CLI,
+    };
     let mut results: Vec<Value> = Vec::new();
-    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
     for video in &new_videos {
-        let request = request_for(video, &targets);
-        let now = xpst_publish::now(&env);
-        let account = |platform: &str| {
-            let handle = view.python_text(platform, "username");
-            if handle.trim().is_empty() {
-                "default".to_owned()
-            } else {
-                handle
-            }
-        };
-        let owner = format!("xpst-cli:{}", std::process::id());
-        let adapters =
-            |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
-                build_adapter(&view, &config_dir, platform)
-            };
-        let context = LiveContext {
-            host: &host,
-            config_dir: &config_dir,
-            env: &env,
-            now_ms: now.as_millisecond(),
-            now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
-            account: &account,
-            owner: &owner,
-            shape: xpst_publish::compose::PlanShape::CLI,
-            adapters: &adapters,
-        };
-        let outcome = runtime.block_on(publish_live_with(&context, &request));
-        let code = xpst_publish::report::live_exit_code(&outcome);
-        results.push(xpst_publish::report::live_cli(&outcome, code));
-        outcomes.push(outcome);
+        // The download is the source's own step: a yt-dlp listing carries no
+        // media path, so publishing the item URL would fail every destination
+        // with `REMOTE_MEDIA_UNSUPPORTED`. A download that fails is a
+        // per-candidate failure, reported and counted — never a silent skip.
+        let run = xpst_publish::candidates::publish_candidate(
+            &batch, &service, video, &targets, &downloads,
+        );
+        if let Some(failure) = xpst_publish::candidates::download_failure(&run) {
+            failures.push(failure);
+        }
+        if let Some(outcome) = &run.outcome {
+            let code = xpst_publish::report::live_exit_code(outcome);
+            results.push(xpst_publish::report::batch_cli(outcome, code));
+        }
+        batch_runs.push(run);
     }
 
     // The batch verdict: nothing to do is a success, a source failure is not.
-    let batch = xpst_publish::batch::batch_outcome(&batch_results(&outcomes));
+    let batch_rows: Vec<xpst_publish::batch::BatchResult> = batch_runs
+        .iter()
+        .map(xpst_publish::candidates::batch_result)
+        .collect();
+    let batch = xpst_publish::batch::batch_outcome(&batch_rows);
     let mut exit_code = batch["exit_code"].as_i64().unwrap_or(0) as i32;
     if !failures.is_empty() && results.is_empty() {
-        // Nothing was even attempted because the source never answered: the
-        // shipped engine would have printed "No new videos to post" and exited
-        // 0, which is the false success this card exists to remove.
+        // Nothing was even attempted because the source never answered (or the
+        // download never produced a file): the shipped engine would have
+        // printed "No new videos to post" and exited 0, which is the false
+        // success this card exists to remove.
         exit_code = exit::GENERAL;
     }
 
@@ -328,26 +341,21 @@ pub fn resolve_run_targets(
 /// the download the source wrote); the caption is the source's own caption. The
 /// destination set is the run's resolved set, so a video is never published to a
 /// destination the run did not resolve.
-fn request_for(video: &xpst_source::service::VideoMetadata, targets: &[String]) -> PostRequest {
+///
+/// Kept as a thin wrapper over the shared helper so the record id (the source's
+/// own `video_id`) is the same one `watch`, `backfill` and the MCP tool use.
+#[must_use]
+pub fn request_for(video: &xpst_source::service::VideoMetadata, targets: &[String]) -> PostRequest {
     let media = video
         .media_paths
         .first()
         .cloned()
         .unwrap_or_else(|| video.url.clone());
-    PostRequest {
-        media_paths: vec![media],
-        body: video.caption.clone(),
-        content_type: Some(video.content_type.clone()),
-        platforms: Some(targets.to_vec()),
-        all_connected: false,
-        visibility: None,
-        video_mode: None,
-        caption_for: std::collections::BTreeMap::new(),
-        now: false,
-    }
+    xpst_publish::candidates::request_for(video, &media, targets)
 }
 
 /// The batch rule's view of the outcomes.
+#[allow(dead_code)]
 fn batch_results(outcomes: &[LiveOutcome]) -> Vec<xpst_publish::batch::BatchResult> {
     outcomes
         .iter()

@@ -456,6 +456,109 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
     }
 }
 
+/// The `CrossPostResult` document a batch command reports per video.
+///
+/// `_result_to_dict`'s shape, and nothing else: `{video_id, caption[:80],
+/// all_success, partial_success, platforms}`. The live `post` document
+/// (`live_cli`) carries the composition's own sections — `content`,
+/// `destinations`, `content_type`, `captions` — because `post` reports the
+/// request it evaluated; a batch command reports the ENGINE's result, and the
+/// shipped `run`/`backfill` payload is exactly this object. Serving the `post`
+/// document here made `run --json` a different document from the shipped one.
+#[must_use]
+pub fn batch_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
+    let document = live_cli(outcome, exit_code);
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "video_id".to_owned(),
+        document.get("video_id").cloned().unwrap_or(Value::Null),
+    );
+    payload.insert(
+        "caption".to_owned(),
+        document
+            .get("caption")
+            .and_then(Value::as_str)
+            .map(|caption| json!(caption.chars().take(80).collect::<String>()))
+            .unwrap_or_else(|| json!("")),
+    );
+    payload.insert(
+        "all_success".to_owned(),
+        document
+            .get("all_success")
+            .cloned()
+            .unwrap_or_else(|| json!(false)),
+    );
+    payload.insert(
+        "partial_success".to_owned(),
+        document
+            .get("partial_success")
+            .cloned()
+            .unwrap_or_else(|| json!(false)),
+    );
+    payload.insert(
+        "platforms".to_owned(),
+        document
+            .get("platforms")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    );
+    Value::Object(payload)
+}
+
+/// The `CrossPostResult` document `xpst_run` reports per video.
+///
+/// `_serialize_result`'s shape: `{video_id, caption, results, all_success,
+/// partial_success, quota_blocked}`. `results.<p>` is the whole `UploadResult`
+/// (`asdict`), which is why it carries `metadata` and the `outcome`/`status`
+/// pair the CLI's entry does not. The live `xpst_post` document carries the
+/// composition's own sections instead; a batch tool reports the ENGINE's
+/// result, and the shipped handler serves exactly this object.
+#[must_use]
+pub fn batch_mcp(outcome: &LiveOutcome) -> Value {
+    let document = live_mcp(outcome);
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "video_id".to_owned(),
+        document.get("video_id").cloned().unwrap_or(Value::Null),
+    );
+    payload.insert(
+        "caption".to_owned(),
+        document
+            .get("caption")
+            .cloned()
+            .unwrap_or_else(|| json!("")),
+    );
+    payload.insert(
+        "results".to_owned(),
+        document
+            .get("results")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    );
+    payload.insert(
+        "all_success".to_owned(),
+        document
+            .get("all_success")
+            .cloned()
+            .unwrap_or_else(|| json!(false)),
+    );
+    payload.insert(
+        "partial_success".to_owned(),
+        document
+            .get("partial_success")
+            .cloned()
+            .unwrap_or_else(|| json!(false)),
+    );
+    payload.insert(
+        "quota_blocked".to_owned(),
+        document
+            .get("quota_blocked")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
+    );
+    Value::Object(payload)
+}
+
 /// The MCP tool's live `xpst_post` document.
 ///
 /// `results.<p>` is the whole `UploadResult` (`asdict`), which is why it carries

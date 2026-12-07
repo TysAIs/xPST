@@ -955,13 +955,42 @@ fn post_live_half_reports_a_missing_credential_per_destination() {
         "the shipped uploader's own sentence: {sentence}"
     );
     assert_eq!(payload["status"], json!("failed"));
-    // Nothing was published and nothing was written.
-    for absent in ["state.json", "schedule.json"] {
-        assert!(
-            !dir.join(absent).exists(),
-            "a refused live post wrote {absent}"
-        );
-    }
+    // Nothing was published — and the FAILURE is recorded, exactly as the
+    // shipped engine's `mark_video_failed` does: the record exists under the
+    // video id, `posted_to` carries no destination, and `errors.bluesky` holds
+    // the uploader's own sentence. (A run that failed every destination used to
+    // leave no `state.json` at all, so `failures retry` answered
+    // `VIDEO_NOT_FOUND` for a failure the engine had just reported.)
+    let state: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("state.json")).expect("the failure is recorded"),
+    )
+    .expect("state.json is JSON");
+    let record = &state["posted_videos"]["text-"];
+    let record = record
+        .as_object()
+        .map(|_| record)
+        .or_else(|| {
+            state["posted_videos"]
+                .as_object()
+                .and_then(|videos| videos.values().next())
+        })
+        .expect("one record");
+    assert_eq!(
+        record["posted_to"].as_object().map(serde_json::Map::len),
+        Some(0),
+        "a failed attempt records no destination id"
+    );
+    assert!(
+        record["errors"]["bluesky"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("BLUESKY_NOT_CONFIGURED"),
+        "the failure carries the uploader's own sentence: {record}"
+    );
+    assert!(
+        !dir.join("schedule.json").exists(),
+        "a refused live post queued nothing"
+    );
 }
 
 /// The dry-run half answers the tool's own document — not the CLI's — and

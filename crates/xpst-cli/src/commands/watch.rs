@@ -27,8 +27,10 @@
 use std::io::Write;
 
 use clap::ArgMatches;
+use serde_json::Value;
 use xpst_config::output::write_text;
 use xpst_source::service::{FetchOutcome, SourceService};
+use xpst_surface::preflight::Host;
 
 use crate::commands::config_view;
 use crate::commands::pidfile::Pidfile;
@@ -124,6 +126,30 @@ pub fn run(
     };
 
     let downloads = download_dir(&view, &env);
+    let host = Host::new(&view, &config_dir, &env);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = write_text(
+                err,
+                &format!("xpst watch: cannot start the runtime: {error}\n"),
+            );
+            return exit::GENERAL;
+        }
+    };
+    let owner = format!("xpst-cli:{}", std::process::id());
+    let batch = xpst_publish::candidates::BatchContext {
+        runtime: Some(&runtime),
+        view: &view,
+        config_dir: &config_dir,
+        env: &env,
+        host: &host,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::CLI,
+    };
     loop {
         let catch_up = needs_catch_up(&config_dir, &view);
         let max_count = if catch_up { 20 } else { 5 };
@@ -154,29 +180,23 @@ pub fn run(
         let state = xpst_state::status::effective_state(&config_dir);
         let new_videos = SourceService::filter_new(fetched, &state, &targets);
         for video in &new_videos {
-            // The download is the source's own step; a failure is reported and
-            // the loop continues to the next candidate rather than dying.
-            let downloaded = match video.source_platform.as_str() {
-                "local" => Ok(video
-                    .media_paths
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| video.url.clone())),
-                _ => download_one(&service, video, &downloads),
-            };
-            match downloaded {
-                Ok(path) => {
-                    if !quiet {
-                        let _ = write_text(out, &format!("  {} → {}\n", video.video_id, path));
-                    }
-                }
-                Err(error) => {
-                    if !quiet {
-                        let _ = write_text(
-                            out,
-                            &format!("  {}: download failed: {error}\n", video.video_id),
-                        );
-                    }
+            // The loop publishes through the SAME composition root `run` uses:
+            // download the candidate, compose the request, call
+            // `publish_live_with`. A download failure is reported and the loop
+            // continues to the next candidate rather than dying.
+            let run = xpst_publish::candidates::publish_candidate(
+                &batch, &service, video, &targets, &downloads,
+            );
+            if !quiet {
+                if let Some(error) = &run.download_error {
+                    let _ = write_text(
+                        out,
+                        &format!("  {}: download failed: {error}\n", video.video_id),
+                    );
+                } else if let Some(outcome) = &run.outcome {
+                    let code = xpst_publish::report::live_exit_code(outcome);
+                    let document = xpst_publish::report::batch_cli(outcome, code);
+                    let _ = write_text(out, &render_result(&document));
                 }
             }
         }
@@ -234,12 +254,32 @@ fn record_wake_check(config_dir: &std::path::Path) -> Result<(), xpst_state::Sta
 }
 
 /// Download one fetched video into the download directory.
+#[allow(dead_code)]
 fn download_one(
     service: &SourceService,
     video: &xpst_source::service::VideoMetadata,
     downloads: &std::path::Path,
 ) -> Result<String, String> {
     service.download(&video.source_platform, &video.video_id, downloads)
+}
+
+/// The plain-text result of one publish (the shipped `_display_result` shape,
+/// without Rich's table borders).
+fn render_result(document: &Value) -> String {
+    let mut text = String::new();
+    if let Some(platforms) = document.get("platforms").and_then(Value::as_object) {
+        for (platform, entry) in platforms {
+            let state = entry
+                .get("outcome")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            text.push_str(&format!("  - {platform}: {state}\n"));
+            if let Some(error) = entry.get("error").and_then(Value::as_str) {
+                text.push_str(&format!("    {error}\n"));
+            }
+        }
+    }
+    text
 }
 
 /// A uniform draw in `[-0.3, 0.3]`, the shipped `random.uniform(-0.3, 0.3)`.

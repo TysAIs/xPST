@@ -563,18 +563,22 @@ pub struct Candidate {
 ///
 /// A destination is missing when its key is absent from `posted_to` — an EMPTY
 /// object is NOT missing, because the shipped engine creates the record for a
-/// failed attempt too. The limit applies AFTER the filter, so a record with
-/// nothing missing never consumes the budget.
+/// failed attempt too.
+///
+/// **The limit is applied BEFORE the filter**, exactly as `cli.py:1938` does:
+/// the shipped dry run slices `list(posted_videos.items())[:limit]` and only
+/// then asks which destinations each of those records is missing. A record with
+/// nothing missing therefore still consumes the budget, and `--limit 1` over a
+/// fully-posted first record selects nothing. Applying the limit after the
+/// filter (the obvious reading of "maximum videos to backfill") returns a
+/// candidate the shipped engine would never attempt.
 #[must_use]
 pub fn candidates(state: &Value, targets: &[String], limit: usize) -> Vec<Candidate> {
     let Some(videos) = state.get("posted_videos").and_then(Value::as_object) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for (video_id, record) in videos {
-        if out.len() >= limit {
-            break;
-        }
+    for (video_id, record) in videos.iter().take(limit) {
         let posted_to = record.get("posted_to").and_then(Value::as_object);
         let missing: Vec<String> = targets
             .iter()

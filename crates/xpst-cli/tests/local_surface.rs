@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 297;
+const EXPECTED_SCENARIOS: usize = 303;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -271,6 +271,37 @@ fn strip_log_block(text: &str) -> String {
     text.split('\n')
         .filter(|line| {
             !line.starts_with("[<TIME>]") && !(line.starts_with(&gutter) && !line.trim().is_empty())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Remove a Rich table from merged pty output.
+///
+/// The shipped `run`/`backfill` text mode renders `_display_result`'s Rich table
+/// (box borders, wrapped cells, an emoji status); the Rust CLI prints the same
+/// facts as plain `  - platform: state` lines. The table is the named
+/// divergence, so it is removed and the banner/verdict lines are still compared
+/// exactly. Mirrors `strip_table` in `xtask/scripts/capture_local_surface.py`.
+fn strip_table(text: &str) -> String {
+    text.split('\n')
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            if matches!(
+                trimmed.chars().next(),
+                Some('┏' | '┡' | '└' | '┃' | '│' | '┌' | '├')
+            ) {
+                return false;
+            }
+            // The table's own header rows, and the Rust CLI's plain replacement
+            // for the table (`  - platform: state` plus its indented error).
+            if trimmed.ends_with(" - ❌ Failed") || trimmed.starts_with("Caption: ") {
+                return false;
+            }
+            if trimmed.starts_with("- ") || line.starts_with("    ") {
+                return false;
+            }
+            true
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1262,6 +1293,17 @@ fn every_recorded_scenario_matches_the_python_engine() {
                     // command's own output is still compared exactly, which
                     // means the block is removed rather than the row masked.
                     actual_stdout = strip_log_block(&actual_stdout);
+                }
+                if row
+                    .get("strip_table")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    // The shipped text mode renders a Rich table; the Rust CLI
+                    // prints plain lines. The table is the named divergence, so
+                    // it is removed and the banner/verdict lines are still
+                    // compared exactly.
+                    actual_stdout = strip_table(&actual_stdout);
                 }
                 assert_eq!(
                     actual_stdout, expected_stdout,

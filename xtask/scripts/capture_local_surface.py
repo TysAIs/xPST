@@ -315,6 +315,94 @@ FFPROBE_STUB = (
     "JSON\n"
 )
 
+#: A scripted `yt-dlp`: `--dump-json` lists one entry, a download writes the
+#: file `-o` names. The source half is a child process in both engines, so this
+#: is what makes a `run` row reach the publish path with no network at all.
+#: `YTDLP_ONE_ENTRY` is the listing; `YTDLP_FAILING` exits non-zero with no
+#: stdout, which is the shipped `Failed to fetch videos: …` sentence.
+YTDLP_ONE_ENTRY = (
+    "#!/bin/sh\n"
+    'for arg in "$@"; do\n'
+    '  if [ "$arg" = "--dump-json" ]; then LIST=1; fi\n'
+    "done\n"
+    'if [ -n "$LIST" ]; then\n'
+    "  echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,"
+    "\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n"
+    "  exit 0\n"
+    "fi\n"
+    'prev=""\n'
+    'for arg in "$@"; do\n'
+    '  if [ "$prev" = "-o" ]; then OUT="$arg"; fi\n'
+    '  prev="$arg"\n'
+    "done\n"
+    'if [ -n "$OUT" ]; then\n'
+    "  i=0\n"
+    '  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > "$OUT"\n'
+    "  exit 0\n"
+    "fi\n"
+    "exit 0\n"
+)
+
+YTDLP_FAILING = (
+    "#!/bin/sh\n"
+    'echo "ERROR: Unable to download webpage" >&2\n'
+    "exit 1\n"
+)
+
+#: A `run` profile whose source is a scripted yt-dlp and whose one destination
+#: (YouTube) has no credential: the candidate is fetched, downloaded and
+#: attempted, and the uploader's own sentence is the document.
+RUN_SCRIPTED_SOURCE_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    # TikTok is the SOURCE here, not a destination: the shipped engine
+    # initialises a TikTok uploader whenever the account is enabled, and a
+    # destination with no Content Posting API credentials fails its own row.
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+#: The same profile with a state record already posted to YouTube under the
+#: RAW source id — the key the shipped engine writes. `run --dry-run` must
+#: select nothing.
+RUN_ALREADY_POSTED_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "111": {
+                "caption": "first clip",
+                "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            }
+        },
+        "health": {"total_processed": 1, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: `backfill --limit`'s state: the FIRST record is fully posted, the second is
+#: missing X. The shipped dry run slices `[:limit]` before the missing test, so
+#: `--limit 1` selects nothing and `--limit 2` selects the second record.
+BACKFILL_LIMIT_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:aaa": {
+                "caption": "one",
+                "posted_to": {"youtube": {"id": "y1"}, "x": {"id": "x1"}},
+            },
+            "tiktok:bbb": {
+                "caption": "two",
+                "posted_to": {"youtube": {"id": "y2"}},
+            },
+        },
+        "health": {"total_processed": 2, "platforms": {}},
+    },
+    indent=2,
+)
+
 # A file the destinations would re-encode: HEVC/yuv444p 4K at 120 fps in Matroska.
 FFPROBE_NONCOMPLIANT_STUB = (
     "#!/bin/sh\n"
@@ -5124,6 +5212,129 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A run whose source ANSWERS: the scripted yt-dlp lists one entry, the
+        # run downloads it and attempts the upload. The destination has no
+        # credential, so the row records the uploader's own sentence — and the
+        # `files` block proves the download landed in `downloads/` (the defect
+        # this row exists for: publishing the item URL left it empty).
+        "name": "run_scripted_source_attempted",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files": ["downloads/111.mp4"],
+        "compare": "stdout",
+    },
+    {
+        # The same run in TEXT mode. The shipped engine's Rich table is a
+        # rendering surface the Rust CLI deliberately does not reproduce (the
+        # ledger's standing divergence), so this row pins the VERDICT — the exit
+        # code and the `nothing was published — …` line — rather than the table.
+        # The banner and the per-destination rows are covered by the JSON row
+        # above, which is the parity surface.
+        "name": "run_scripted_source_attempted_text",
+        "batch_clock": True,
+        "tty": True,
+        "allow_nonzero": True,
+        "normalize_clock": True,
+        "strip_log_block": True,
+        "argv": ["run"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "NO_COLOR": "1",
+            "TERM": "dumb",
+        },
+        "network_probe": True,
+        # No `mask`: a text row has no JSON payload to mask, and the network
+        # detail never reaches the text output.
+        "compare": "text",
+        # The shipped text mode renders a Rich table (borders, wrapped cells,
+        # emoji) that the Rust CLI prints as plain `  - platform: state` lines.
+        # The table is the named divergence; the banner and the verdict line are
+        # still compared byte for byte.
+        "strip_table": True,
+    },
+    {
+        # `filter_new` asks `state.json` under the RAW source id: a record
+        # already posted to YouTube under `111` makes the candidate NOT new, so
+        # the dry run selects nothing. Asking under `tiktok:111` (the defect)
+        # selects it and `run`/`watch` re-publish forever.
+        "name": "run_dry_run_already_posted",
+        "batch_clock": True,
+        "argv": ["run", "--dry-run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "state.json": RUN_ALREADY_POSTED_STATE,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # A source that cannot be fetched is a per-candidate failure, never a
+        # silent `no_new_videos`: the scripted yt-dlp exits non-zero with no
+        # stdout, and the run reports the shipped sentence and exits non-zero.
+        "name": "run_source_failed",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        # The shipped `fetch_new_videos` swallows the exception and returns
+        # `[]`, so Python reports `no_new_videos` with exit 0 for a source that
+        # never answered — the false success this card removes. The row records
+        # the divergence and the Rust exit code.
+        "compare": "divergence",
+        "rust_exit_code": 1,
+        "why": (
+            "the shipped `fetch_new_videos` catches the source exception and returns [], so a "
+            "dead source reads as `no_new_videos` with exit 0; the Rust run reports "
+            "`source_failed` with the source's own sentence and exits 1 (issue #296)"
+        ),
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_FAILING,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+    },
+    {
         # The pidfile guard: a live holder makes the run refuse with the shipped
         # sentence on STDOUT (not stderr) and exit 1. `pidfile_held` makes the
         # harness take the lock in a child that outlives the command.
@@ -5233,6 +5444,35 @@ SCENARIOS = [
         "seed": {
             "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
             "state.json": BACKFILL_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "compare": "stdout",
+    },
+    {
+        # The limit-order row that can SEE the defect: the first record is fully
+        # posted, so `--limit 1` selects nothing (the shipped slice happens
+        # before the missing test). Applying the limit after the filter would
+        # return the second record.
+        "name": "backfill_dry_run_limit_skips_complete_first",
+        "argv": ["backfill", "--dry-run", "--json", "--platforms", "youtube,x", "--limit", "1"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_LIMIT_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "compare": "stdout",
+    },
+    {
+        # …and `--limit 2` reaches the second record, which is missing X.
+        "name": "backfill_dry_run_limit_two",
+        "argv": ["backfill", "--dry-run", "--json", "--platforms", "youtube,x", "--limit", "2"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_LIMIT_STATE,
             "bin/ffmpeg": FFMPEG_STUB,
         },
         "executable": ["bin/ffmpeg"],
@@ -5521,6 +5761,35 @@ def strip_log_block(text: str) -> str:
         if line.startswith("[<TIME>]"):
             continue
         if line.startswith(" " * 20) and line.strip():
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def strip_table(text: str) -> str:
+    """Remove a Rich table from merged pty output.
+
+    The shipped `run`/`backfill` text mode renders `_display_result`'s Rich
+    table (box borders, wrapped cells, an emoji status). The Rust CLI prints the
+    same facts as plain `  - platform: state` lines, which is the ledger's
+    standing text-mode divergence. The table is removed so the banner, the
+    `Caption:` line and the verdict line are still compared byte for byte.
+    """
+    kept = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped[:1] in ("┏", "┡", "└", "┃", "│", "┌", "├", "└"):
+            continue
+        # The table's own header rows (`111 - ❌ Failed`, `Caption: …`) are part
+        # of the rendering the Rust CLI replaces with plain lines.
+        if stripped.endswith(" - ❌ Failed") or stripped.startswith("Caption: "):
+            continue
+        # …and the Rust CLI's plain replacement for the table: `  - platform:
+        # state` plus its indented error continuation. The blank line the
+        # shipped `_display_result` prints before its table goes with them.
+        if stripped.startswith("- ") or line.startswith("    "):
+            continue
+        if not stripped and kept and kept[-1].startswith("xPST - Checking"):
             continue
         kept.append(line)
     return "\n".join(kept)
@@ -5846,25 +6115,40 @@ def mask_stdout(text: str, scenario: dict, prefix: list[str]) -> str:
         # about the RUNNER, not about the engine, and the row pins the run's own
         # verdict; so the banner is stripped (and the fact recorded) rather than
         # the row failing on a machine whose loopback probe was refused.
-        banner, _, tail = stripped.partition("\n{")
-        if not banner or not tail:
-            # Carry the exit code and stderr: an EMPTY stdout means the engine
-            # died before it printed anything, and the traceback is the only
-            # thing that says why.
-            raise SystemExit(
-                f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
-                f"  stdout: {text!r}\n"
-                f"  exit:   {scenario.get('_exit_code')}\n"
-                f"  stderr: {scenario.get('_stderr')!r}"
-            )
-        try:
-            document = json.loads("{" + tail)
-        except ValueError:
-            raise SystemExit(
-                f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
-                f"{text!r}"
-            ) from None
-        scenario.setdefault("_offline_banner", banner)
+        #
+        # The same shape appears when the shipped engine's `setup_logging`
+        # RichHandler block lands on stdout: a `tty` row merges the two streams,
+        # and a `run` that reaches the publish path logs there. The block is the
+        # named divergence (`strip_log_block`), so it is removed before the
+        # payload is parsed — the payload itself is still compared byte for byte.
+        if scenario.get("strip_log_block"):
+            stripped = strip_log_block(stripped).strip()
+            try:
+                document = json.loads(stripped)
+            except ValueError:
+                document = None
+        else:
+            document = None
+        if document is None:
+            banner, _, tail = stripped.partition("\n{")
+            if not banner or not tail:
+                # Carry the exit code and stderr: an EMPTY stdout means the
+                # engine died before it printed anything, and the traceback is
+                # the only thing that says why.
+                raise SystemExit(
+                    f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
+                    f"  stdout: {text!r}\n"
+                    f"  exit:   {scenario.get('_exit_code')}\n"
+                    f"  stderr: {scenario.get('_stderr')!r}"
+                )
+            try:
+                document = json.loads("{" + tail)
+            except ValueError:
+                raise SystemExit(
+                    f"scenario {scenario['name']}: stdout is not JSON, so it cannot be masked:\n"
+                    f"{text!r}"
+                ) from None
+            scenario.setdefault("_offline_banner", banner)
     rendered = json.dumps(document, default=str, ensure_ascii=False)
     # The comparison is against the PAYLOAD, not the whole stream: an offline
     # runner prepends the shipped engine's banner, which is a fact about the
@@ -6319,6 +6603,14 @@ def run_scenario(scenario: dict, python: str) -> dict:
             )
         else:
             record["stdout"] = observed["stdout_normalized"]
+        if scenario.get("strip_log_block"):
+            # A `tty` row merges the two streams, so the shipped engine's
+            # `setup_logging` RichHandler block arrives interleaved with the
+            # command's own lines. The block is the named divergence (the Rust
+            # CLI has no logging subsystem); removing it keeps the command's own
+            # output a byte comparison.
+            record["stdout"] = strip_log_block(record["stdout"])
+            record["strip_log_block"] = True
         if scenario.get("batch_clock"):
             # The batch rows publish through the composition root, which
             # evaluates the posting window. `BATCH_CLOCK` is inside 08:00-23:00
@@ -6348,10 +6640,17 @@ def run_scenario(scenario: dict, python: str) -> dict:
             # keeps the command's output a byte comparison; the block itself is
             # the named divergence.
             stdout_text = strip_log_block(stdout_text)
+        if scenario.get("strip_table"):
+            # The shipped text mode renders a Rich table; the Rust CLI prints
+            # plain lines. The table is the named divergence, so it is removed
+            # and the banner/verdict lines are still compared exactly.
+            stdout_text = strip_table(stdout_text)
         record["stdout"] = program_name(stdout_text)
         record["stderr"] = program_name(observed["stderr_normalized"])
         if scenario.get("strip_log_block"):
             record["strip_log_block"] = True
+        if scenario.get("strip_table"):
+            record["strip_table"] = True
         if scenario.get("mask_stderr"):
             # A `mask_stderr` row records the stderr block as `<DIVERGENT>` and
             # names why. It is for the one shape the Rust engine genuinely does
@@ -6521,6 +6820,12 @@ def compare_scenarios(python: str, binary: str) -> int:
                 # removed here exactly as `run_scenario` and the Rust replay do.
                 want_stdout = strip_log_block(want_stdout)
                 got_stdout = strip_log_block(got_stdout)
+            if scenario.get("strip_table"):
+                # The shipped text mode renders a Rich table; the Rust CLI
+                # prints plain lines. Removed here exactly as `run_scenario` and
+                # the Rust replay do.
+                want_stdout = strip_table(want_stdout)
+                got_stdout = strip_table(got_stdout)
             if want_stdout != got_stdout:
                 mismatches.append(
                     f"{name}: stdout differs\n  python: {want_stdout!r}\n"

@@ -4167,6 +4167,7 @@ dependencies = [
  "xpst-provider-bluesky",
  "xpst-provider-x",
  "xpst-provider-youtube",
+ "xpst-source",
  "xpst-state",
  "xpst-surface",
 ]

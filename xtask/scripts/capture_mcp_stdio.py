@@ -511,6 +511,54 @@ BATCH_FFPROBE_STUB = (
     "JSON\n"
 )
 
+#: A scripted `yt-dlp` for the `batch_run` scenario: `--dump-json` lists one
+#: entry, a download writes the file `-o` names. The source half is a child
+#: process in both engines, so this is what makes `xpst_run` reach the publish
+#: path with no network at all.
+BATCH_YTDLP_STUB = (
+    "#!/bin/sh\n"
+    'for arg in "$@"; do\n'
+    '  if [ "$arg" = "--dump-json" ]; then LIST=1; fi\n'
+    "done\n"
+    'if [ -n "$LIST" ]; then\n'
+    "  echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,"
+    "\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n"
+    "  exit 0\n"
+    "fi\n"
+    'prev=""\n'
+    'for arg in "$@"; do\n'
+    '  if [ "$prev" = "-o" ]; then OUT="$arg"; fi\n'
+    '  prev="$arg"\n'
+    "done\n"
+    'if [ -n "$OUT" ]; then\n'
+    "  i=0\n"
+    '  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > "$OUT"\n'
+    "  exit 0\n"
+    "fi\n"
+    "exit 0\n"
+)
+
+#: The `batch_run` scenario's profile: one connected destination (YouTube, no
+#: credential) and a scripted TikTok source, so `xpst_run` fetches, downloads and
+#: attempts the upload — the document the shipped handler serves for a real run.
+BATCH_RUN_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+#: `xpst_run`'s calls on that profile: the live run (which downloads and
+#: attempts), then the dry run that must see the record the live run wrote under
+#: the RAW source id and select nothing.
+BATCH_RUN_CALLS = [
+    ("xpst_run", {}),
+    ("xpst_run", {"dry_run": True}),
+]
+
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
 # `~/.xpst`, and `HOME` is the scratch profile — so the workspace is
 # `<profile>/.xpst/knowledge/default`. Seeding it here is what makes `kb_areas`
@@ -1308,6 +1356,28 @@ SCENARIOS = [
         },
         "executable": ["bin/ffprobe"],
     },
+    # `xpst_run` on a profile whose source ANSWERS: the tool downloads the
+    # candidate and attempts the upload, then the dry run sees the record the
+    # live run wrote under the RAW source id and selects nothing. The first call
+    # is the defect this scenario exists for (publishing the item URL left
+    # `downloads/` empty and every destination `REMOTE_MEDIA_UNSUPPORTED`).
+    {
+        "name": "batch_run",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_RUN_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+    },
     {
         "name": "auth_status_x_oauth1_and_self_hosted_pds",
         "env": {},
@@ -1535,6 +1605,16 @@ def requests_for(scenario: str) -> list[dict]:
                     "id": index,
                     "method": "tools/call",
                     "params": {"name": "xpst_post", "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run":
+        for index, (tool, arguments) in enumerate(BATCH_RUN_CALLS, start=720):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
                 }
             )
     elif scenario == "batch":

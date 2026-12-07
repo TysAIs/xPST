@@ -98,6 +98,16 @@ pub struct PostRequest {
     pub caption_for: BTreeMap<String, DestinationOverride>,
     /// `--now` / `"force": true`: publish even outside the posting window.
     pub now: bool,
+    /// The `state.json` key this publish records under, when the caller already
+    /// knows it.
+    ///
+    /// A batch command does: the shipped engine keys `posted_videos` by the
+    /// SOURCE's own `video_id` (`111`, `clip1`), so `run`/`watch`/`backfill`
+    /// must record under that id or the next cycle's `filter_new` asks about a
+    /// key nothing ever writes and re-publishes the same video forever.
+    /// `None` keeps the manual-post rule (`<stem>-<content_hash[:8]>`), which is
+    /// what `post` and `xpst_post` use.
+    pub record_id: Option<String>,
 }
 
 impl PostRequest {
@@ -177,6 +187,8 @@ impl PostRequest {
             video_mode,
             caption_for,
             now,
+            // `post` keys on the file (`<stem>-<content_hash[:8]>`).
+            record_id: None,
         })
     }
 
@@ -256,6 +268,8 @@ impl PostRequest {
             video_mode,
             caption_for,
             now: python_truthy(arguments.get("force")),
+            // The manual-post rule: `post`/`xpst_post` key on the file.
+            record_id: None,
         }))
     }
 

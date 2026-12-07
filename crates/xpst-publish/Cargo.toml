@@ -59,6 +59,10 @@ xpst-provider-bluesky = { version = "1.3.0", path = "../xpst-provider-bluesky" }
 # adapter (`youtube.rs`, `x.rs`); neither re-implements the publish loop.
 xpst-provider-x = { version = "1.3.0", path = "../xpst-provider-x" }
 xpst-provider-youtube = { version = "1.3.0", path = "../xpst-provider-youtube" }
+# The source half: a batch command downloads a candidate before it can publish
+# it, and the download is the source service's own step. `xpst-source` depends
+# only on the config view and the media crate, so this adds no cycle.
+xpst-source = { version = "1.3.0", path = "../xpst-source" }
 # The media probe the YouTube adapter resolves its publish mode from. The
 # planner reads the same crate, so the two cannot disagree about what a file is.
 xpst-media = { version = "1.3.0", path = "../xpst-media" }
