@@ -67,6 +67,12 @@ xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
 xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
 xpst-state.workspace = true
 xpst-store = { version = "1.3.0", path = "../xpst-store" }
+# The source half: `run`, `watch`, `backfill` and `schedule run` all ask the same
+# "what is new at the source?" question, so the answer lives below both surfaces.
+xpst-source = { version = "1.3.0", path = "../xpst-source" }
+# The single-instance guard takes `flock` through rustix's safe wrapper (the
+# workspace forbids `unsafe`, so `libc` is not an option).
+rustix.workspace = true
 
 [dev-dependencies]
 # The local-surface test seeds the encrypted credential store the way the

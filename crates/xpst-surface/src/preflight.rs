@@ -125,6 +125,16 @@ impl<'a> Host<'a> {
         }
     }
 
+    /// The config view this host reads from.
+    ///
+    /// A caller that needs a fact the `PreflightHost` trait does not expose (the
+    /// YouTube credential sentence depends on the token document, not on a
+    /// readiness verdict) reads it here rather than growing the trait.
+    #[must_use]
+    pub fn view(&self) -> &'a ConfigView {
+        self.view
+    }
+
     fn path_field(&self, platform: &str, field: &str) -> Option<String> {
         let text = self.view.python_text(platform, field);
         if text.is_empty() {

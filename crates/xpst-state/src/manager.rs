@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::clock::utc_now_iso;
-use crate::model::{FailureRecord, PostEntry, State, VideoRecord};
+use crate::model::{FailureRecord, Health, PostEntry, State, VideoRecord};
 use crate::store::{StateError, StateFile};
 
 /// One destination to record as published: what the platform returned.
@@ -89,6 +89,40 @@ impl StateManager {
     /// Re-read from disk under a shared lock (cross-process freshness).
     pub fn refresh(&mut self) -> Result<&State, StateError> {
         self.file.refresh()
+    }
+
+    /// Apply `mutate` to the `health` block and persist it.
+    ///
+    /// The source-fetch bookkeeping (`health.sources.<name>`) and the cycle
+    /// stamps (`last_check`, `last_wake_check`) are the only writers that touch
+    /// `health` without a publish, and they all need the same read-modify-write
+    /// under the document lock. One method keeps them from each growing their
+    /// own copy of it.
+    pub fn update_health<T>(
+        &mut self,
+        mutate: impl FnOnce(&mut Health) -> T,
+    ) -> Result<T, StateError> {
+        self.file.update(|state| mutate(&mut state.health))
+    }
+
+    /// `StateManager.clear_dead_letter_queue(video_id)` for one record.
+    ///
+    /// A successful retry clears the record's `errors` (and the legacy
+    /// `failed_attempts` mirror) so the dead-letter queue stops reporting a
+    /// failure that has since been posted. The record itself — and its
+    /// `posted_to` — is untouched: the retry's own publish wrote that.
+    ///
+    /// Returns whether anything was cleared.
+    pub fn clear_errors(&mut self, video_id: &str) -> Result<bool, StateError> {
+        self.file.update(|state| {
+            let Some(video) = state.posted_videos.get_mut(video_id) else {
+                return false;
+            };
+            let cleared = !video.errors.is_empty() || !video.failed_attempts.is_empty();
+            video.errors.clear();
+            video.failed_attempts.clear();
+            cleared
+        })
     }
 
     // ── Recording ──────────────────────────────────────────────────────────

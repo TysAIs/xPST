@@ -351,13 +351,27 @@ def _patch_transport(youtube: FakeYouTube, x: FakeX) -> dict[str, Any]:
     }
 
     async def fake_service(self: Any) -> Any:
-        # A profile with no token document cannot build a service: the shipped
-        # `_get_service_direct` raises `ValueError("YouTube credentials expired
-        # or missing. Run: xpst auth youtube")`, which the uploader maps to
-        # `YOUTUBE_AUTH_EXPIRED`.
+        # A profile with no token document cannot build a service. The shipped
+        # engine hands every uploader a `SessionManager`, so the sentence comes
+        # from `SessionManager.get_youtube_service`, which distinguishes "never
+        # configured" from "present but unusable" — the stranger-install fix.
+        # Reproduce BOTH branches rather than a single patched sentence: a fake
+        # that always raises the `_get_service_direct` text records a document
+        # the real engine never produces.
         token_file = Path(self.config.youtube.token_file)
-        if not token_file.exists():
-            raise ValueError("YouTube credentials expired or missing. Run: xpst auth youtube")
+        stored = self._session_manager.credentials.retrieve("youtube_token")
+        if not stored and not token_file.exists():
+            raise ValueError(
+                "YouTube is not configured yet (no stored OAuth token). "
+                "Run: xpst auth youtube"
+            )
+        if not stored and token_file.exists():
+            try:
+                json.loads(token_file.read_text(encoding="utf-8"))
+            except Exception:
+                raise ValueError(
+                    "YouTube credentials expired or invalid. Run: xpst auth youtube"
+                ) from None
         return _FakeYouTubeService(youtube)
 
     def fake_oauth1(self: Any, timeout: int = 60) -> Any:

@@ -55,13 +55,18 @@ fn profile(name: &str, platform: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("credentials")).expect("create profile");
     let accounts = match platform {
-        "youtube" => "  youtube:\n    enabled: true\n    username: xpst-fake-channel\n  x:\n    enabled: false\n",
+        // `token_file` is pinned INSIDE the profile: the default is
+        // `~/.xpst/credentials/youtube_token.json`, so a developer box with a
+        // real YouTube token would make this fixture read the operator's
+        // credential. A clean runner and a dev box must agree.
+        "youtube" => "  youtube:\n    enabled: true\n    username: xpst-fake-channel\n    token_file: <PROFILE>/credentials/youtube_token.json\n  x:\n    enabled: false\n",
         "x" => "  youtube:\n    enabled: false\n  x:\n    enabled: true\n    auth_mode: api_v2\n    username: xpst-fake-handle\n    api_key: ck-test\n    api_secret: cs-test\n    access_token: at-test\n    access_token_secret: as-test\n",
         other => panic!("unknown platform {other}"),
     };
     std::fs::write(
         dir.join("config.yaml"),
-        format!("version: 4\naccounts:\n{accounts}  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: false\n"),
+        format!("version: 4\naccounts:\n{accounts}  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: false\n")
+            .replace("<PROFILE>", &dir.display().to_string()),
     )
     .expect("seed config");
     if platform == "youtube" {
@@ -955,7 +960,14 @@ fn two_destination_profile(name: &str, youtube_token: bool) -> PathBuf {
     std::fs::create_dir_all(dir.join("credentials")).expect("create profile");
     std::fs::write(
         dir.join("config.yaml"),
-        "version: 4\naccounts:\n  youtube:\n    enabled: true\n    username: xpst-fake-channel\n  x:\n    enabled: true\n    auth_mode: api_v2\n    username: xpst-fake-handle\n    api_key: ck-test\n    api_secret: cs-test\n    access_token: at-test\n    access_token_secret: as-test\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: false\n",
+        // `token_file` is pinned INSIDE the profile. Without it the engine
+        // falls back to `~/.xpst/credentials/youtube_token.json`, so a
+        // developer box that has a real YouTube token made this test read the
+        // operator's credential and report "expired or missing" where a clean
+        // runner reports "not configured yet" — a fixture that only passed
+        // because the runner had no `~/.xpst`.
+        "version: 4\naccounts:\n  youtube:\n    enabled: true\n    username: xpst-fake-channel\n    token_file: <PROFILE>/credentials/youtube_token.json\n  x:\n    enabled: true\n    auth_mode: api_v2\n    username: xpst-fake-handle\n    api_key: ck-test\n    api_secret: cs-test\n    access_token: at-test\n    access_token_secret: as-test\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: false\n"
+        .replace("<PROFILE>", &dir.display().to_string()),
     )
     .expect("seed config");
     if youtube_token {
@@ -971,9 +983,11 @@ fn two_destination_profile(name: &str, youtube_token: bool) -> PathBuf {
 /// One missing credential fails ONLY its own destination, with its own sentence.
 ///
 /// The shipped engine builds one uploader per platform: YouTube's raises
-/// `YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. …` and the X
-/// uploader still runs and publishes. A single stamped message would fail both
-/// rows with the YouTube sentence and never call X.
+/// `YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth
+/// token). …` — the `SessionManager.get_youtube_service` branch for a profile
+/// that never held a token — and the X uploader still runs and publishes. A
+/// single stamped message would fail both rows with the YouTube sentence and
+/// never call X.
 #[tokio::test]
 async fn a_missing_youtube_credential_fails_only_youtube_and_x_still_publishes() {
     let dir = two_destination_profile("two-dest-missing-youtube", false);
@@ -1058,10 +1072,13 @@ async fn a_missing_youtube_credential_fails_only_youtube_and_x_still_publishes()
         document["platforms"]["x"].get("hint").is_none(),
         "the X row must not carry YouTube's hint: {document}"
     );
+    // The profile never held a token, so the sentence is the "never configured"
+    // branch, not the `_get_service_direct` fallback. The three-way decision is
+    // `xpst_publish::youtube::credential_message`, driven by the stored document.
     assert_eq!(
         document["platforms"]["youtube"]["error"],
         json!(
-            "YOUTUBE_UPLOAD_ERROR: YouTube credentials expired or missing. Run: xpst auth youtube"
+            "YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube"
         ),
         "{document}"
     );
@@ -1405,21 +1422,9 @@ fn the_youtube_factory_builds_a_refreshing_source_from_the_stored_document() {
 #[test]
 fn the_youtube_factory_answers_none_without_a_token_document() {
     let dir = profile("yt-factory-missing", "youtube");
+    // `profile()` already pins `token_file` inside the scratch profile, so the
+    // test is about THIS profile's credentials rather than the operator's.
     let _ = std::fs::remove_file(dir.join("credentials").join("youtube_token.json"));
-    // The profile's `token_file` defaults to `~/.xpst`, which the operator's own
-    // machine has; point it at the scratch profile so the test is about THIS
-    // profile's credentials.
-    let token_file = dir.join("credentials").join("youtube_token.json");
-    let config_text = std::fs::read_to_string(dir.join("config.yaml"))
-        .expect("config")
-        .replace(
-            "    username: xpst-fake-channel\n",
-            &format!(
-                "    username: xpst-fake-channel\n    token_file: {}\n",
-                token_file.display()
-            ),
-        );
-    std::fs::write(dir.join("config.yaml"), config_text).expect("rewrite config");
     let config = view(&dir);
     let store = xpst_auth::credentials::CredentialStore::new(&dir);
     assert!(!store.contains("youtube_token"));
@@ -1439,20 +1444,8 @@ fn the_youtube_factory_answers_none_without_a_token_document() {
 #[test]
 fn the_live_factory_builds_only_the_destinations_whose_credentials_exist() {
     let dir = two_destination_profile("factory-two-dest", false);
-    // Point the profile's `token_file` at the scratch profile: the default is
-    // under `~/.xpst`, which the operator's own machine has, and this test is
-    // about THIS profile's credentials.
-    let token_file = dir.join("credentials").join("youtube_token.json");
-    let config_text = std::fs::read_to_string(dir.join("config.yaml"))
-        .expect("config")
-        .replace(
-            "    username: xpst-fake-channel\n",
-            &format!(
-                "    username: xpst-fake-channel\n    token_file: {}\n",
-                token_file.display()
-            ),
-        );
-    std::fs::write(dir.join("config.yaml"), config_text).expect("rewrite config");
+    // `two_destination_profile()` already pins `token_file` inside the scratch
+    // profile, so this test is about THIS profile's credentials.
     let config = view(&dir);
     // YouTube's token document is absent; X's quartet is in the config.
     assert!(

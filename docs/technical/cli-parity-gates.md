@@ -12,7 +12,7 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > sends the signal and compares the startup text, the readiness line and the exit code —
 > eighteen scenarios, including a port outside 0-65535, `--port 0` and the declared
 > `XPST_DASHBOARD_PORT` variable.
-> The ledger now reads **73 of 88**, and the three `Python network` corrections this
+> The ledger now reads **78 of 88**, and the three `Python network` corrections this
 > document argued for (`setup`, `followers`, `media fetch` → `possible`) are applied. The
 > map below is left as the snapshot it is; the generated ledger is the current count.
 >
@@ -27,6 +27,15 @@ Snapshot taken 2026-11-25T10:55Z at `83727ec` (`feat/rust-cli-tranche-10-2026-11
 > request per platform, no retries, no token refresh. The `auth` row is now `implemented`;
 > the per-platform OAuth flows (`auth youtube`, `auth x`, …) still answer
 > `NOT_IMPLEMENTED`, because each needs a browser or a device-code exchange.
+>
+> **Tranche 7 (2026-12-06)** took the five batch commands — `run`, `watch`,
+> `schedule run`, `backfill` and `failures retry` — plus the source half
+> (`crates/xpst-source`: the local source, the yt-dlp subprocess adapter for
+> TikTok/YouTube/X, and the service that records a fetch failure in
+> `health.sources`), the schedule queue's fire path (`get_due`/`claim_due`/
+> `requeue`/`mark_complete` in `xpst-state`) and the batch verdict
+> (`xpst-publish::batch`, the port of `services/batch_outcome.py`). The ledger
+> reads **78 of 88**.
 >
 > **Tranche 4 (2026-12-04)** took `post --dry-run` and the dry-run half of `xpst_post`:
 > the first card that composes the ported decisions (route plan, content verdict,

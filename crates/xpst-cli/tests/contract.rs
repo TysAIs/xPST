@@ -42,7 +42,9 @@ fn run(args: &[&str], stdout_is_tty: bool) -> (i32, String, String) {
 
 #[test]
 fn unimplemented_command_says_so_on_a_tty_and_exits_nonzero() {
-    let (code, _out, err) = run(&["run"], true);
+    // `run` was the example stub until tranche 7 ported it; the row moves to
+    // the next unimplemented leaf (`serve`) rather than being deleted.
+    let (code, _out, err) = run(&["serve"], true);
     assert_eq!(code, 1, "an unimplemented command must not exit 0");
     assert!(
         err.contains("not implemented in the Rust engine yet"),
@@ -56,15 +58,16 @@ fn unimplemented_command_says_so_on_a_tty_and_exits_nonzero() {
 
 #[test]
 fn unimplemented_command_emits_a_machine_readable_error() {
-    // `post` is implemented (dry run and live), so the example stub is `run` —
-    // still unimplemented, and the shape this test pins is the dispatch layer's,
-    // not one command's.
-    let (code, out, _err) = run(&["run", "--json"], false);
+    // `post` and `run` are implemented (dry run, live, and the batch cycle), so
+    // the example stub is `onboard` — still unimplemented, and the shape this
+    // test pins is the dispatch layer's, not one command's. (`serve` has no
+    // `--json` flag, so it cannot carry this row.)
+    let (code, out, _err) = run(&["onboard", "--json"], false);
     assert_eq!(code, 1);
     let payload: serde_json::Value = serde_json::from_str(out.trim()).expect("valid JSON");
     assert_eq!(payload["ok"], false);
     assert_eq!(payload["error"]["code"], "NOT_IMPLEMENTED");
-    assert_eq!(payload["error"]["command"], "run");
+    assert_eq!(payload["error"]["command"], "onboard");
     assert_eq!(payload["error"]["engine"], "rust");
     assert_eq!(
         payload["error"]["message"],
@@ -77,7 +80,7 @@ fn explicit_json_flag_wins_over_a_tty_on_an_unimplemented_command() {
     // Automatic JSON only happens when stdout is piped; a caller that asks for
     // `--json` on a terminal must still get the machine payload. The flag is
     // read by argument id, so this also pins that the id matches Click's flag.
-    let (code, out, err) = run(&["run", "--json"], true);
+    let (code, out, err) = run(&["onboard", "--json"], true);
     assert_eq!(code, 1, "stderr: {err}");
     let payload: serde_json::Value = serde_json::from_str(out.trim())
         .unwrap_or_else(|error| panic!("--json on a TTY printed {out:?}: {error}"));
@@ -89,7 +92,7 @@ fn root_level_json_flag_is_honoured_on_a_tty() {
     // The root group carries its own `--json` (`ctx.obj["json"]` in Click).
     // It was ignored for the same reason as the leaf flags: the root declares
     // it as `json_output`, so an id lookup by that name found nothing.
-    let (code, out, err) = run(&["--json", "run"], true);
+    let (code, out, err) = run(&["--json", "onboard"], true);
     assert_eq!(code, 1, "stderr: {err}");
     let payload: serde_json::Value = serde_json::from_str(out.trim())
         .unwrap_or_else(|error| panic!("`xpst --json run` printed {out:?}: {error}"));
@@ -98,13 +101,13 @@ fn root_level_json_flag_is_honoured_on_a_tty() {
 
 #[test]
 fn nested_unimplemented_commands_report_their_full_path() {
-    // `schedule run` is still a stub; `schedule add` and then `schedule install`
-    // were the examples here until they were ported, so the row moves to the
-    // next unimplemented nested command rather than being deleted.
-    let (code, out, err) = run(&["schedule", "run", "--json"], false);
+    // `schedule run` was the example here until tranche 7 ported it; the row
+    // moves to the next unimplemented nested command (`stream live`) rather
+    // than being deleted.
+    let (code, out, err) = run(&["stream", "live", "--json"], false);
     assert_eq!(code, 1, "stderr: {err}");
     let payload: serde_json::Value = serde_json::from_str(out.trim()).expect("valid JSON");
-    assert_eq!(payload["error"]["command"], "schedule run");
+    assert_eq!(payload["error"]["command"], "stream live");
 }
 
 #[test]

@@ -14,6 +14,10 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# A recurring schedule entry's next occurrence mints a fresh id and operation id
+# (`uuid.uuid4()`), exactly as `ScheduleManager._create_next_occurrence` does.
+uuid.workspace = true
+xpst-config.workspace = true
 
 [lints]
 workspace = true

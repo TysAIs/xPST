@@ -259,6 +259,27 @@ fn yt_dlp_fallback_paths() -> Vec<String> {
     paths
 }
 
+/// `utils.platform.resolve_ytdlp_path()`: the binary the engine would run.
+///
+/// The candidate order is [`yt_dlp_candidates`]'s — `XPST_YTDLP_PATH` (when the
+/// file exists), the ambient `PATH`, the venv's `bin/`, then the platform
+/// fallbacks — and the first candidate that is an executable file wins. `None`
+/// means no binary was found, which a caller reports as a named failure rather
+/// than running a bare `yt-dlp` that will fail at exec time.
+#[must_use]
+pub fn resolve_ytdlp() -> Option<String> {
+    for candidate in yt_dlp_candidates() {
+        if candidate.contains('/') || candidate.contains('\\') {
+            if is_executable_file(Path::new(&candidate)) {
+                return Some(candidate);
+            }
+        } else if let Some(found) = which(&candidate) {
+            return Some(found.display().to_string());
+        }
+    }
+    None
+}
+
 /// Run a binary and return its stdout, or the error text.
 fn run_capture(binary: &str, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     use std::process::{Command, Stdio};

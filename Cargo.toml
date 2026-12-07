@@ -64,6 +64,11 @@ serde = { version = "1", features = ["derive"] }
 # matches. The feature is additive across the graph, so it is declared once here
 # rather than per crate; `indexmap` was already in the dependency graph.
 serde_json = { version = "1", features = ["preserve_order"] }
+# The single-instance guard needs `flock`, and the workspace forbids `unsafe`, so
+# the lock is taken through rustix's safe wrapper instead of `libc`. rustix is
+# already in the graph (tempfile and the terminal-size stack pull it in), so this
+# declares an existing dependency rather than adding a tree.
+rustix = { version = "1", features = ["fs"] }
 # YAML: safe Rust parser, no C translation layer. Replaces `serde_yaml`, which
 # is deprecated and reaches the unmaintained `unsafe-libyaml`
 # (RUSTSEC-2024-0449). The data model lives in `crates/xpst-config/src/yaml.rs`

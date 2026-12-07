@@ -1,0 +1,760 @@
+//! The batch verdict: one aggregate answer for a run that posted several items.
+//!
+//! Parity target: `src/xpst/services/batch_outcome.py` (`batch_outcome`,
+//! `post_exit_code`, `post_failure_exit_code`, `attempted`,
+//! `skipped_unconnected`) as used by `xpst run`, `xpst backfill` and
+//! `xpst schedule run`.
+//!
+//! The rule, once, for every surface:
+//!
+//! * **Posting rule.** A post where nothing was published never exits `0`. When
+//!   every attempted destination failed, the code names the shared reason: `4`
+//!   quota / rate limit, `3` authentication, `10` no destination was attempted
+//!   at all or every destination is unavailable / refused the media, `1` for
+//!   anything else including a mix. A partial success exits `0`.
+//! * **Batch rule.** The same families, aggregated per result: `0` when at least
+//!   one result published something, or when there was nothing to do at all;
+//!   otherwise the shared family of the results that failed.
+//!
+//! Three row shapes are *not* attempts and must not decide the verdict: an
+//! idempotent `already_posted` no-op, a `deferred` row (G11: the window will
+//! post it later), and a `skipped_unconnected` row (R3: the account is not
+//! connected, nothing was attempted there). Counting any of them as a failure is
+//! how "you haven't connected Threads" became a failed run.
+
+use serde_json::{json, Value};
+
+use crate::live::LiveOutcome;
+use crate::report::live_exit_code;
+
+/// `EXIT_SUCCESS`.
+pub const EXIT_SUCCESS: i32 = 0;
+/// `EXIT_GENERAL`.
+pub const EXIT_GENERAL: i32 = 1;
+/// `EXIT_AUTH_FAILURE`.
+pub const EXIT_AUTH_FAILURE: i32 = 3;
+/// `EXIT_RATE_LIMIT`.
+pub const EXIT_RATE_LIMIT: i32 = 4;
+/// `EXIT_PLATFORM_UNAVAILABLE`.
+pub const EXIT_PLATFORM_UNAVAILABLE: i32 = 10;
+
+/// `POST_RATE_MARKERS`, in the shipped order.
+const POST_RATE_MARKERS: [&str; 5] = [
+    "QUOTA_EXHAUSTED",
+    "RATE_LIMITED",
+    "RATE_LIMIT",
+    "TOO MANY REQUESTS",
+    "429",
+];
+/// `POST_AUTH_MARKERS`, in the shipped order.
+const POST_AUTH_MARKERS: [&str; 11] = [
+    "AUTH_EXPIRED",
+    "AUTH_FAILURE",
+    "AUTHENTICATION",
+    "SESSION_EXPIRED",
+    "INVALID_GRANT",
+    "NOT_CONFIGURED",
+    "UNAUTHORIZED",
+    "TOKEN EXPIRED",
+    "LOGIN REQUIRED",
+    "CREDENTIALS",
+    "401",
+];
+/// `POST_UNAVAILABLE_MARKERS`, in the shipped order.
+const POST_UNAVAILABLE_MARKERS: [&str; 6] = [
+    "NEEDS_URL",
+    "UNSUPPORTED",
+    "NOT SUPPORTED",
+    "UNAVAILABLE",
+    "NOT AVAILABLE",
+    "DISABLED",
+];
+
+/// `POST_EXIT_CODE_LABELS`.
+#[must_use]
+pub fn post_exit_code_label(code: i32) -> &'static str {
+    match code {
+        EXIT_AUTH_FAILURE => "authentication failed",
+        EXIT_RATE_LIMIT => "quota or rate limit reached",
+        EXIT_PLATFORM_UNAVAILABLE => "destination unavailable",
+        _ => "post failed",
+    }
+}
+
+/// `post_failure_message(exit_code)`.
+#[must_use]
+pub fn post_failure_message(code: i32) -> String {
+    format!(
+        "nothing was published — {} (exit code {code}).",
+        post_exit_code_label(code)
+    )
+}
+
+/// `post_failure_exit_code(error)`: the family one destination's failure is in.
+///
+/// Quota is checked before auth, because "quota exceeded" never means
+/// re-authenticate.
+#[must_use]
+pub fn post_failure_exit_code(error: Option<&str>) -> i32 {
+    let text = error.unwrap_or_default().to_uppercase();
+    for (markers, code) in [
+        (&POST_RATE_MARKERS[..], EXIT_RATE_LIMIT),
+        (&POST_AUTH_MARKERS[..], EXIT_AUTH_FAILURE),
+        (&POST_UNAVAILABLE_MARKERS[..], EXIT_PLATFORM_UNAVAILABLE),
+    ] {
+        if markers.iter().any(|marker| text.contains(marker)) {
+            return code;
+        }
+    }
+    EXIT_GENERAL
+}
+
+/// One destination row of a batch result, as the verdict reads it.
+///
+/// The fields are the ones `UploadResult` carries that the rule consults:
+/// `success`, `error`, and the metadata markers that make a row a non-attempt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row {
+    /// The destination name.
+    pub platform: String,
+    /// Whether the destination accepted the post.
+    pub success: bool,
+    /// The uploader's own sentence, when it failed.
+    pub error: Option<String>,
+    /// `metadata.already_posted` — an idempotent no-op.
+    pub already_posted: bool,
+    /// `metadata.deferred` — the window or a cooldown will post it later.
+    pub deferred: bool,
+    /// `metadata.state == "skipped_unconnected"`.
+    pub skipped_unconnected: bool,
+}
+
+impl Row {
+    /// A row from a `platforms.<p>` document (`_result_to_dict`'s shape).
+    #[must_use]
+    pub fn from_entry(platform: &str, entry: &Value) -> Self {
+        Self {
+            platform: platform.to_string(),
+            success: entry
+                .get("success")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            error: entry
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            already_posted: false,
+            deferred: entry.get("outcome").and_then(Value::as_str) == Some("deferred"),
+            skipped_unconnected: false,
+        }
+    }
+
+    /// `attempted()`: a row an uploader actually ran for.
+    #[must_use]
+    pub fn is_attempt(&self) -> bool {
+        !self.already_posted && !self.deferred && !self.skipped_unconnected
+    }
+}
+
+/// One result of a batch: a video (or a schedule entry) and its destinations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatchResult {
+    /// The `video_id` the result is keyed on.
+    pub video_id: String,
+    /// The destination rows, in the order the engine produced them.
+    pub rows: Vec<Row>,
+}
+
+impl BatchResult {
+    /// The rows an uploader actually ran for.
+    #[must_use]
+    pub fn attempts(&self) -> Vec<&Row> {
+        self.rows.iter().filter(|row| row.is_attempt()).collect()
+    }
+
+    /// The rows skipped because their destination is not connected.
+    #[must_use]
+    pub fn skipped(&self) -> Vec<&Row> {
+        self.rows
+            .iter()
+            .filter(|row| row.skipped_unconnected)
+            .collect()
+    }
+}
+
+/// `post_exit_code(result, requested)`: the exit code for one result.
+#[must_use]
+pub fn post_exit_code(result: &BatchResult, requested: Option<&[String]>) -> i32 {
+    if result.rows.is_empty() {
+        // Nothing was attempted (no destination was available/enabled), so
+        // nothing was posted: a failure, not a silent success.
+        return EXIT_PLATFORM_UNAVAILABLE;
+    }
+    let attempts = result.attempts();
+    if attempts.is_empty() {
+        // Every destination was already posted (or deferred, or unconnected):
+        // nothing to do, nothing failed.
+        return EXIT_SUCCESS;
+    }
+    if attempts.iter().any(|row| row.success) {
+        return EXIT_SUCCESS;
+    }
+    let mut codes: Vec<i32> = attempts
+        .iter()
+        .map(|row| post_failure_exit_code(row.error.as_deref()))
+        .collect();
+    // A requested destination with no result row was never attempted at all
+    // (its uploader is not available) — that failed the caller too.
+    if let Some(requested) = requested {
+        let present: Vec<String> = result
+            .rows
+            .iter()
+            .map(|row| row.platform.trim().to_lowercase())
+            .collect();
+        let missing = requested
+            .iter()
+            .map(|name| name.trim().to_lowercase())
+            .filter(|name| !name.is_empty())
+            .any(|name| !present.contains(&name));
+        if missing {
+            codes.push(EXIT_PLATFORM_UNAVAILABLE);
+        }
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    match codes.as_slice() {
+        [single] => *single,
+        _ => EXIT_GENERAL,
+    }
+}
+
+/// `batch_outcome(results)`: the aggregate verdict, as data.
+#[must_use]
+pub fn batch_outcome(results: &[BatchResult]) -> Value {
+    let mut failed_destinations: Vec<Value> = Vec::new();
+    let mut skipped_destinations: Vec<Value> = Vec::new();
+    let mut attempted_count = 0usize;
+    let mut published_count = 0usize;
+    let mut skipped_count = 0usize;
+    let mut outcomes: Vec<i32> = Vec::new();
+
+    for result in results {
+        let attempts = result.attempts();
+        attempted_count += attempts.len();
+        published_count += attempts.iter().filter(|row| row.success).count();
+        let skipped = result.skipped();
+        skipped_count += skipped.len();
+        for row in &skipped {
+            skipped_destinations.push(json!({
+                "video_id": result.video_id,
+                "platform": row.platform,
+                "state": "skipped_unconnected",
+                "reason": row.error,
+            }));
+        }
+        for row in &attempts {
+            if row.success {
+                continue;
+            }
+            let code = post_failure_exit_code(row.error.as_deref());
+            failed_destinations.push(json!({
+                "video_id": result.video_id,
+                "platform": row.platform,
+                "attempted": true,
+                "error": row.error,
+                "exit_code": code,
+                "reason": post_exit_code_label(code),
+            }));
+        }
+        let code = post_exit_code(result, None);
+        outcomes.push(code);
+        if code != EXIT_SUCCESS && attempts.is_empty() {
+            // No destination row at all: nothing could be attempted for this
+            // video, which is its own failure (exit 10) and deserves a name.
+            failed_destinations.push(json!({
+                "video_id": result.video_id,
+                "platform": Value::Null,
+                "attempted": false,
+                "error": Value::Null,
+                "exit_code": code,
+                "reason": "no destination was attempted",
+            }));
+        }
+    }
+
+    let exit_code = if outcomes.is_empty() || outcomes.contains(&EXIT_SUCCESS) {
+        EXIT_SUCCESS
+    } else {
+        let mut failed: Vec<i32> = outcomes
+            .iter()
+            .copied()
+            .filter(|code| *code != EXIT_SUCCESS)
+            .collect();
+        failed.sort_unstable();
+        failed.dedup();
+        match failed.as_slice() {
+            [single] => *single,
+            _ => EXIT_GENERAL,
+        }
+    };
+
+    let status = if results.is_empty() {
+        "nothing_to_do"
+    } else if exit_code == EXIT_SUCCESS && attempted_count == 0 && skipped_count > 0 {
+        // Every destination was requested but not connected: nothing attempted,
+        // nothing failed (R3). Not "nothing to do" — the caller asked, and the
+        // skips name the connect command.
+        "skipped"
+    } else if exit_code == EXIT_SUCCESS && attempted_count == 0 {
+        "nothing_to_do"
+    } else if exit_code != EXIT_SUCCESS {
+        "failed"
+    } else if !failed_destinations.is_empty() {
+        "partial"
+    } else {
+        "published"
+    };
+
+    json!({
+        "status": status,
+        "exit_code": exit_code,
+        "results": results.len(),
+        "attempted": attempted_count,
+        "published": published_count,
+        "skipped_unconnected": skipped_count,
+        "failed": failed_destinations.len(),
+        "failed_destinations": failed_destinations,
+        "skipped_destinations": skipped_destinations,
+    })
+}
+
+/// `aggregate_batch_exit_code(results)`.
+#[must_use]
+pub fn aggregate_batch_exit_code(results: &[BatchResult]) -> i32 {
+    batch_outcome(results)["exit_code"]
+        .as_i64()
+        .unwrap_or(EXIT_GENERAL as i64) as i32
+}
+
+/// One result from a live publish outcome, as the batch rule reads it.
+///
+/// The live document's `platforms.<p>` rows are `_result_to_dict`'s shape, so
+/// the batch verdict and the per-post document cannot disagree about a row: a
+/// `deferred` row is a deferral here because it is one there.
+#[must_use]
+pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
+    let mut rows = Vec::new();
+    if let LiveOutcome::Published { report, .. } = outcome {
+        for entry in report.entries() {
+            let Some(destination) = entry.outcome.as_ref() else {
+                continue;
+            };
+            let document = crate::report::cli_platform_entry(&entry.platform, destination);
+            let mut row = Row::from_entry(&entry.platform, &document);
+            row.deferred = document.get("outcome").and_then(Value::as_str) == Some("deferred");
+            rows.push(row);
+        }
+    }
+    BatchResult {
+        video_id: video_id.to_string(),
+        rows,
+    }
+}
+
+/// The exit code a batch of live outcomes would exit with.
+///
+/// A batch of one is the per-post verdict (`live_exit_code`), which is what the
+/// shipped `run` reports for a single video; a batch of several aggregates the
+/// same way `backfill` does.
+#[must_use]
+pub fn batch_exit_code(outcomes: &[LiveOutcome]) -> i32 {
+    if outcomes.len() == 1 {
+        return live_exit_code(&outcomes[0]);
+    }
+    let results: Vec<BatchResult> = outcomes
+        .iter()
+        .enumerate()
+        .map(|(index, outcome)| result_from_live(&format!("result-{index}"), outcome))
+        .collect();
+    aggregate_batch_exit_code(&results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(platform: &str, success: bool, error: Option<&str>) -> Row {
+        Row {
+            platform: platform.to_string(),
+            success,
+            error: error.map(str::to_string),
+            ..Row::default()
+        }
+    }
+
+    #[test]
+    fn the_failure_families_are_checked_in_the_shipped_order() {
+        assert_eq!(
+            post_failure_exit_code(Some("QUOTA_EXHAUSTED: daily limit")),
+            EXIT_RATE_LIMIT
+        );
+        assert_eq!(
+            post_failure_exit_code(Some("YOUTUBE_UPLOAD_ERROR: credentials expired")),
+            EXIT_AUTH_FAILURE
+        );
+        assert_eq!(
+            post_failure_exit_code(Some("THREADS_NEEDS_URL: needs a url")),
+            EXIT_PLATFORM_UNAVAILABLE
+        );
+        assert_eq!(post_failure_exit_code(Some("something else")), EXIT_GENERAL);
+        // Quota wins over auth: "quota exceeded" never means re-authenticate.
+        assert_eq!(
+            post_failure_exit_code(Some("QUOTA_EXHAUSTED: unauthorized")),
+            EXIT_RATE_LIMIT
+        );
+    }
+
+    #[test]
+    fn a_partial_success_is_a_success() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![
+                row("youtube", true, None),
+                row("x", false, Some("X_POST_TEXT_ERROR: boom")),
+            ],
+        };
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        let outcome = batch_outcome(std::slice::from_ref(&result));
+        assert_eq!(outcome["status"], "partial");
+        assert_eq!(outcome["exit_code"], 0);
+        assert_eq!(outcome["failed_destinations"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn nothing_attempted_is_nothing_to_do() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![Row {
+                platform: "youtube".to_string(),
+                success: true,
+                already_posted: true,
+                ..Row::default()
+            }],
+        };
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        assert_eq!(batch_outcome(&[result])["status"], "nothing_to_do");
+    }
+
+    #[test]
+    fn a_deferral_is_not_a_failure() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![Row {
+                platform: "youtube".to_string(),
+                success: false,
+                deferred: true,
+                error: Some("Outside posting hours (8am-11pm), deferred".to_string()),
+                ..Row::default()
+            }],
+        };
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        assert_eq!(batch_outcome(&[result])["status"], "nothing_to_do");
+    }
+
+    #[test]
+    fn an_unconnected_destination_is_skipped_not_failed() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![Row {
+                platform: "threads".to_string(),
+                success: false,
+                skipped_unconnected: true,
+                error: Some("Threads is not connected".to_string()),
+                ..Row::default()
+            }],
+        };
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        let outcome = batch_outcome(&[result]);
+        assert_eq!(outcome["status"], "skipped");
+        assert_eq!(outcome["skipped_unconnected"], 1);
+    }
+
+    #[test]
+    fn a_batch_where_everything_failed_names_the_family() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![
+                row("youtube", false, Some("QUOTA_EXHAUSTED: daily")),
+                row("x", false, Some("RATE_LIMITED: slow down")),
+            ],
+        };
+        let outcome = batch_outcome(&[result]);
+        assert_eq!(outcome["status"], "failed");
+        assert_eq!(outcome["exit_code"], EXIT_RATE_LIMIT);
+    }
+
+    #[test]
+    fn a_mixed_failure_batch_is_the_general_family() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: vec![
+                row("youtube", false, Some("QUOTA_EXHAUSTED: daily")),
+                row("x", false, Some("X_POST_TEXT_ERROR: boom")),
+            ],
+        };
+        assert_eq!(batch_outcome(&[result])["exit_code"], EXIT_GENERAL);
+    }
+
+    #[test]
+    fn an_empty_batch_is_nothing_to_do() {
+        let outcome = batch_outcome(&[]);
+        assert_eq!(outcome["status"], "nothing_to_do");
+        assert_eq!(outcome["exit_code"], 0);
+    }
+
+    #[test]
+    fn a_result_with_no_rows_fails_with_the_unavailable_family() {
+        let result = BatchResult {
+            video_id: "v".to_string(),
+            rows: Vec::new(),
+        };
+        let outcome = batch_outcome(&[result]);
+        assert_eq!(outcome["exit_code"], EXIT_PLATFORM_UNAVAILABLE);
+        assert_eq!(
+            outcome["failed_destinations"][0]["reason"],
+            "no destination was attempted"
+        );
+    }
+}
+
+// ── The batch commands' selection half ─────────────────────────────────────
+//
+// `backfill` and `failures retry` both resolve a target from `state.json` and
+// the download directory, and both surfaces (the CLI command and the MCP tool)
+// must resolve it the same way. The two functions therefore live here, below
+// both surfaces, next to the verdict that reads their result.
+
+/// `_VIDEO_SUFFIXES` — the extensions a retry will re-post.
+pub const VIDEO_SUFFIXES: [&str; 4] = [".mp4", ".mov", ".mkv", ".webm"];
+
+/// `RETRY_VIDEO_NOT_FOUND`.
+pub const RETRY_VIDEO_NOT_FOUND: &str = "VIDEO_NOT_FOUND";
+/// `RETRY_NO_RECORDED_FAILURE`.
+pub const RETRY_NO_RECORDED_FAILURE: &str = "NO_RECORDED_FAILURE";
+/// `RETRY_NO_LOCAL_FILE`.
+pub const RETRY_NO_LOCAL_FILE: &str = "NO_LOCAL_FILE";
+/// `RETRY_FAILED`.
+pub const RETRY_FAILED: &str = "RETRY_FAILED";
+/// `FAILURE_RETRY_SCOPE`.
+pub const FAILURE_RETRY_SCOPE: &str = "platform_upload";
+
+/// One backfill candidate (`engine.backfill`'s selection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// The record's `video_id`.
+    pub video_id: String,
+    /// The destinations the record is missing.
+    pub missing: Vec<String>,
+    /// The caption the record carries.
+    pub caption: String,
+}
+
+/// `engine.backfill`'s candidate selection.
+///
+/// A destination is missing when its key is absent from `posted_to` — an EMPTY
+/// object is NOT missing, because the shipped engine creates the record for a
+/// failed attempt too. The limit applies AFTER the filter, so a record with
+/// nothing missing never consumes the budget.
+#[must_use]
+pub fn candidates(state: &Value, targets: &[String], limit: usize) -> Vec<Candidate> {
+    let Some(videos) = state.get("posted_videos").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (video_id, record) in videos {
+        if out.len() >= limit {
+            break;
+        }
+        let posted_to = record.get("posted_to").and_then(Value::as_object);
+        let missing: Vec<String> = targets
+            .iter()
+            .filter(|platform| {
+                !posted_to.is_some_and(|posted| posted.contains_key(platform.as_str()))
+            })
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            continue;
+        }
+        out.push(Candidate {
+            video_id: video_id.clone(),
+            missing,
+            caption: record
+                .get("caption")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        });
+    }
+    out
+}
+
+/// `FailureRetryPlan`: the side-effect-free verdict of a targeted retry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryPlan {
+    /// The record's id.
+    pub video_id: String,
+    /// The destination to retry.
+    pub platform: String,
+    /// The recorded failure, when the record has one.
+    pub failure: Option<Value>,
+    /// The local file to re-post, when one was found.
+    pub media_path: Option<std::path::PathBuf>,
+    /// The caption the record carries.
+    pub caption: String,
+    /// The refusal code, `None` when the plan is executable.
+    pub error_code: Option<String>,
+    /// The refusal sentence.
+    pub error_message: Option<String>,
+}
+
+impl RetryPlan {
+    /// `plan.ok`.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        self.error_code.is_none()
+    }
+
+    /// `to_payload(...)`: the canonical document both surfaces serve.
+    #[must_use]
+    pub fn to_payload(
+        &self,
+        dry_run: bool,
+        attempted: bool,
+        posted: bool,
+        post_url: Option<&str>,
+        error_code: Option<&str>,
+        error_message: Option<&str>,
+    ) -> Value {
+        let code = error_code
+            .map(str::to_string)
+            .or_else(|| self.error_code.clone());
+        let message = error_message
+            .map(str::to_string)
+            .or_else(|| self.error_message.clone());
+        json!({
+            "ok": code.is_none(),
+            "operation": "failure_retry",
+            "scope": FAILURE_RETRY_SCOPE,
+            "dry_run": dry_run,
+            "video_id": self.video_id,
+            "platform": self.platform,
+            "failure": self.failure,
+            "media_path": self.media_path.as_ref().map(|path| path.display().to_string()),
+            "attempted": attempted,
+            "posted": posted,
+            "post_url": post_url,
+            "error": code.map(|code| json!({"code": code, "message": message})),
+        })
+    }
+}
+
+/// `recovery_service.plan_failure_retry(state, download_dir, video_id, platform)`.
+///
+/// Side-effect free: the verdict is what the executing path will act on, so a
+/// retry that is going to be refused never constructs an engine.
+#[must_use]
+pub fn plan_failure_retry(
+    state: &Value,
+    download_dir: &std::path::Path,
+    video_id: &str,
+    platform: &str,
+) -> RetryPlan {
+    let video = state
+        .get("posted_videos")
+        .and_then(|videos| videos.get(video_id));
+    let Some(video) = video else {
+        return RetryPlan {
+            video_id: video_id.to_string(),
+            platform: platform.to_string(),
+            failure: None,
+            media_path: None,
+            caption: String::new(),
+            error_code: Some(RETRY_VIDEO_NOT_FOUND.to_string()),
+            error_message: Some(format!("Unknown video id: {video_id}")),
+        };
+    };
+
+    let failure = video
+        .get("errors")
+        .and_then(|errors| errors.get(platform))
+        .filter(|value| !value.is_null());
+    let Some(failure) = failure else {
+        return RetryPlan {
+            video_id: video_id.to_string(),
+            platform: platform.to_string(),
+            failure: None,
+            media_path: None,
+            caption: String::new(),
+            error_code: Some(RETRY_NO_RECORDED_FAILURE.to_string()),
+            error_message: Some(format!("{video_id} has no recorded failure on {platform}.")),
+        };
+    };
+    let failure_document = if failure.is_object() {
+        failure.clone()
+    } else {
+        json!({"error": failure})
+    };
+
+    let suffix = video_id.rsplit(':').next().unwrap_or(video_id);
+    let mut matches: Vec<std::path::PathBuf> = std::fs::read_dir(download_dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_file())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.contains(suffix))
+                })
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(|extension| format!(".{}", extension.to_ascii_lowercase()))
+                        .is_some_and(|extension| VIDEO_SUFFIXES.contains(&extension.as_str()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    matches.sort();
+    let Some(media_path) = matches.into_iter().next() else {
+        return RetryPlan {
+            video_id: video_id.to_string(),
+            platform: platform.to_string(),
+            failure: Some(failure_document),
+            media_path: None,
+            caption: String::new(),
+            error_code: Some(RETRY_NO_LOCAL_FILE.to_string()),
+            error_message: Some(format!(
+                "No local file for {video_id} in {}. Re-run the source cycle (`xpst run`) or post \
+                 manually with `xpst post`.",
+                download_dir.display()
+            )),
+        };
+    };
+
+    RetryPlan {
+        video_id: video_id.to_string(),
+        platform: platform.to_string(),
+        failure: Some(failure_document),
+        media_path: Some(media_path),
+        caption: video
+            .get("caption")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        error_code: None,
+        error_message: None,
+    }
+}

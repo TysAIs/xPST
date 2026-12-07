@@ -46,6 +46,7 @@
 //! ```
 
 pub mod clock;
+pub mod fire;
 pub mod journal;
 pub mod manager;
 pub mod model;

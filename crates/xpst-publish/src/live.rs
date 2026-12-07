@@ -531,11 +531,12 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                     false
                 }
                 None => {
+                    let store = xpst_auth::credentials::CredentialStore::new(context.config_dir);
                     build_failures.insert(
                         platform.clone(),
-                        credential_message(platform).unwrap_or_else(|| {
-                            format!("{platform}: no credential is stored for this account")
-                        }),
+                        credential_message(platform, context.host.view(), &store).unwrap_or_else(
+                            || format!("{platform}: no credential is stored for this account"),
+                        ),
                     );
                     false
                 }
@@ -1120,7 +1121,18 @@ pub fn build_live_adapter(
         }
         "youtube" => {
             let document = youtube_token_document(view, &store)?;
-            crate::youtube::live_publisher_refreshing(&document).ok()
+            // `accounts.youtube.video_mode` reaches the adapter: `auto` asks the
+            // probe, `shorts`/`long` are the operator's standing choice. Without
+            // it the adapter would always ask the probe, and a file it cannot
+            // measure would be refused with `YOUTUBE_MODE_UNMEASURABLE` even
+            // though the config already answered the question.
+            let configured_mode = view.python_text("youtube", "video_mode");
+            let configured_mode = if configured_mode.trim().is_empty() {
+                "auto".to_owned()
+            } else {
+                configured_mode
+            };
+            crate::youtube::live_publisher_refreshing_with_mode(&document, &configured_mode).ok()
         }
         "x" => {
             let credentials = xpst_provider_x::Credentials::new(
@@ -1178,14 +1190,54 @@ pub fn youtube_token_document(
 /// service turns into a failed row and the run exits the auth family. Reproduced
 /// verbatim so the document matches — a different sentence here would be a
 /// different document for the same fact.
+///
+/// **YouTube has three, not one.** `SessionManager.get_youtube_service` — the
+/// path the engine actually takes, because `CrossPostEngine.__init__` hands
+/// every uploader its `session_manager` — distinguishes:
+///
+/// * no stored token and no token file → `YouTube is not configured yet (no
+///   stored OAuth token).` (the stranger-install fix: a fresh install must not
+///   be told its credentials expired when none ever existed);
+/// * a token document that will not load, or one that expired and could not be
+///   refreshed → `YouTube credentials expired or invalid.`;
+/// * `_get_service_direct` (the no-session-manager fallback) → `YouTube
+///   credentials expired or missing.`
+///
+/// `store` is what decides between them, so the sentence is a fact about the
+/// profile rather than a constant. Tranche 6 shipped only the third and its
+/// capture patched `_get_service` to raise it, which is why the difference was
+/// invisible until a real profile was driven.
 #[must_use]
-pub fn credential_message(platform: &str) -> Option<String> {
+pub fn credential_message(
+    platform: &str,
+    view: &xpst_surface::config_view::ConfigView,
+    store: &xpst_auth::credentials::CredentialStore,
+) -> Option<String> {
     match platform {
         "bluesky" => Some(NOT_CONFIGURED.to_owned()),
-        "youtube" => Some(crate::youtube::NOT_CONFIGURED.to_owned()),
+        "youtube" => Some(crate::youtube::credential_message(
+            youtube_token_document(view, store).as_ref(),
+            &youtube_token_path(view),
+        )),
         "x" => Some(crate::x::NOT_CONFIGURED.to_owned()),
         _ => None,
     }
+}
+
+/// The token file the shipped `accounts.youtube.token_file` names.
+///
+/// `_fix_legacy_paths` rewrites a `~/.xpst/` prefix to the config directory, and
+/// the default is `~/.xpst/credentials/youtube_token.json`; an empty field means
+/// the default, exactly as `youtube_token_document` reads it.
+#[must_use]
+pub fn youtube_token_path(view: &xpst_surface::config_view::ConfigView) -> String {
+    let path = view.python_text("youtube", "token_file");
+    let path = if path.trim().is_empty() {
+        "~/.xpst/credentials/youtube_token.json".to_owned()
+    } else {
+        path
+    };
+    xpst_config::expand_home(&path)
 }
 
 /// The message the shipped uploader raises when it has no credential.
