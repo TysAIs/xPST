@@ -468,6 +468,10 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
 #[must_use]
 pub fn batch_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
     let document = live_cli(outcome, exit_code);
+    let platforms = document
+        .get("platforms")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     let mut payload = serde_json::Map::new();
     payload.insert(
         "video_id".to_owned(),
@@ -481,27 +485,27 @@ pub fn batch_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
             .map(|caption| json!(caption.chars().take(80).collect::<String>()))
             .unwrap_or_else(|| json!("")),
     );
+    // `CrossPostResult.all_success` / `partial_success` are the ENGINE's own
+    // flags: every row published, or at least one did. The live `post`
+    // document's `status == "posted"` is a different question (it is false for a
+    // partial run), so the batch document derives them from the rows.
+    let rows: Vec<&Value> = platforms
+        .as_object()
+        .map(|rows| rows.values().collect())
+        .unwrap_or_default();
+    let published = rows
+        .iter()
+        .filter(|row| row.get("success").and_then(Value::as_bool) == Some(true))
+        .count();
     payload.insert(
         "all_success".to_owned(),
-        document
-            .get("all_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(!rows.is_empty() && published == rows.len()),
     );
     payload.insert(
         "partial_success".to_owned(),
-        document
-            .get("partial_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(published > 0 && published < rows.len()),
     );
-    payload.insert(
-        "platforms".to_owned(),
-        document
-            .get("platforms")
-            .cloned()
-            .unwrap_or_else(|| json!({})),
-    );
+    payload.insert("platforms".to_owned(), platforms);
     Value::Object(payload)
 }
 

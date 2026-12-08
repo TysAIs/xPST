@@ -24,10 +24,10 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::clock::utc_now_iso;
-use crate::model::{FailureRecord, Health, PostEntry, State, VideoRecord};
+use crate::model::{Health, PostEntry, State};
 use crate::store::{StateError, StateFile};
 
 /// One destination to record as published: what the platform returned.
@@ -120,29 +120,67 @@ impl StateManager {
             // `{"total_processed": 0, "platforms": {}}` — a different document
             // for the same fact. Only the keys the file already had are written
             // back, plus the one this call set.
-            let before = serde_json::to_value(&state.health).unwrap_or(Value::Null);
+            // The section keeps the FILE's own key order: every key the file
+            // carried stays where it was, and a key the mutation ADDED is
+            // appended in the typed order. (The shipped `_store.update` mutates
+            // the raw dict, so a `health` section never reorders.)
+            //
+            // The typed `Health` is a VIEW: a key the file never carried is
+            // absent from it, so a mutation that only touches `sources` must not
+            // materialise `last_check`/`last_wake_check` — the shipped
+            // `record_source_fetch_failure` writes `sources` and nothing else.
+            // The shipped `StateStore._ensure_state_keys` runs on every
+            // `_store.update`: a `health` section that lacks `sources` gains it
+            // (lazily, for legacy files) BEFORE the mutation is applied.
+            if !state.health.key_order.iter().any(|key| key == "sources") {
+                state.health.key_order.push("sources".to_string());
+            }
+            // The typed fields are read DIRECTLY, not through `Serialize`:
+            // `Health`'s own impl emits only the keys the document carried, so a
+            // mutation that ADDS a key would be invisible to a before/after diff
+            // taken through it.
+            let before = full_health_map(&state.health);
             let result = mutate(&mut state.health);
-            let after = serde_json::to_value(&state.health).unwrap_or(Value::Null);
-            if let (Value::Object(before), Value::Object(after)) = (&before, &after) {
+            let after = full_health_map(&state.health);
+            {
                 let mut kept = serde_json::Map::new();
-                for (key, value) in after {
-                    let existed = before.contains_key(key);
-                    let changed = before.get(key) != Some(value);
-                    if existed || changed {
+                for key in &state.health.key_order {
+                    if let Some(value) = after.get(key) {
                         kept.insert(key.clone(), value.clone());
                     }
                 }
+                for (key, value) in &after {
+                    if !kept.contains_key(key) {
+                        kept.insert(key.clone(), value.clone());
+                    }
+                }
+                // A key the file did not carry is written only when the mutation
+                // actually CHANGED it. The typed `Health` always serialises
+                // `last_check`/`last_wake_check` (as `null`), so a mutation that
+                // only touched `sources` must not materialise them.
+                let carried: Vec<String> = state.health.key_order.clone();
+                kept.retain(|key, value| {
+                    if carried.iter().any(|ordered| ordered == key) {
+                        return true;
+                    }
+                    // A key the file did not carry is written only when the
+                    // mutation actually SET it: the typed `Health` always
+                    // serialises `last_check`/`last_wake_check` as `null`, and
+                    // "absent before, null after" is not a change.
+                    match before.get(key) {
+                        Some(previous) => previous != value,
+                        None => !value.is_null(),
+                    }
+                });
+                // The section's own key order is what the next write emits, so
+                // it is exactly the order just kept — never the typed
+                // declaration, and never a key the file did not carry. Taken
+                // BEFORE the typed fields are drained out of `kept`.
+                let order: Vec<String> = kept.keys().cloned().collect();
                 // The typed fields are re-read from the map, so a key the file
                 // never carried stays absent instead of being written as a
-                // default (`null`, `0`, `{}`). The map is rebuilt in the
-                // shipped order (`platforms`, `sources`, `total_processed`,
-                // `last_check`, `last_wake_check`, then anything else), because
-                // the typed struct serialises in declaration order and the
-                // shipped `_store.update` preserves the file's own order.
-                // `Health` declares `platforms, sources, total_processed,
-                // last_check, last_wake_check` — the shipped `StateStore`'s own
-                // order — so the typed fields are filled from the kept map and
-                // `extra` keeps only the keys this build does not model.
+                // default (`null`, `0`, `{}`). `extra` keeps only the keys this
+                // build does not model.
                 state.health.platforms = kept
                     .remove("platforms")
                     .and_then(|value| serde_json::from_value(value).ok())
@@ -161,6 +199,7 @@ impl StateManager {
                 state.health.last_wake_check = kept
                     .remove("last_wake_check")
                     .and_then(|value| value.as_str().map(str::to_string));
+                state.health.key_order = order;
                 state.health.extra = kept.into_iter().collect();
             }
             result
@@ -194,9 +233,19 @@ impl StateManager {
             let Some(video) = state.posted_videos.get_mut(video_id) else {
                 return false;
             };
-            let cleared = !video.errors.is_empty() || !video.failed_attempts.is_empty();
-            video.errors.clear();
-            video.failed_attempts.clear();
+            let Some(record) = video.as_object_mut() else {
+                return false;
+            };
+            let cleared = record
+                .get("errors")
+                .and_then(Value::as_object)
+                .is_some_and(|errors| !errors.is_empty())
+                || record
+                    .get("failed_attempts")
+                    .and_then(Value::as_object)
+                    .is_some_and(|attempts| !attempts.is_empty());
+            record.remove("errors");
+            record.remove("failed_attempts");
             cleared
         })
     }
@@ -213,9 +262,19 @@ impl StateManager {
             let Some(video) = state.posted_videos.get_mut(video_id) else {
                 return false;
             };
-            let cleared = !video.errors.is_empty() || !video.failed_attempts.is_empty();
-            video.errors.clear();
-            video.failed_attempts.clear();
+            let Some(record) = video.as_object_mut() else {
+                return false;
+            };
+            let cleared = record
+                .get("errors")
+                .and_then(Value::as_object)
+                .is_some_and(|errors| !errors.is_empty())
+                || record
+                    .get("failed_attempts")
+                    .and_then(Value::as_object)
+                    .is_some_and(|attempts| !attempts.is_empty());
+            record.remove("errors");
+            record.remove("failed_attempts");
             cleared
         })
     }
@@ -239,48 +298,59 @@ impl StateManager {
         let content_hash = content_hash.filter(|hash| !hash.is_empty());
         self.file.update(|state| {
             let now = utc_now_iso();
-            state
-                .posted_videos
-                .entry(video_id.to_string())
-                .or_insert_with(|| VideoRecord {
-                    source_url: source_url.to_string(),
-                    source_platform: source_platform.to_string(),
-                    caption: caption.to_string(),
-                    downloaded_at: now.clone(),
-                    last_attempt: now.clone(),
-                    content_hash: content_hash.map(str::to_string),
-                    ..VideoRecord::default()
-                });
+            // `_add_posted_video_inner` creates a missing record with the eight
+            // keys it always writes, in its own order — the raw document, so a
+            // record the engine did not create keeps its own key set.
             let video = state
                 .posted_videos
-                .get_mut(video_id)
-                .expect("just inserted");
-            video.last_attempt = now.clone();
+                .entry(video_id.to_string())
+                .or_insert_with(|| {
+                    let mut record = serde_json::Map::new();
+                    record.insert("source_url".to_string(), json!(source_url));
+                    record.insert("source_platform".to_string(), json!(source_platform));
+                    record.insert("caption".to_string(), json!(caption));
+                    record.insert("posted_to".to_string(), json!({}));
+                    record.insert("downloaded_at".to_string(), json!(now));
+                    record.insert("last_attempt".to_string(), json!(now));
+                    record.insert(
+                        "content_hash".to_string(),
+                        content_hash.map_or(Value::Null, |hash| json!(hash)),
+                    );
+                    Value::Object(record)
+                });
+            let Some(record) = video.as_object_mut() else {
+                return;
+            };
+            record.insert("last_attempt".to_string(), json!(now));
             // `_add_posted_video_inner` writes `content_hash` on the record it
             // creates — `None` when the caller passed no hash — so the key is
             // present on a record the engine created.
-            if video.content_hash.is_none() && !video.extra.contains_key("content_hash") {
-                video.extra.insert("content_hash".to_string(), Value::Null);
+            if !record.contains_key("content_hash") {
+                record.insert("content_hash".to_string(), Value::Null);
             }
 
-            for (platform, post) in posted_to {
-                // A fresh entry: re-recording a tombstoned destination is a
-                // re-post, and the tombstone must not survive it.
-                video.posted_to.insert(
-                    platform.clone(),
-                    PostEntry {
-                        id: post.post_id.clone(),
-                        url: post.url.clone(),
-                        timestamp: post.timestamp.clone().unwrap_or_else(|| now.clone()),
-                        ..PostEntry::default()
-                    },
-                );
+            let posted = record
+                .entry("posted_to".to_string())
+                .or_insert_with(|| json!({}));
+            if let Some(posted) = posted.as_object_mut() {
+                for (platform, post) in posted_to {
+                    // A fresh entry: re-recording a tombstoned destination is a
+                    // re-post, and the tombstone must not survive it.
+                    let mut entry = serde_json::Map::new();
+                    entry.insert("id".to_string(), json!(post.post_id));
+                    entry.insert("url".to_string(), json!(post.url));
+                    entry.insert(
+                        "timestamp".to_string(),
+                        json!(post.timestamp.clone().unwrap_or_else(|| now.clone())),
+                    );
+                    posted.insert(platform.clone(), Value::Object(entry));
+                }
             }
 
             if let Some(hash) = content_hash {
                 state
                     .content_hashes
-                    .insert(hash.to_string(), video_id.to_string());
+                    .insert(hash.to_string(), json!(video_id));
             }
 
             // `_add_posted_video_inner` bumps `total_processed` and stamps
@@ -291,15 +361,16 @@ impl StateManager {
             state.health.last_check = Some(now.clone());
 
             for platform in posted_to.keys() {
-                if let Some(health) = state.health.platforms.get_mut(platform) {
-                    health.status = "ok".to_string();
-                    health.last_success = Some(
-                        posted_to
+                if let Some(Value::Object(health)) = state.health.platforms.get_mut(platform) {
+                    health.insert("status".to_string(), json!("ok"));
+                    health.insert(
+                        "last_success".to_string(),
+                        json!(posted_to
                             .get(platform)
                             .and_then(|post| post.timestamp.clone())
-                            .unwrap_or_else(|| now.clone()),
+                            .unwrap_or_else(|| now.clone())),
                     );
-                    health.failures = 0;
+                    health.insert("failures".to_string(), json!(0));
                 }
             }
         })
@@ -338,55 +409,78 @@ impl StateManager {
     ) -> Result<(), StateError> {
         self.file.update(|state| {
             let now = utc_now_iso();
-            state
-                .posted_videos
-                .entry(video_id.to_string())
-                .or_insert_with(|| VideoRecord {
-                    source_platform: source_platform.to_string(),
-                    caption: caption.to_string(),
-                    downloaded_at: now.clone(),
-                    last_attempt: now.clone(),
-                    ..VideoRecord::default()
-                });
+            // `_record_failure_inner` creates a missing record with the eight
+            // keys it always writes, in its own order — the raw document, so a
+            // record the engine did not create keeps its own key set.
             let video = state
                 .posted_videos
-                .get_mut(video_id)
-                .expect("just inserted");
-            video.last_attempt = now.clone();
-            if video.source_platform.is_empty() && !source_platform.is_empty() {
-                video.source_platform = source_platform.to_string();
+                .entry(video_id.to_string())
+                .or_insert_with(|| {
+                    let mut record = serde_json::Map::new();
+                    record.insert("source_url".to_string(), json!(""));
+                    record.insert("source_platform".to_string(), json!(source_platform));
+                    record.insert("caption".to_string(), json!(caption));
+                    record.insert("posted_to".to_string(), json!({}));
+                    record.insert("downloaded_at".to_string(), json!(now));
+                    record.insert("last_attempt".to_string(), json!(now));
+                    record.insert("content_hash".to_string(), Value::Null);
+                    record.insert("errors".to_string(), json!({}));
+                    Value::Object(record)
+                });
+            let Some(record) = video.as_object_mut() else {
+                return;
+            };
+            record.insert("last_attempt".to_string(), json!(now));
+            if record
+                .get("source_platform")
+                .and_then(Value::as_str)
+                .is_some_and(str::is_empty)
+                && !source_platform.is_empty()
+            {
+                record.insert("source_platform".to_string(), json!(source_platform));
             }
-            if video.caption.is_empty() && !caption.is_empty() {
-                video.caption = caption.to_string();
+            if record
+                .get("caption")
+                .and_then(Value::as_str)
+                .is_some_and(str::is_empty)
+                && !caption.is_empty()
+            {
+                record.insert("caption".to_string(), json!(caption));
             }
 
             // `_record_failure_inner` bumps the count from the record it is
             // about to replace, and writes the SAME record into `errors` and
             // `failed_attempts` — the two maps are one fact.
-            let count = video
-                .errors
-                .get(platform)
-                .and_then(|entry| entry.count)
+            let count = record
+                .get("errors")
+                .and_then(Value::as_object)
+                .and_then(|errors| errors.get(platform))
+                .and_then(|entry| entry.get("count"))
+                .and_then(Value::as_u64)
                 .unwrap_or(0)
                 + 1;
-            let record = FailureRecord {
-                error: Some(error.to_string()),
-                timestamp: Some(now.clone()),
-                count: Some(count),
-                extra: BTreeMap::new(),
-            };
-            video.errors.insert(platform.to_string(), record.clone());
-            video.failed_attempts.insert(platform.to_string(), record);
+            let mut failure = serde_json::Map::new();
+            failure.insert("error".to_string(), json!(error));
+            failure.insert("timestamp".to_string(), json!(now));
+            failure.insert("count".to_string(), json!(count));
+            let failure = Value::Object(failure);
+            for key in ["errors", "failed_attempts"] {
+                let map = record.entry(key.to_string()).or_insert_with(|| json!({}));
+                if let Some(map) = map.as_object_mut() {
+                    map.insert(platform.to_string(), failure.clone());
+                }
+            }
 
             // `_record_failure_inner` bumps the platform's failure count and
             // sets `last_error` to the ERROR TEXT (not a generic sentence).
             // `mark_video_failed` then calls `update_platform_health` once more
             // and the upload service once again, so one failed attempt counts 3
             // — the sink's own two bumps are the other two.
-            if let Some(health) = state.health.platforms.get_mut(platform) {
-                health.failures += 1;
-                health.status = "error".to_string();
-                health.set_last_error(Some(Value::String(error.to_string())));
+            if let Some(Value::Object(health)) = state.health.platforms.get_mut(platform) {
+                let failures = health.get("failures").and_then(Value::as_u64).unwrap_or(0) + 1;
+                health.insert("failures".to_string(), json!(failures));
+                health.insert("status".to_string(), json!("error"));
+                health.insert("last_error".to_string(), json!(error));
             }
         })
     }
@@ -412,23 +506,24 @@ impl StateManager {
     ) -> Result<(), StateError> {
         let now = utc_now_iso();
         self.file.update(|state| {
-            let Some(health) = state.health.platforms.get_mut(platform) else {
+            let Some(Value::Object(health)) = state.health.platforms.get_mut(platform) else {
                 return;
             };
             if status == "ok" {
-                health.status = "ok".to_string();
-                health.last_success = Some(now);
-                health.failures = 0;
-                health.set_last_error(None);
+                health.insert("status".to_string(), json!("ok"));
+                health.insert("last_success".to_string(), json!(now));
+                health.insert("failures".to_string(), json!(0));
+                health.insert("last_error".to_string(), Value::Null);
             } else {
-                health.status = status.to_string();
-                health.failures += 1;
+                health.insert("status".to_string(), json!(status));
+                let failures = health.get("failures").and_then(Value::as_u64).unwrap_or(0) + 1;
+                health.insert("failures".to_string(), json!(failures));
                 // `update_platform_health` sets `last_error` to the generic
                 // `"Platform error"` only when nothing set it already — the
                 // `record_failure` that runs alongside it writes the real
                 // sentence first.
-                if health.extra.get("last_error").is_none_or(Value::is_null) {
-                    health.set_last_error(Some(Value::String("Platform error".to_string())));
+                if health.get("last_error").is_none_or(Value::is_null) {
+                    health.insert("last_error".to_string(), json!("Platform error"));
                 }
             }
         })
@@ -448,17 +543,26 @@ impl StateManager {
             let Some(video) = state.posted_videos.get_mut(video_id) else {
                 return false;
             };
-            if video.posted_to.remove(platform).is_none() {
+            let Some(record) = video.as_object_mut() else {
+                return false;
+            };
+            let posted = record
+                .entry("posted_to".to_string())
+                .or_insert_with(|| json!({}));
+            let Some(posted) = posted.as_object_mut() else {
+                return false;
+            };
+            if posted.remove(platform).is_none() {
                 return false;
             }
-            if !video.posted_to.is_empty() {
+            if !posted.is_empty() {
                 return true;
             }
-            let hash = state
-                .posted_videos
-                .get(video_id)
-                .and_then(|video| video.content_hash.clone())
-                .filter(|hash| !hash.is_empty());
+            let hash = record
+                .get("content_hash")
+                .and_then(Value::as_str)
+                .filter(|hash| !hash.is_empty())
+                .map(str::to_string);
             if let Some(hash) = hash {
                 state.content_hashes.remove(&hash);
             }
@@ -485,18 +589,25 @@ impl StateManager {
             let Some(entry) = entry_mut(state, video_id, platform) else {
                 return false;
             };
-            entry.deleted = Some(true);
-            entry.deleted_at = Some(utc_now_iso());
-            entry.deleted_reason = Some(reason.to_string());
+            let Some(entry) = entry.as_object_mut() else {
+                return false;
+            };
+            entry.insert("deleted".to_string(), json!(true));
+            entry.insert("deleted_at".to_string(), json!(utc_now_iso()));
+            entry.insert("deleted_reason".to_string(), json!(reason));
             if let Some(detail) = detail.filter(|text| !text.is_empty()) {
-                entry.deleted_detail = Some(detail.to_string());
+                entry.insert("deleted_detail".to_string(), json!(detail));
             }
             // A hard delete supersedes the softer markers.
-            entry.delete_pending = None;
-            entry.delete_pending_at = None;
-            entry.delete_pending_reason = None;
-            entry.delete_pending_detail = None;
-            entry.visibility = None;
+            for key in [
+                "delete_pending",
+                "delete_pending_at",
+                "delete_pending_reason",
+                "delete_pending_detail",
+                "visibility",
+            ] {
+                entry.remove(key);
+            }
             true
         })
     }
@@ -516,9 +627,12 @@ impl StateManager {
             let Some(entry) = entry_mut(state, video_id, platform) else {
                 return false;
             };
-            entry.visibility = Some(visibility.to_string());
-            entry.soft_hidden = Some(true);
-            entry.soft_hidden_at = Some(utc_now_iso());
+            let Some(entry) = entry.as_object_mut() else {
+                return false;
+            };
+            entry.insert("visibility".to_string(), json!(visibility));
+            entry.insert("soft_hidden".to_string(), json!(true));
+            entry.insert("soft_hidden_at".to_string(), json!(utc_now_iso()));
             true
         })
     }
@@ -541,13 +655,16 @@ impl StateManager {
             let Some(entry) = entry_mut(state, video_id, platform) else {
                 return false;
             };
-            entry.delete_pending = Some(true);
-            entry.delete_pending_at = Some(utc_now_iso());
-            entry.delete_pending_reason = Some(reason.to_string());
+            let Some(entry) = entry.as_object_mut() else {
+                return false;
+            };
+            entry.insert("delete_pending".to_string(), json!(true));
+            entry.insert("delete_pending_at".to_string(), json!(utc_now_iso()));
+            entry.insert("delete_pending_reason".to_string(), json!(reason));
             if let Some(detail) = detail.filter(|text| !text.is_empty()) {
-                entry.delete_pending_detail = Some(detail.to_string());
+                entry.insert("delete_pending_detail".to_string(), json!(detail));
             }
-            entry.deleted = Some(false);
+            entry.insert("deleted".to_string(), json!(false));
             true
         })
     }
@@ -569,9 +686,7 @@ impl StateManager {
     /// `None` when the record is absent, exactly as `dict.get` answers.
     pub fn get_video(&mut self, video_id: &str) -> Result<Option<Value>, StateError> {
         let state = self.file.refresh()?;
-        Ok(state
-            .video(video_id)
-            .and_then(|video| serde_json::to_value(video).ok()))
+        Ok(state.video(video_id).cloned())
     }
 
     /// Is this video published on `platform`, with the post still live?
@@ -588,8 +703,11 @@ impl StateManager {
         let state = self.file.refresh()?;
         Ok(state
             .video(video_id)
-            .and_then(|video| video.posted_to.get(platform))
-            .is_some_and(|entry| !entry.is_empty() && entry.is_live()))
+            .and_then(|video| video.get("posted_to"))
+            .and_then(|posted| posted.get(platform))
+            .is_some_and(|entry| {
+                !PostEntry::value_is_empty(entry) && PostEntry::value_is_live(entry)
+            }))
     }
 
     /// `StateManager.mark_cross_posted(video_id, platform, ...)` — the shipped
@@ -686,9 +804,11 @@ impl StateManager {
         Ok(state.video(video_id).is_some_and(|video| {
             platforms.iter().all(|platform| {
                 video
-                    .posted_to
-                    .get(*platform)
-                    .is_some_and(|entry| !entry.is_empty() && entry.is_live())
+                    .get("posted_to")
+                    .and_then(|posted| posted.get(*platform))
+                    .is_some_and(|entry| {
+                        !PostEntry::value_is_empty(entry) && PostEntry::value_is_live(entry)
+                    })
             })
         }))
     }
@@ -696,7 +816,11 @@ impl StateManager {
     /// The video id recorded for a content hash, if any.
     pub fn get_by_hash(&mut self, content_hash: &str) -> Result<Option<String>, StateError> {
         let state = self.file.refresh()?;
-        Ok(state.content_hashes.get(content_hash).cloned())
+        Ok(state
+            .content_hashes
+            .get(content_hash)
+            .and_then(Value::as_str)
+            .map(str::to_string))
     }
 
     /// `StateManager.find_duplicate_by_hash(content_hash, exclude_platform)`.
@@ -711,18 +835,26 @@ impl StateManager {
         exclude_platform: Option<&str>,
     ) -> Result<Option<Duplicate>, StateError> {
         let state = self.file.refresh()?;
-        let Some(video_id) = state.content_hashes.get(content_hash).cloned() else {
+        let Some(video_id) = state
+            .content_hashes
+            .get(content_hash)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
             return Ok(None);
         };
         let Some(video) = state.video(&video_id) else {
             return Ok(None);
         };
         let mut posted: Vec<String> = video
-            .posted_to
-            .iter()
+            .get("posted_to")
+            .and_then(Value::as_object)
+            .map(|posted| posted.iter().collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
             .filter(|(platform, entry)| {
-                !entry.is_empty()
-                    && entry.is_live()
+                !PostEntry::value_is_empty(entry)
+                    && PostEntry::value_is_live(entry)
                     && exclude_platform.is_none_or(|excluded| platform.as_str() != excluded)
             })
             .map(|(platform, _)| platform.clone())
@@ -755,11 +887,12 @@ impl StateManager {
         }
         let state = self.file.refresh()?;
         Ok(state.posted_videos.iter().find_map(|(video_id, video)| {
-            let entry = video.posted_to.get(platform)?;
-            if entry.post_id() == candidate {
+            let entry = video.get("posted_to")?.get(platform)?;
+            if PostEntry::value_post_id(entry) == candidate {
                 return Some(video_id.clone());
             }
-            if !entry.url.is_empty() && entry.url.contains(candidate) {
+            let url = PostEntry::value_url(entry);
+            if !url.is_empty() && url.contains(candidate) {
                 return Some(video_id.clone());
             }
             None
@@ -767,15 +900,45 @@ impl StateManager {
     }
 }
 
-fn entry_mut<'a>(
-    state: &'a mut State,
-    video_id: &str,
-    platform: &str,
-) -> Option<&'a mut PostEntry> {
+/// Every key the typed `Health` models, plus the ones it does not.
+///
+/// `Health`'s `Serialize` emits only the keys the DOCUMENT carried (so a
+/// `state.json` keeps its own key set); a before/after diff inside
+/// `update_health` needs the full view instead, or a mutation that adds a key
+/// would look like no change at all.
+fn full_health_map(health: &Health) -> serde_json::Map<String, Value> {
+    let mut values = serde_json::Map::new();
+    values.insert(
+        "platforms".to_string(),
+        serde_json::to_value(&health.platforms).unwrap_or(Value::Null),
+    );
+    values.insert(
+        "sources".to_string(),
+        serde_json::to_value(&health.sources).unwrap_or(Value::Null),
+    );
+    values.insert(
+        "total_processed".to_string(),
+        Value::from(health.total_processed),
+    );
+    values.insert(
+        "last_check".to_string(),
+        serde_json::to_value(&health.last_check).unwrap_or(Value::Null),
+    );
+    values.insert(
+        "last_wake_check".to_string(),
+        serde_json::to_value(&health.last_wake_check).unwrap_or(Value::Null),
+    );
+    for (key, value) in &health.extra {
+        values.insert(key.clone(), value.clone());
+    }
+    values
+}
+
+fn entry_mut<'a>(state: &'a mut State, video_id: &str, platform: &str) -> Option<&'a mut Value> {
     state
         .posted_videos
         .get_mut(video_id)?
-        .posted_to
+        .get_mut("posted_to")?
         .get_mut(platform)
 }
 
@@ -819,9 +982,9 @@ mod tests {
                 Some("hash-1"),
             )
             .unwrap();
-        let entry = &manager.state().posted_videos["vid-1"].posted_to["youtube"];
-        assert_eq!(entry.id, "yt-9");
-        assert!(!entry.extra.contains_key("post_id"));
+        let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["youtube"];
+        assert_eq!(entry["id"], "yt-9");
+        assert!(entry.get("post_id").is_none());
         assert_eq!(
             manager.state().content_hashes["hash-1"],
             "vid-1",
@@ -839,15 +1002,20 @@ mod tests {
             .record_failure("vid-1", "tiktok", "rate limited")
             .unwrap();
         let video = &manager.state().posted_videos["vid-1"];
-        assert!(video.posted_to.is_empty(), "a failure is not a post");
-        assert_eq!(
-            video.errors["tiktok"].error.as_deref(),
-            Some("rate limited")
+        assert!(
+            video["posted_to"]
+                .as_object()
+                .is_some_and(|posted| posted.is_empty()),
+            "a failure is not a post"
         );
-        assert_eq!(video.errors["tiktok"].count, Some(1));
-        assert_eq!(video.failed_attempts["tiktok"].count, Some(1));
-        assert_eq!(manager.state().health.platforms["tiktok"].failures, 1);
-        assert_eq!(manager.state().health.platforms["tiktok"].status, "error");
+        assert_eq!(video["errors"]["tiktok"]["error"], "rate limited");
+        assert_eq!(video["errors"]["tiktok"]["count"], 1);
+        assert_eq!(video["failed_attempts"]["tiktok"]["count"], 1);
+        assert_eq!(manager.state().health.platforms["tiktok"]["failures"], 1);
+        assert_eq!(
+            manager.state().health.platforms["tiktok"]["status"],
+            "error"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

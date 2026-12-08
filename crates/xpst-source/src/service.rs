@@ -536,14 +536,24 @@ impl SourceService {
         };
         let now = utc_now_iso();
         let _ = manager.update_health(|health| {
-            let entry = health
-                .sources
-                .entry(source.to_string())
-                .or_insert_with(xpst_state::SourceHealth::default);
-            entry.status = "error".to_string();
-            entry.last_error = Some(error.to_string());
-            entry.last_error_at = Some(now.clone());
-            entry.consecutive_failures += 1;
+            let entry = health.sources.entry(source.to_string()).or_insert_with(|| {
+                serde_json::to_value(xpst_state::SourceHealth::default()).unwrap_or(Value::Null)
+            });
+            let Some(entry) = entry.as_object_mut() else {
+                return;
+            };
+            entry.insert("status".to_string(), serde_json::json!("error"));
+            entry.insert("last_error".to_string(), serde_json::json!(error));
+            entry.insert("last_error_at".to_string(), serde_json::json!(now));
+            let failures = entry
+                .get("consecutive_failures")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                + 1;
+            entry.insert(
+                "consecutive_failures".to_string(),
+                serde_json::json!(failures),
+            );
         });
     }
 
@@ -558,21 +568,32 @@ impl SourceService {
             .health
             .sources
             .get(source)
-            .is_some_and(|entry| entry.last_error.is_some() || entry.consecutive_failures > 0);
+            .is_some_and(|entry| {
+                entry
+                    .get("last_error")
+                    .is_some_and(|error| !error.is_null())
+                    || entry
+                        .get("consecutive_failures")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        > 0
+            });
         if !failing {
             return;
         }
         let now = utc_now_iso();
         let _ = manager.update_health(|health| {
-            let entry = health
-                .sources
-                .entry(source.to_string())
-                .or_insert_with(xpst_state::SourceHealth::default);
-            entry.status = "ok".to_string();
-            entry.last_error = None;
-            entry.last_error_at = None;
-            entry.consecutive_failures = 0;
-            entry.last_success = Some(now.clone());
+            let entry = health.sources.entry(source.to_string()).or_insert_with(|| {
+                serde_json::to_value(xpst_state::SourceHealth::default()).unwrap_or(Value::Null)
+            });
+            let Some(entry) = entry.as_object_mut() else {
+                return;
+            };
+            entry.insert("status".to_string(), serde_json::json!("ok"));
+            entry.insert("last_error".to_string(), Value::Null);
+            entry.insert("last_error_at".to_string(), Value::Null);
+            entry.insert("consecutive_failures".to_string(), serde_json::json!(0));
+            entry.insert("last_success".to_string(), serde_json::json!(now));
         });
     }
 }
@@ -607,9 +628,13 @@ fn is_posted(state: &Value, video_id: &str, platform: &str) -> bool {
 
 /// `_utc_now_iso()`: `datetime.now(timezone.utc).isoformat()`.
 fn utc_now_iso() -> String {
+    // `StateManager._utc_now_iso()`: `datetime.now(timezone.utc)` with the
+    // tzinfo STRIPPED, so the persisted stamp is naive UTC
+    // (`YYYY-MM-DDTHH:MM:SS.ffffff`, no offset). The `+00:00` suffix was a
+    // different document for the same fact.
     jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00")
+        .strftime("%Y-%m-%dT%H:%M:%S%.6f")
         .to_string()
 }
 

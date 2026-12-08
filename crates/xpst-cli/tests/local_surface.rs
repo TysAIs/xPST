@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 310;
+const EXPECTED_SCENARIOS: usize = 312;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -117,6 +117,25 @@ impl Profile {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch profile");
         Self { dir }
+    }
+
+    /// Seed a document the way the shipped `StateStore` writes it
+    /// (`json.dump` defaults: `, ` / `: ` separators, no indent), so a row that
+    /// records the file after the run compares the ENGINE's own bytes rather
+    /// than a pretty-printed seed the engine would never produce.
+    fn seed_json(&self, documents: &Value) {
+        let Some(entries) = documents.as_object() else {
+            return;
+        };
+        let root = self.dir.display().to_string();
+        for (relative, document) in entries {
+            let path = self.dir.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("seed directory");
+            }
+            let text = serde_json::to_string(document).expect("serialise the seed document");
+            std::fs::write(&path, text.replace("PROFILE", &root)).expect("seed json file");
+        }
     }
 
     fn seed(&self, seed: &Value) {
@@ -1238,6 +1257,7 @@ fn every_recorded_scenario_matches_the_python_engine() {
         }
         let profile = Profile::new(name);
         profile.seed(&row["seed"]);
+        profile.seed_json(&row["seed_json"]);
         profile.seed_binary(&row["binary"]);
         profile.mark_executable(&row["executable"]);
         profile.seed_sqlite(&row["sqlite"]);

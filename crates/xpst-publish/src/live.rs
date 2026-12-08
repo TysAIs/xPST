@@ -583,6 +583,42 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         }
     };
 
+    // The shipped `_process_video` asks `state.is_video_posted` BEFORE it builds
+    // an uploader: a destination that already carries this post is recorded
+    // `already_posted` (success, no provider call) and the run moves on. Without
+    // this the Rust engine re-attempted a destination the shipped engine skips —
+    // a failed row for a post that is already live, and a different `state.json`.
+    let already_posted: Vec<String> = {
+        let state = xpst_state::status::effective_state(context.config_dir);
+        confirmed
+            .destinations()
+            .iter()
+            .filter(|record| record.intent().is_some())
+            .map(|record| record.platform().to_owned())
+            .filter(|platform| {
+                state
+                    .get("posted_videos")
+                    .and_then(|videos| videos.get(&video_id))
+                    .and_then(|video| video.get("posted_to"))
+                    .and_then(|posted| posted.get(platform))
+                    .is_some_and(|entry| {
+                        !xpst_state::PostEntry::value_is_empty(entry)
+                            && xpst_state::PostEntry::value_is_live(entry)
+                    })
+            })
+            .collect()
+    };
+    let already_posted_indexes: Vec<usize> = confirmed
+        .destinations()
+        .iter()
+        .enumerate()
+        .filter(|(_, record)| already_posted.contains(&record.platform().to_owned()))
+        .map(|(index, _)| index)
+        .collect();
+    for index in already_posted_indexes {
+        confirmed.settle_already_posted(index);
+    }
+
     // A destination the plan would publish to but this engine has no adapter for
     // is a preflight refusal, not a half-executed plan. The factory is asked
     // once per destination here (it is cheap: it reads a credential and builds a
@@ -660,16 +696,80 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // uploader, the uploader raises, and the run reports one failed row and
     // exits 3. The pipeline settles only the destinations whose adapter could
     // not be built; every other destination publishes normally.
-    if !build_failures.is_empty() && built.is_empty() {
+    // A destination the shipped engine already recorded as posted is settled
+    // BEFORE this branch: it needs no adapter, so a run whose only remaining
+    // destination has no credential must not report the already-posted one as a
+    // credential failure.
+    let needs_adapter: Vec<String> = confirmed
+        .destinations()
+        .iter()
+        .filter(|record| record.intent().is_some() && record.needs_work(context.now_ms))
+        .map(|record| record.platform().to_owned())
+        .collect();
+    if !build_failures.is_empty() && built.is_empty() && !needs_adapter.is_empty() {
         // Nothing at all could be built: there is no pipeline to run, so the
         // report is assembled directly (the same rows the pipeline would have
         // settled, in the same order).
-        let report = credential_failure_report(
-            &confirmed,
-            &build_failures,
-            &request.body,
-            !request.media_paths.is_empty(),
-        );
+        // Only the destinations that still NEED an adapter are credential
+        // failures: one the shipped engine already recorded as posted was
+        // settled above and needs no uploader at all.
+        let pending: BTreeMap<String, String> = confirmed
+            .destinations()
+            .iter()
+            .filter(|record| record.intent().is_some() && record.needs_work(context.now_ms))
+            .map(|record| {
+                let platform = record.platform().to_owned();
+                let message = build_failures.get(&platform).cloned().unwrap_or_else(|| {
+                    format!("{platform}: no credential is stored for this account")
+                });
+                (platform, message)
+            })
+            .collect();
+        // The destinations the shipped engine already recorded as posted are
+        // part of the same document: `_process_video` reports them
+        // `already_posted` (success) alongside the rows that failed, in the
+        // plan's own order.
+        let mut entries: Vec<DestinationReport> = Vec::new();
+        for record in confirmed.destinations() {
+            if matches!(
+                record.outcome(),
+                Some(DestinationOutcome::SkippedDuplicate(_))
+            ) {
+                entries.push(DestinationReport::from_outcome(
+                    record.platform().to_owned(),
+                    DestinationOutcome::SkippedDuplicate(
+                        xpst_pipeline::outcome::DuplicateOutcome {
+                            existing_post_id: None,
+                            detail: None,
+                        },
+                    ),
+                ));
+            } else if record.intent().is_some() && record.needs_work(0) {
+                let platform = record.platform().to_owned();
+                let message = pending.get(&platform).cloned().unwrap_or_default();
+                entries.push(DestinationReport::from_outcome(
+                    platform.clone(),
+                    DestinationOutcome::Failed(xpst_pipeline::outcome::FailedOutcome {
+                        class: xpst_pipeline::outcome::FailureClass::Permanent,
+                        code: xpst_pipeline::pipeline::credential_failure_code(&platform)
+                            .to_owned(),
+                        detail: message,
+                        attempts: 0,
+                        metadata: xpst_pipeline::pipeline::credential_failure_metadata_for(
+                            &platform,
+                            &request.body,
+                            !request.media_paths.is_empty(),
+                            &route,
+                        ),
+                        declared_retryable:
+                            xpst_pipeline::pipeline::credential_failure_declares_retryable(
+                                &platform,
+                            ),
+                    }),
+                ));
+            }
+        }
+        let report = PlanReport::from_entries(confirmed.plan_id(), entries);
         // The shipped engine records the copy each destination was handed
         // BEFORE the uploader runs, so a destination whose uploader then failed
         // still carries it.
@@ -1321,7 +1421,24 @@ pub fn credential_message(
             youtube_token_document(view, store).as_ref(),
             &youtube_token_path(view),
         )),
-        "x" => Some(crate::x::NOT_CONFIGURED.to_owned()),
+        // The shipped `XUploader.post_text` dispatches on `auth_mode`: the
+        // cookie path (`twikit`) raises `X cookies not found. Run: xpst auth x`
+        // when no jar is stored, and only the `api_v2` path raises
+        // `X_API_V2_NOT_CONFIGURED`. Reporting the api_v2 sentence for a
+        // cookie-mode account is a different document for the same fact.
+        "x" => {
+            let mode = view.python_text("x", "auth_mode");
+            let mode = if mode.trim().is_empty() {
+                "cookies".to_owned()
+            } else {
+                mode.trim().to_ascii_lowercase()
+            };
+            if mode == "api_v2" {
+                Some(crate::x::NOT_CONFIGURED.to_owned())
+            } else {
+                Some(crate::x::COOKIES_NOT_FOUND.to_owned())
+            }
+        }
         _ => None,
     }
 }
@@ -1398,6 +1515,22 @@ fn credential_failure_states(
         .iter()
         .filter(|record| record.intent().is_some())
         .map(|record| {
+            // A destination the shipped engine already recorded as posted was
+            // settled before the adapters were built: it is not a failure row,
+            // it is the `already_posted` no-op the engine reports as published.
+            if matches!(
+                record.outcome(),
+                Some(DestinationOutcome::SkippedDuplicate(_))
+            ) {
+                return json!({
+                    "platform": record.platform(),
+                    "state": "posted",
+                    "reason": Value::Null,
+                    "is_failure": false,
+                    "resume_after": Value::Null,
+                    "connect_command": Value::Null,
+                });
+            }
             let message = failures.get(record.platform()).cloned().unwrap_or_default();
             json!({
                 "platform": record.platform(),
@@ -1409,31 +1542,4 @@ fn credential_failure_states(
             })
         })
         .collect()
-}
-
-/// The report for a run whose adapters could not be built.
-///
-/// A destination with no build failure (its adapter was built) is not in this
-/// report: the caller only takes this path when nothing could be built.
-fn credential_failure_report(
-    confirmed: &ConfirmedPlan,
-    failures: &BTreeMap<String, String>,
-    caption: &str,
-    has_media: bool,
-) -> PlanReport {
-    PlanReport::credential_failure(
-        confirmed.plan_id(),
-        confirmed
-            .destinations()
-            .iter()
-            .filter(|record| record.intent().is_some())
-            .map(|record| {
-                (
-                    record.platform().to_owned(),
-                    failures.get(record.platform()).cloned().unwrap_or_default(),
-                )
-            }),
-        caption,
-        has_media,
-    )
 }

@@ -442,6 +442,69 @@ RUN_CATCHUP_STATE = json.dumps(
     indent=2,
 )
 
+#: Two connected destinations AND a usable TikTok source: the shipped engine
+#: initialises a TikTok source only when `accounts.tiktok.username` is set, so a
+#: row that wants a fetched candidate must seed it (a config without it makes
+#: Python record a source failure and return `no_new_videos`).
+RUN_TWO_DESTINATIONS_SOURCE_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: true\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+#: A `state.json` in the SHIPPED `StateStore` shape (`json.dump` defaults, no
+#: indent) with one record already posted to YouTube under the raw source id and
+#: one destination (X) still missing. The shipped `_process_video` asks
+#: `state.is_video_posted` BEFORE it builds an uploader, so the YouTube row is an
+#: `already_posted` no-op (success, no provider call) and only X is attempted.
+#: The Rust engine re-attempted YouTube — a failed row for a post that is already
+#: live, and a different `state.json` — which no row could see because every
+#: batch row seeded an EMPTY `posted_videos`.
+RUN_ALREADY_POSTED_PARTIAL_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "111": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "",
+            "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
+#: A record whose destination was written by an OLDER engine: the id sits under
+#: the legacy `post_id` key and there is no `timestamp`. The shipped engine
+#: mutates the raw dict, so the record keeps exactly those keys; a typed
+#: `PostEntry` re-serialised it as `{"id": "", "url": …, "timestamp": "",
+#: "post_id": …}` — a different document for the same fact.
+RUN_LEGACY_RECORD_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "999": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "old",
+            "posted_to": {"youtube": {"post_id": "legacy-1", "url": "https://youtu.be/legacy-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
 #: `schedule run`'s live path: one due entry whose media file exists and whose
 #: destination has no credential. The entry must be CLAIMED (processing), fired
 #: once, and marked `failed` with the uploader's own sentence — never left in
@@ -5901,6 +5964,61 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A destination the shipped engine already recorded as posted is an
+        # `already_posted` no-op: success, no provider call, and the batch verdict
+        # reads it as a non-attempt. The Rust engine re-attempted it and reported
+        # a failed row for a post that is already live.
+        "name": "run_already_posted_destination_is_a_noop",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_ALREADY_POSTED_PARTIAL_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "mask_file_keys": ["last_check", "last_attempt", "downloaded_at", "timestamp"],
+        "files": ["state.json"],
+        "compare": "stdout",
+    },
+    {
+        # A record an older engine wrote keeps its own keys: the id under the
+        # legacy `post_id` spelling and no `timestamp`. The shipped engine mutates
+        # the raw dict, so the record survives the run byte for byte.
+        "name": "run_keeps_a_legacy_record_shape",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_LEGACY_RECORD_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "mask_file_keys": ["last_check", "last_attempt", "downloaded_at", "timestamp"],
+        "files": ["state.json"],
+        "compare": "stdout",
+    },
+    {
         # The same retry in text mode: the "Retrying …" line, then the failure.
         "name": "failures_retry_attempted_no_credential_text",
         "batch_clock": True,
@@ -5929,6 +6047,16 @@ SCENARIOS = [
 
 
 def seed_profile(scenario: dict, profile: Path) -> None:
+    # A `seed_json` block is written the way the shipped `StateStore` writes it
+    # (`json.dump` defaults: `, ` / `: ` separators, no indent), so a row that
+    # records the file after the run compares the ENGINE's own bytes rather than
+    # a pretty-printed seed the engine would never produce.
+    for relative, document in (scenario.get("seed_json") or {}).items():
+        target = profile / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(document).replace("PROFILE", str(profile)), encoding="utf-8"
+        )
     for relative, text in scenario["seed"].items():
         target = profile / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -6918,6 +7046,8 @@ def run_scenario(scenario: dict, python: str) -> dict:
         "compare": scenario["compare"],
         "exit_code": observed["exit_code"],
     }
+    if scenario.get("seed_json"):
+        record["seed_json"] = scenario["seed_json"]
     if scenario.get("substitutions"):
         record["substitutions"] = scenario["substitutions"]
     if scenario.get("sqlite"):

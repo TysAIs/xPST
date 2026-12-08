@@ -352,6 +352,16 @@ pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
             let document = crate::report::cli_platform_entry(&entry.platform, destination);
             let mut row = Row::from_entry(&entry.platform, &document);
             row.deferred = document.get("outcome").and_then(Value::as_str) == Some("deferred");
+            // The shipped `_process_video` records an idempotent `already_posted`
+            // no-op as `UploadResult(success=True, metadata={"already_posted":
+            // True})`, and `attempted()` reads that metadata marker — not the
+            // outcome word — to decide the row was never attempted. Without it a
+            // run whose only remaining destination was already posted counted as
+            // an attempt and the batch exited 10 where Python exited 0.
+            row.already_posted = matches!(
+                destination,
+                xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(_)
+            );
             rows.push(row);
         }
     }

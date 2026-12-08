@@ -49,7 +49,7 @@ pub const CANONICAL_POST_ID_KEY: &str = "id";
 pub const LEGACY_POST_ID_KEY: &str = "post_id";
 
 /// The platforms Python seeds into `health.platforms`.
-pub const DEFAULT_PLATFORMS: [&str; 5] = ["instagram", "threads", "tiktok", "x", "youtube"];
+pub const DEFAULT_PLATFORMS: [&str; 5] = ["youtube", "x", "instagram", "tiktok", "threads"];
 
 /// The whole document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,7 +57,7 @@ pub struct State {
     #[serde(default = "default_version")]
     pub version: u64,
     #[serde(default)]
-    pub posted_videos: BTreeMap<String, VideoRecord>,
+    pub posted_videos: serde_json::Map<String, Value>,
     #[serde(default)]
     pub health: Health,
     /// Always serialised, including as `{}`: the shipped `StateStore` writes
@@ -67,7 +67,7 @@ pub struct State {
     /// `StateStore` writes (`version`, `posted_videos`, `health`,
     /// `content_hashes`); the typed struct serialises in declaration order.
     #[serde(default)]
-    pub content_hashes: BTreeMap<String, String>,
+    pub content_hashes: serde_json::Map<String, Value>,
     /// Keys this build does not model, preserved verbatim (e.g. the legacy
     /// top-level `cross_posted` map older engines wrote).
     #[serde(flatten)]
@@ -82,8 +82,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             version: SCHEMA_VERSION,
-            posted_videos: BTreeMap::new(),
-            content_hashes: BTreeMap::new(),
+            posted_videos: serde_json::Map::new(),
+            content_hashes: serde_json::Map::new(),
             health: Health::default(),
             extra: BTreeMap::new(),
         }
@@ -98,12 +98,12 @@ impl State {
     }
 
     /// The video record, if tracked.
-    pub fn video(&self, video_id: &str) -> Option<&VideoRecord> {
+    pub fn video(&self, video_id: &str) -> Option<&Value> {
         self.posted_videos.get(video_id)
     }
 
     /// Mutable access to a video record.
-    pub fn video_mut(&mut self, video_id: &str) -> Option<&mut VideoRecord> {
+    pub fn video_mut(&mut self, video_id: &str) -> Option<&mut Value> {
         self.posted_videos.get_mut(video_id)
     }
 }
@@ -127,7 +127,7 @@ pub struct VideoRecord {
     #[serde(default)]
     pub caption: String,
     #[serde(default)]
-    pub posted_to: BTreeMap<String, PostEntry>,
+    pub posted_to: serde_json::Map<String, Value>,
     /// Absent from a record the engine did not create, and always written by
     /// the two methods that create one — so an empty value is skipped and a
     /// record the engine wrote keeps its key.
@@ -264,11 +264,11 @@ pub struct VideoRecord {
     #[serde(default)]
     pub content_hash: Option<String>,
     /// Per-platform error records (`record_failure`). Absent until a failure.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub errors: BTreeMap<String, FailureRecord>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub errors: serde_json::Map<String, Value>,
     /// Legacy duplicate of `errors`, written by the same call.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub failed_attempts: BTreeMap<String, FailureRecord>,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub failed_attempts: serde_json::Map<String, Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -277,7 +277,9 @@ impl VideoRecord {
     /// True when the video is published somewhere that still exists: at least
     /// one destination record, none of them a tombstone.
     pub fn is_posted_anywhere(&self) -> bool {
-        self.posted_to.values().any(PostEntry::is_live)
+        self.posted_to
+            .values()
+            .any(|entry| !PostEntry::value_is_empty(entry) && PostEntry::value_is_live(entry))
     }
 }
 
@@ -333,6 +335,50 @@ impl PostEntry {
     /// A live (non-tombstone) post.
     pub fn is_live(&self) -> bool {
         self.deleted != Some(true)
+    }
+
+    /// The same two questions, asked of the RAW document.
+    ///
+    /// `state.json` is held as raw JSON (the shipped engine mutates a dict, so a
+    /// record it did not write keeps its own key set and key order), which means
+    /// the typed [`PostEntry`] is only a view. These are the shipped
+    /// `is_posted`'s own tests — `if not entry: return False` and
+    /// `not entry.get("deleted", False)` — applied to the value as it sits in
+    /// the file.
+    pub fn value_is_live(entry: &Value) -> bool {
+        entry.get("deleted").and_then(Value::as_bool) != Some(true)
+    }
+
+    /// `if not entry` — an empty object (or a null) is not a post.
+    pub fn value_is_empty(entry: &Value) -> bool {
+        match entry {
+            Value::Null => true,
+            Value::Object(map) => map.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// The platform post id from the raw document: canonical `id` first, the
+    /// legacy `post_id` second.
+    pub fn value_post_id(entry: &Value) -> String {
+        for key in ["id", LEGACY_POST_ID_KEY] {
+            if let Some(text) = entry.get(key).and_then(scalar_str) {
+                let text = text.trim();
+                if !text.is_empty() {
+                    return text.to_string();
+                }
+            }
+        }
+        String::new()
+    }
+
+    /// The `url` from the raw document.
+    pub fn value_url(entry: &Value) -> String {
+        entry
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
     }
 
     /// Nothing at all was recorded — `{}` in the file.
@@ -398,40 +444,129 @@ pub struct FailureRecord {
 }
 
 /// `health`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Health {
-    /// The shipped `StateStore` writes `total_processed`, `last_check`,
-    /// `last_wake_check`, `platforms`, `sources` — in that order — so the
+    /// The shipped `StateStore._empty_state` writes `platforms, sources,
+    /// total_processed, last_check, last_wake_check` — in that order — so the
     /// fields are declared in it: the typed struct serialises in declaration
     /// order, and a `state.json` whose key order moved is a different document
-    /// for the same fact.
+    /// for the same fact. (A section the file already carried keeps the FILE's
+    /// own order through `StateManager::update_health`, which rebuilds it from
+    /// the document rather than from this declaration.)
+    #[serde(default)]
+    pub platforms: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub sources: serde_json::Map<String, Value>,
     #[serde(default)]
     pub total_processed: u64,
     #[serde(default)]
     pub last_check: Option<String>,
     #[serde(default)]
     pub last_wake_check: Option<String>,
-    #[serde(default)]
-    pub platforms: BTreeMap<String, PlatformHealth>,
-    #[serde(default)]
-    pub sources: BTreeMap<String, SourceHealth>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+    /// The key order the FILE carried, when it was read from one.
+    ///
+    /// The shipped `StateManager._store.update` mutates the raw dict, so a
+    /// `health` section keeps the order it was written in — `_empty_state`'s
+    /// `platforms, sources, total_processed, last_check, last_wake_check`, or
+    /// whatever an older engine wrote. A `serde(flatten)` map serialises before
+    /// the struct's own fields, so the typed order alone cannot reproduce it;
+    /// `StateManager::update_health` rebuilds the section from this list.
+    #[serde(skip)]
+    pub key_order: Vec<String>,
+}
+
+/// `health` serialises in the FILE's key order.
+///
+/// The shipped `StateManager._store.update` mutates the raw dict, so a `health`
+/// section keeps the order it was written in — `_empty_state`'s `platforms,
+/// sources, total_processed, last_check, last_wake_check`, or whatever an older
+/// engine wrote. A derived `Serialize` cannot reproduce that: a
+/// `serde(flatten)` map is emitted BEFORE the struct's own fields, so
+/// `last_error` would jump to the front of a platform's row and the section
+/// itself would always come out in declaration order. [`Health::key_order`]
+/// carries the order the document had, and this impl emits it.
+impl Serialize for Health {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+
+        let mut values: serde_json::Map<String, Value> = serde_json::Map::new();
+        values.insert(
+            "platforms".to_string(),
+            serde_json::to_value(&self.platforms).unwrap_or(Value::Null),
+        );
+        values.insert(
+            "sources".to_string(),
+            serde_json::to_value(&self.sources).unwrap_or(Value::Null),
+        );
+        values.insert(
+            "total_processed".to_string(),
+            Value::from(self.total_processed),
+        );
+        values.insert(
+            "last_check".to_string(),
+            serde_json::to_value(&self.last_check).unwrap_or(Value::Null),
+        );
+        values.insert(
+            "last_wake_check".to_string(),
+            serde_json::to_value(&self.last_wake_check).unwrap_or(Value::Null),
+        );
+        for (key, value) in &self.extra {
+            values.insert(key.clone(), value.clone());
+        }
+
+        // Exactly the keys the document carried (in its order), then anything
+        // this build does not model. A typed field the file never carried is
+        // NOT invented: the shipped `_store.update` mutates the raw dict, so a
+        // `health` section keeps its own key set — `record_source_fetch_failure`
+        // writes `sources` and leaves `last_check` absent.
+        let mut map = serializer.serialize_map(Some(values.len()))?;
+        for key in &self.key_order {
+            if let Some(value) = values.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        for (key, value) in &self.extra {
+            if !self.key_order.iter().any(|ordered| ordered == key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
 }
 
 impl Default for Health {
     fn default() -> Self {
         let platforms = DEFAULT_PLATFORMS
             .iter()
-            .map(|name| ((*name).to_string(), PlatformHealth::default()))
+            .map(|name| {
+                (
+                    (*name).to_string(),
+                    serde_json::to_value(PlatformHealth::default()).unwrap_or(Value::Null),
+                )
+            })
             .collect();
         Self {
             platforms,
-            sources: BTreeMap::new(),
+            sources: serde_json::Map::new(),
             total_processed: 0,
             last_check: None,
             last_wake_check: None,
             extra: BTreeMap::new(),
+            // `StateStore._empty_state`'s own order, so a document this engine
+            // CREATES is the shipped document. A document it READS keeps the
+            // order the file carried (`parse_state_document`).
+            key_order: vec![
+                "platforms".to_string(),
+                "sources".to_string(),
+                "total_processed".to_string(),
+                "last_check".to_string(),
+                "last_wake_check".to_string(),
+            ],
         }
     }
 }
@@ -593,7 +728,10 @@ mod tests {
                 "quota_reset_at": "t"}}, "future_health": [1, 2]},
             "future_root": {"a": 1}
         }"#;
-        let state: State = serde_json::from_str(text).unwrap();
+        // Through the real read path: `parse_state_document` is what records
+        // the `health` section's own key order, and `Health`'s `Serialize`
+        // emits exactly the keys the document carried.
+        let state = crate::store::parse_state_document(text, "test").unwrap();
         let written = serde_json::to_value(&state).unwrap();
         assert_eq!(written["future_root"]["a"], 1);
         assert_eq!(written["health"]["future_health"][1], 2);

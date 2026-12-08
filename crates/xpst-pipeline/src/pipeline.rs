@@ -258,6 +258,11 @@ impl PlanReport {
         }
     }
 
+    /// Append one destination's row (a caller assembling a report by hand).
+    pub fn push_entry(&mut self, entry: DestinationReport) {
+        self.entries.push(entry);
+    }
+
     /// A report for a run whose adapters could not be built.
     ///
     /// The shipped engine builds one uploader per platform, the uploader raises
@@ -277,11 +282,28 @@ impl PlanReport {
         caption: &str,
         has_media: bool,
     ) -> Self {
+        Self::credential_failure_for_route(plan_id, platforms, caption, has_media, "video")
+    }
+
+    /// The same, for a caller that knows the route the attempt took.
+    ///
+    /// The shipped `upload_service` stamps `caption_sent` on the MEDIA path
+    /// only, so a TEXT post to X that fails on a missing credential carries
+    /// `{}` — the text path never writes it.
+    #[must_use]
+    pub fn credential_failure_for_route(
+        plan_id: impl Into<String>,
+        platforms: impl IntoIterator<Item = (String, String)>,
+        caption: &str,
+        has_media: bool,
+        route: &str,
+    ) -> Self {
         let entries = platforms
             .into_iter()
             .map(|(platform, message)| {
                 let code = credential_failure_code(&platform).to_owned();
-                let metadata = credential_failure_metadata(&platform, caption, has_media);
+                let metadata =
+                    credential_failure_metadata_for(&platform, caption, has_media, route);
                 let declared_retryable = credential_failure_declares_retryable(&platform);
                 DestinationReport::from_outcome(
                     platform,
@@ -940,10 +962,28 @@ pub fn credential_failure_metadata(
     caption: &str,
     has_media: bool,
 ) -> serde_json::Value {
+    credential_failure_metadata_for(platform, caption, has_media, "video")
+}
+
+/// The same, for a caller that knows the route the attempt took.
+///
+/// The shipped `upload_service` stamps `caption_sent` on the MEDIA path only
+/// (`upload_to_platform`), so a TEXT post to X that fails on a missing
+/// credential carries `{}` — the text path never writes it. A batch command
+/// that published a video and one that published text therefore report
+/// different `metadata` objects for the same missing credential, and the
+/// document is compared.
+pub fn credential_failure_metadata_for(
+    platform: &str,
+    caption: &str,
+    has_media: bool,
+    route: &str,
+) -> serde_json::Value {
+    let media_route = route != "text";
     match crate::intent::normalize_platform(platform).as_str() {
         "bluesky" => serde_json::json!({"code": "auth"}),
         "youtube" => serde_json::json!({"caption_sent": caption}),
-        "x" if has_media => serde_json::json!({"caption_sent": caption}),
+        "x" if has_media && media_route => serde_json::json!({"caption_sent": caption}),
         _ => serde_json::Value::Object(serde_json::Map::new()),
     }
 }

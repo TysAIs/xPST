@@ -33,8 +33,8 @@ use xpst_core::envelope::VideoMode;
 use xpst_core::plan::{DestinationVerdict, RoutePlan};
 
 use crate::outcome::{
-    DestinationOutcome, OutcomeCounts, PublishEvidence, PublishedOutcome, RefusalSource,
-    RefusedOutcome,
+    DestinationOutcome, DuplicateOutcome, OutcomeCounts, PublishEvidence, PublishedOutcome,
+    RefusalSource, RefusedOutcome,
 };
 
 /// How long an attempt lease lasts before another owner may claim it.
@@ -552,6 +552,23 @@ impl ConfirmedPlan {
             plan_id,
             content_hash,
             destinations,
+        }
+    }
+
+    /// Settle a destination the shipped engine recorded as a POST before the
+    /// attempt (an idempotent `already_posted` no-op).
+    ///
+    /// The shipped `_process_video` asks `state.is_video_posted` first and, when
+    /// the destination already carries the post, records
+    /// `UploadResult(success=True, metadata={"already_posted": True})` WITHOUT
+    /// calling the uploader. The batch verdict reads that row as a non-attempt
+    /// (nothing to do), and the document reports it `published`.
+    pub fn settle_already_posted(&mut self, index: usize) {
+        if let Some(record) = self.destinations.get_mut(index) {
+            record.outcome = Some(DestinationOutcome::SkippedDuplicate(DuplicateOutcome {
+                existing_post_id: None,
+                detail: None,
+            }));
         }
     }
 
