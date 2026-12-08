@@ -572,6 +572,18 @@ pub fn python_style_json_compact(value: &JsonValue) -> Result<String, String> {
     Ok(out)
 }
 
+/// [`python_style_json_compact`] with `ensure_ascii=False` (raw UTF-8).
+///
+/// `json.dump(state, tmp, default=str, ensure_ascii=False)` — the shipped
+/// `StateStore._atomic_write` call, and the one every `state.json` on disk was
+/// written by. A caption with a non-ASCII character is the difference between
+/// the two renderers, so the state writer asks for this one.
+pub fn python_style_json_compact_utf8(value: &JsonValue) -> Result<String, String> {
+    let mut out = String::new();
+    write_json_serde(value, 0, false, false, &mut out);
+    Ok(out)
+}
+
 fn write_json_serde(
     value: &JsonValue,
     depth: usize,

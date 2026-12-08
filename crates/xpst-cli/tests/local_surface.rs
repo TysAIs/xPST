@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 312;
+const EXPECTED_SCENARIOS: usize = 313;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -1340,6 +1340,13 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 let actual = stdout.replace(&profile.path().display().to_string(), "<PROFILE>");
                 let actual = masked_stdout(&actual, row);
                 assert_eq!(actual, expected, "scenario `{name}` stdout drifted");
+                // A `stdout` row that records a written file compares it too.
+                // It did not, and that is how a whole-file difference in
+                // `state.json` (compact `serde_json` separators where the
+                // shipped engine writes `json.dump`'s `", "` / `": "`) survived
+                // five review rounds: every batch row is a `stdout` row, so
+                // `files` was recorded and never asserted.
+                assert_files_match(row, &profile, name);
             }
             "text" => {
                 // The config-error path is Rich text on stdout plus a

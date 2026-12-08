@@ -523,6 +523,34 @@ SCHEDULE_DUE_LIVE = json.dumps(
     indent=2,
 )
 
+#: `schedule run`'s TEXT route: X is the only enabled destination and there is
+#: no cookie jar, so the entry fails with `_text_failure`'s sentence.
+SCHEDULE_TEXT_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: true\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: One due TEXT entry: no `video_path`, `content_type: text`, X as the target.
+SCHEDULE_DUE_TEXT = json.dumps(
+    [
+        {
+            "id": "e-text",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "",
+            "caption": "hello from the queue",
+            "content_type": "text",
+            "platforms": ["x"],
+        }
+    ],
+    indent=2,
+)
+
 #: `backfill`'s live path: one record missing YouTube, its file present, and a
 #: destination with no credential. The shipped engine re-posts through
 #: `post_manual`, so a NEW record keyed on the FILE appears and the original
@@ -5844,6 +5872,40 @@ SCENARIOS = [
         },
         "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
         "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # `schedule run`'s TEXT route: a due `content_type: "text"` entry to X
+        # with no cookie jar. The shipped engine fires it through
+        # `engine.post_text` → `upload_text_to_platform` → `uploader.post_text`,
+        # whose failure mapper is `_text_failure` — so the sentence is
+        # `X_POST_TEXT_ERROR: …`, not the media path's `X_UPLOAD_ERROR: …`. And
+        # `upload_text_to_platform` records NOTHING on failure (no
+        # `mark_video_failed`, no `update_platform_health`), while
+        # `CrossPostEngine.post_text` still ends with `self.state.save()` — so
+        # `state.json` is materialised with the facts it already had and carries
+        # no dead-letter record.
+        #
+        # Both halves were wrong in the Rust engine and no row could see either:
+        # the only live `schedule run` row fired a VIDEO entry, and the only
+        # `post --text` rows were dry runs.
+        "name": "schedule_run_text_entry_reports_the_text_sentence",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_TEXT_CONFIG,
+            "schedule.json": SCHEDULE_DUE_TEXT,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json", "state.json"],
         "compare": "stdout",
     },
     {

@@ -56,9 +56,17 @@ pub const NOT_CONFIGURED: &str =
                                   access_token_secret in config, or switch auth_mode to 'cookies'.";
 
 /// The sentence the shipped `SessionManager.get_x_client` raises when no cookie
-/// jar is stored — the cookie-mode text path's own failure
-/// (`XUploader._text_failure` wraps it as `X_UPLOAD_ERROR: …`).
+/// jar is stored — the cookie-mode MEDIA path's own failure
+/// (`XUploader._upload_twikit`'s generic `except` wraps it as `X_UPLOAD_ERROR: …`).
 pub const COOKIES_NOT_FOUND: &str = "X_UPLOAD_ERROR: X cookies not found. Run: xpst auth x";
+
+/// The same fact on the TEXT path.
+///
+/// `XUploader._text_failure`'s generic fallback wraps the identical
+/// `SessionManager` sentence as `X_POST_TEXT_ERROR: …`, so a text post that has
+/// no cookie jar reports a different document from a video post that has none.
+/// Both are the shipped engine's own text; the route decides which.
+pub const COOKIES_NOT_FOUND_TEXT: &str = "X_POST_TEXT_ERROR: X cookies not found. Run: xpst auth x";
 
 /// The sentence the shipped uploader raises when the session is gone.
 pub const SESSION_EXPIRED: &str = "X_SESSION_EXPIRED: Run 'xpst auth x'";

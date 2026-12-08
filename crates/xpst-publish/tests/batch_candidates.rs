@@ -501,3 +501,96 @@ fn the_record_id_is_the_callers_when_it_has_one() {
         "a manual post keys on the file, not on a source id"
     );
 }
+
+/// 6. A TEXT post that fails records NOTHING, and still materialises the
+///    document.
+///
+/// The shipped `upload_text_to_platform` writes no `mark_video_failed` and no
+/// `update_platform_health` on failure — only the circuit breaker and a
+/// notification — while `CrossPostEngine.post_text` ends with
+/// `self.state.save()`. So the document exists, `posted_videos` is empty, and
+/// the platform table is untouched. The Rust engine wrote a dead-letter record
+/// (and bumped `health.platforms.x` three times) for a text post, which is a
+/// document the shipped engine never produces and which nothing could clear:
+/// `failures retry` resolves a target from a local media file, and a text post
+/// has none.
+#[test]
+fn a_failed_text_post_records_no_dead_letter_and_still_writes_the_document() {
+    let dir = profile("text-failure");
+    // X is the only enabled destination and there is no cookie jar.
+    std::fs::write(
+        dir.join("config.yaml"),
+        format!(
+            "version: 4\n\
+             video:\n  download_dir: {}/downloads\n\
+             accounts:\n  youtube:\n    enabled: false\n\
+             \x20 x:\n    enabled: true\n  instagram:\n    enabled: false\n\
+             \x20 tiktok:\n    enabled: false\n",
+            dir.display()
+        ),
+    )
+    .expect("seed config");
+    let config = view(&dir);
+    let env = environment(&dir);
+    let host = Host::new(&config, &dir, &env);
+    let request =
+        xpst_publish::request::PostRequest::from_cli(xpst_publish::request::CliArguments {
+            text: Some("hello from the queue".to_string()),
+            platforms: Some("x".to_string()),
+            ..xpst_publish::request::CliArguments::default()
+        })
+        .expect("a valid text post");
+    let runtime = runtime();
+    let adapters = |platform: &str| xpst_publish::live::build_live_adapter(&config, &dir, platform);
+    let account = |_: &str| "default".to_string();
+    let context = xpst_publish::live::LiveContext {
+        host: &host,
+        config_dir: &dir,
+        env: &env,
+        now_ms: INSIDE_WINDOW_MS,
+        now: xpst_publish::now(&env).to_zoned_datetime(xpst_publish::window::local_zone()),
+        account: &account,
+        owner: "batch-test",
+        shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: &adapters,
+    };
+    let outcome = runtime.block_on(xpst_publish::live::publish_live_with(&context, &request));
+    let LiveOutcome::Published { report, .. } = &outcome else {
+        panic!(
+            "the text post must reach the publish path: {}",
+            describe_outcome(&outcome)
+        );
+    };
+    let row = report.entry("x").expect("one destination row");
+    let sentence = match &row.outcome {
+        Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) => failed.detail.clone(),
+        other => panic!("the destination must fail: {other:?}"),
+    };
+    assert!(
+        sentence.starts_with("X_POST_TEXT_ERROR: X cookies not found"),
+        "the TEXT path's own sentence, not the media path's: {sentence}"
+    );
+
+    let state: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("state.json"))
+            .expect("the shipped post_text still saves the document"),
+    )
+    .expect("state.json is JSON");
+    assert_eq!(
+        state["posted_videos"],
+        json!({}),
+        "a failed TEXT post records no dead-letter entry: {state}"
+    );
+    assert_eq!(
+        state["health"]["platforms"]["x"]["failures"],
+        json!(0),
+        "a failed TEXT post does not bump the platform's failure count: {state}"
+    );
+}
+
+fn describe_outcome(outcome: &LiveOutcome) -> String {
+    match outcome {
+        LiveOutcome::Published { status, .. } => format!("published: {status}"),
+        other => format!("{}", xpst_publish::report::live_cli(other, 0)),
+    }
+}
