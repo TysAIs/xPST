@@ -381,3 +381,73 @@ fn the_readme_ported_and_stub_tables_match_the_registry() {
         "crates/xpst-mcp/README.md no longer matches the stubbed set"
     );
 }
+
+/// The per-action read allowlist must be the Python one, tool for tool and
+/// action for action.
+///
+/// `_READ_ONLY_ACTIONS` is a dict literal in the Python registry; this parses
+/// its `"tool": frozenset({"a", "b"})` rows with the same line scanner the
+/// mutating-set check uses, so a tool that gains or loses a read action on one
+/// side fails here instead of silently diverging.
+#[test]
+fn read_only_actions_match_python() {
+    let source = python_server_source();
+    let marker = "_READ_ONLY_ACTIONS: dict[str, frozenset[str]] = {";
+    let start = source
+        .find(marker)
+        .unwrap_or_else(|| panic!("cannot find {marker} in the Python registry"));
+    let body = &source[start + marker.len()..];
+    let end = body
+        .find("\n}")
+        .unwrap_or_else(|| panic!("unterminated _READ_ONLY_ACTIONS literal"));
+
+    let mut python: Vec<(String, Vec<String>)> = Vec::new();
+    for line in body[..end].lines() {
+        let code = line.split('#').next().unwrap_or_default().trim();
+        if code.is_empty() {
+            continue;
+        }
+        let Some((tool, rest)) = code.split_once(':') else {
+            continue;
+        };
+        let tool = tool.trim().trim_matches('"').to_string();
+        let mut actions: Vec<String> = Vec::new();
+        let mut remainder = rest;
+        while let Some(open) = remainder.find('"') {
+            let after = &remainder[open + 1..];
+            let Some(close) = after.find('"') else { break };
+            actions.push(after[..close].to_string());
+            remainder = &after[close + 1..];
+        }
+        actions.sort();
+        python.push((tool, actions));
+    }
+    python.sort();
+
+    let mut rust: Vec<(String, Vec<String>)> = guard::READ_ONLY_ACTIONS
+        .iter()
+        .map(|(tool, actions)| {
+            let mut actions: Vec<String> = actions.iter().map(|a| a.to_string()).collect();
+            actions.sort();
+            (tool.to_string(), actions)
+        })
+        .collect();
+    rust.sort();
+
+    assert_eq!(
+        rust, python,
+        "per-action read allowlists drifted from _READ_ONLY_ACTIONS"
+    );
+}
+
+/// Every tool named in the read allowlist is still classified as mutating, so
+/// the generated docs and the security audit keep telling the truth about it.
+#[test]
+fn read_only_action_tools_are_still_mutating() {
+    for (tool, _) in guard::READ_ONLY_ACTIONS {
+        assert!(
+            guard::MUTATING_TOOLS.contains(tool),
+            "{tool} has read actions but is not in MUTATING_TOOLS"
+        );
+    }
+}

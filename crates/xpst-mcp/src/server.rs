@@ -133,7 +133,7 @@ impl ServerHandler for XpstMcp {
 
         let policy = self.policy();
         if let Err(denied) = policy
-            .permits(entry)
+            .permits(entry, &arguments)
             .and_then(|()| policy.confirms(entry, &arguments))
         {
             return Ok(error_result(&denied).into());

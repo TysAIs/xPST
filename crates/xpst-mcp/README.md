@@ -105,7 +105,13 @@ Ported from `_guardrail_block()` in the Python server, message for message.
 - Every tool carries a `read_only` classification. Mutating tools are exactly
   the Python `_MUTATING_TOOLS` set (`guard.rs`), asserted against that source by
   the parity test.
-- `XPST_MCP_READONLY=1` refuses every mutating call outright.
+- One tool is tiered per **call**, not per name: `xpst_publish_job` with
+  `action: "status"` or `action: "list"` reads the local job ledger and is free,
+  while `create`/`cancel` — and any call whose `action` is absent or
+  unrecognised — are gated exactly like a mutation (`READ_ONLY_ACTIONS`, also
+  asserted against the Python `_READ_ONLY_ACTIONS` by the parity test).
+- `XPST_MCP_READONLY=1` refuses every mutating call outright. It does not refuse
+  reads, so the `xpst_publish_job` read actions stay available under it.
 - Without `XPST_MCP_ALLOW_MUTATIONS=1`, mutating calls are refused by default.
 - `XPST_MCP_REQUIRE_CONFIRM=1` allows them only when the call carries
   `"confirm": true`.

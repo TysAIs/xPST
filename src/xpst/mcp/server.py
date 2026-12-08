@@ -1476,7 +1476,14 @@ _MUTATING_TOOLS = {
     "xpst_schedule_resume",
     # A publish job is the durable record a publisher acts on: creating one
     # queues real content, and cancelling one changes what will go out. The
-    # read actions (`status`, `list`) are not gated — reading a queue is safe.
+    # read actions (`status`, `list`) are not gated — reading a queue is safe,
+    # even under XPST_MCP_READONLY. This tool's tier is decided per CALL, not
+    # per name: `_READ_ONLY_ACTIONS` below names the actions that only read,
+    # and every other action — including an absent or unrecognised one — is
+    # gated exactly like a mutation, so an unknown action cannot become a read
+    # bypass. It stays in this set so the tool is still classified as mutating
+    # everywhere else (the generated docs, the Rust parity test,
+    # `xpst_security_audit`).
     "xpst_publish_job",
     # Deliberate carve-out: the xpst_setup_* transaction tools mutate a local
     # onboarding transaction file only (SetupTransactionService under the
@@ -1487,10 +1494,47 @@ _MUTATING_TOOLS = {
 }
 
 
+# Tools in `_MUTATING_TOOLS` whose consent tier is decided per CALL rather than
+# per name: the actions listed here only read, and every other action — an
+# absent one, an unrecognised one, or a mutating one — is gated exactly like a
+# mutation. Fail-closed is the point: an unknown action must not become a read
+# bypass, so membership is an explicit allowlist and the default is "gated".
+#
+# `xpst_publish_job` is the only entry today. `create` queues real content and
+# `cancel` changes what will go out, so both need the mutation opt-in; `status`
+# and `list` read the local job ledger, so they are free — including under
+# XPST_MCP_READONLY, whose contract is "no mutations", not "no reads" (the
+# read-only tools outside `_MUTATING_TOOLS` have always been callable under it).
+_READ_ONLY_ACTIONS: dict[str, frozenset[str]] = {
+    "xpst_publish_job": frozenset({"status", "list"}),
+}
+
+
+def _read_only_action(name: str, arguments: dict[str, Any]) -> bool:
+    """True when this call of a per-action tool only reads.
+
+    The action is read exactly as the handler reads it — no trimming, no
+    defaulting. A non-string, empty or absent value is NOT a read (the handler
+    defaults an absent action to ``status``, but the guard must not infer a read
+    from a missing field, so an absent action stays gated), and anything outside
+    the tool's read allowlist — including a value the schema would reject — is
+    gated.
+    """
+    allowed = _READ_ONLY_ACTIONS.get(name)
+    if not allowed:
+        return False
+    action = arguments.get("action")
+    return isinstance(action, str) and action in allowed
+
+
 def _guardrail_block(name: str, arguments: dict[str, Any]) -> CallToolResult | None:
     import os
 
     if name not in _MUTATING_TOOLS:
+        return None
+    if name in _READ_ONLY_ACTIONS and _read_only_action(name, arguments):
+        # A per-action tool whose call only reads: no consent tier applies, so
+        # neither XPST_MCP_READONLY nor the mutation opt-in can refuse it.
         return None
     if os.environ.get("XPST_MCP_READONLY", "").lower() in {"1", "true", "yes"}:
         return CallToolResult(
