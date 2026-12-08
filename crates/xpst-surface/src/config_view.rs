@@ -427,13 +427,19 @@ const SECTION_ENV_RULES: &[SectionEnvRule] = &[
     },
 ];
 
-/// The credential paths `_rebase_credential_paths` moves onto the profile.
+/// The paths `_rebase_credential_paths` moves onto the profile.
+///
+/// The five credential fields live under `accounts.<platform>.<field>`; the
+/// log file is a top-level `monitoring.log_file`. Python's
+/// `_REBASABLE_PATH_FIELDS` carries all six, because a sandboxed run that kept
+/// the shipped log path appended to the operator's real `~/.xpst/logs/xpst.log`.
 const REBASABLE: &[(&str, &str)] = &[
     ("youtube", "client_secrets"),
     ("youtube", "token_file"),
     ("x", "cookies_file"),
     ("instagram", "session_file"),
     ("tiktok", "cookies_file"),
+    ("monitoring", "log_file"),
 ];
 
 /// The credential fields `_fix_legacy_paths` rewrites (`.crosspstr` → `.xpst`).
@@ -727,18 +733,26 @@ impl ConfigView {
             return;
         }
         for (platform, field) in REBASABLE {
-            let Some(raw) = self.text(platform, field).filter(|value| !value.is_empty()) else {
+            // The credential fields are account fields; `monitoring.log_file`
+            // is a top-level section field. Both are shipped `~/.xpst` paths.
+            let raw = if *platform == "monitoring" {
+                self.section_text(platform, field)
+            } else {
+                self.text(platform, field)
+            };
+            let Some(raw) = raw.filter(|value| !value.is_empty()) else {
                 continue;
             };
             let candidate = PathBuf::from(expand_home(&raw, &home));
             let Ok(relative) = candidate.strip_prefix(&default_root) else {
                 continue;
             };
-            self.set(
-                platform,
-                field,
-                Value::String(active_root.join(relative).display().to_string()),
-            );
+            let rebased = Value::String(active_root.join(relative).display().to_string());
+            if *platform == "monitoring" {
+                self.set_section(platform, &[field], rebased);
+            } else {
+                self.set(platform, field, rebased);
+            }
         }
     }
 
@@ -1263,6 +1277,45 @@ mod tests {
         assert_eq!(
             view.text_or_empty("instagram", "session_file"),
             "/tmp/profile/credentials/instagram_session.json"
+        );
+    }
+
+    /// The log file is the sixth rebased path, and it is a top-level section
+    /// field rather than an account field — the shape that made it easy to
+    /// miss. A sandboxed run that kept the shipped `~/.xpst/logs/xpst.log`
+    /// appended to the operator's real log (measured 2026-12-08).
+    #[test]
+    fn a_profile_rebases_the_shipped_log_file() {
+        let env = |name: &str| match name {
+            "XPST_CONFIG_DIR" => Some("/tmp/profile".to_string()),
+            "HOME" => Some("/home/someone".to_string()),
+            _ => None,
+        };
+        let view = ConfigView::load(&document("version: 4\n"), Path::new("/tmp/profile"), &env)
+            .expect("defaults");
+        assert_eq!(
+            view.section_text("monitoring", "log_file").as_deref(),
+            Some("/tmp/profile/logs/xpst.log")
+        );
+    }
+
+    /// A log path the user chose is never moved, exactly like a credential.
+    #[test]
+    fn a_deliberate_log_file_is_never_rebased() {
+        let env = |name: &str| match name {
+            "XPST_CONFIG_DIR" => Some("/tmp/profile".to_string()),
+            "HOME" => Some("/home/someone".to_string()),
+            _ => None,
+        };
+        let view = ConfigView::load(
+            &document("monitoring:\n  log_file: /var/log/xpst/xpst.log\n"),
+            Path::new("/tmp/profile"),
+            &env,
+        )
+        .expect("defaults");
+        assert_eq!(
+            view.section_text("monitoring", "log_file").as_deref(),
+            Some("/var/log/xpst/xpst.log")
         );
     }
 

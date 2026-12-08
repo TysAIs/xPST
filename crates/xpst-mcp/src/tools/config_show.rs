@@ -60,8 +60,58 @@ pub fn run(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
     // ...)`). Masking first would blank a field Python leaves visible.
     render_reprs(&mut projection, &classes);
     mask(&mut projection);
+    // `XPSTConfig.load()` rebases a shipped `~/.xpst/...` path onto the active
+    // profile before `_expand_paths` runs, so the document an agent reads
+    // carries the profile's own paths — including `monitoring.log_file`, which
+    // is the file `setup_logging()` opens. Without this the projection reports
+    // the operator's real log path to a sandboxed run.
+    rebase_profile_paths(&mut projection, ctx.paths.config_dir());
     xpst_config::expand_config_paths(&mut projection);
     Ok(projection)
+}
+
+/// `_rebase_credential_paths`, for the fields this projection carries.
+///
+/// The five credential fields live under `accounts.<platform>.<field>`; the
+/// log file is a top-level `monitoring.log_file`. Both are shipped `~/.xpst`
+/// defaults, so both belong to the profile when `XPST_CONFIG_DIR` selects one
+/// (Python's `_REBASABLE_PATH_FIELDS`). `video.download_dir` is deliberately
+/// left under `~` — it is a media cache, and the shipped save document pins it
+/// there.
+fn rebase_profile_paths(projection: &mut Value, config_dir: &std::path::Path) {
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let default_root = std::path::PathBuf::from(home).join(".xpst");
+    if config_dir == default_root {
+        return;
+    }
+    let mut fields: Vec<(&str, &str, bool)> = xpst_config::REBASABLE_CREDENTIAL_FIELDS
+        .iter()
+        .map(|(section, field)| (*section, *field, true))
+        .collect();
+    fields.push(("monitoring", "log_file", false));
+    for (section, field, nested) in fields {
+        let path: &[&str] = if nested {
+            &["accounts", section, field]
+        } else {
+            &[section, field]
+        };
+        let Some(target) = navigate_mut(projection, path) else {
+            continue;
+        };
+        let Value::String(raw) = target else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        let candidate = std::path::PathBuf::from(xpst_config::expand_home(raw));
+        let Ok(relative) = candidate.strip_prefix(&default_root) else {
+            continue;
+        };
+        *target = Value::String(config_dir.join(relative).display().to_string());
+    }
 }
 
 /// The operator's `config.yaml`, or `None` when the profile has never been used.
@@ -315,5 +365,49 @@ mod tests {
         assert_eq!(value["client_key"], "");
         assert_eq!(value["auth_mode"], "***");
         assert_eq!(value["nested"]["session_file"], "***");
+    }
+
+    /// The projection must report the PROFILE's log file, not the operator's.
+    ///
+    /// `XPSTConfig.load()` rebases a shipped `~/.xpst/...` path onto the active
+    /// config directory, and `monitoring.log_file` is the file
+    /// `setup_logging()` opens — so a sandboxed run that read the un-rebased
+    /// default would be told to write the operator's real log. Measured
+    /// 2026-12-08: a full pytest run appended ~1.2 MB to it.
+    #[test]
+    fn a_profile_rebases_the_log_file_and_the_credentials() {
+        let mut value = serde_json::json!({
+            "accounts": {
+                "youtube": {"token_file": "~/.xpst/credentials/youtube_token.json"},
+                "x": {"cookies_file": "/srv/creds/x.json"}
+            },
+            "video": {"download_dir": "~/.xpst/downloads"},
+            "monitoring": {"log_file": "~/.xpst/logs/xpst.log"}
+        });
+        rebase_profile_paths(&mut value, std::path::Path::new("/tmp/profile"));
+        assert_eq!(
+            value["monitoring"]["log_file"],
+            "/tmp/profile/logs/xpst.log"
+        );
+        assert_eq!(
+            value["accounts"]["youtube"]["token_file"],
+            "/tmp/profile/credentials/youtube_token.json"
+        );
+        // A deliberate path is never moved.
+        assert_eq!(value["accounts"]["x"]["cookies_file"], "/srv/creds/x.json");
+        // The media cache stays under `~` (the shipped save document pins it).
+        assert_eq!(value["video"]["download_dir"], "~/.xpst/downloads");
+    }
+
+    /// No `XPST_CONFIG_DIR` profile means no rebase: the default install keeps
+    /// `~/.xpst/...` exactly as the model captured it.
+    #[test]
+    fn the_default_profile_is_not_rebased() {
+        let home = std::env::var("HOME").expect("HOME");
+        let mut value = serde_json::json!({
+            "monitoring": {"log_file": "~/.xpst/logs/xpst.log"}
+        });
+        rebase_profile_paths(&mut value, std::path::Path::new(&format!("{home}/.xpst")));
+        assert_eq!(value["monitoring"]["log_file"], "~/.xpst/logs/xpst.log");
     }
 }

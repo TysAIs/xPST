@@ -353,6 +353,26 @@ fn the_credentials_are_rebased_but_the_download_dir_is_not() {
     );
 }
 
+/// `monitoring.log_file` is state, not a media cache: a profile owns it.
+///
+/// The shipped default is `~/.xpst/logs/xpst.log`, which `setup_logging()`
+/// opens — so a sandboxed run that kept it appended to the operator's real log
+/// (measured 2026-12-08: a full pytest run grew it by ~1.2 MB). Python's
+/// `_REBASABLE_PATH_FIELDS` carries it; this pins the Rust writer to the same
+/// answer, and pins `video.download_dir` as the deliberate exception.
+#[test]
+fn the_log_file_is_rebased_but_the_download_dir_is_not() {
+    let document = xpst_config::save_defaults(PROFILE, HOME).expect("defaults");
+    assert_eq!(
+        get(&document, &["monitoring", "log_file"]),
+        Some(&Value::String(format!("{PROFILE}/logs/xpst.log")))
+    );
+    assert_eq!(
+        get(&document, &["video", "download_dir"]),
+        Some(&Value::String(format!("{HOME}/.xpst/downloads")))
+    );
+}
+
 /// Dotted-path → JSON scalar map, so a diff names the field that moved.
 fn flatten(value: &Value) -> BTreeMap<String, serde_json::Value> {
     let mut out = BTreeMap::new();

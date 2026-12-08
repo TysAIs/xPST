@@ -209,7 +209,8 @@ def _tighten_config_permissions(path: Path) -> None:
         )
 
 
-#: Credential-file fields whose shipped defaults point at ``~/.xpst``.
+#: Path fields whose shipped defaults point at ``~/.xpst`` and therefore belong
+#: to the profile when ``XPST_CONFIG_DIR`` selects one.
 #:
 #: Why this table exists: with ``XPST_CONFIG_DIR`` set to a throwaway directory,
 #: ``config.config_dir`` and ``CredentialStore(config.config_dir)`` correctly
@@ -219,12 +220,24 @@ def _tighten_config_permissions(path: Path) -> None:
 #: refreshed ``~/.xpst/credentials/x_cookies.json``). Any agent, CI job or test
 #: that sandboxes itself with XPST_CONFIG_DIR was silently touching real
 #: accounts.
-_REBASABLE_CREDENTIAL_FIELDS: tuple[tuple[str, str], ...] = (
+#:
+#: ``monitoring.log_file`` is in the table for the same reason, one step further
+#: out: it is not a credential, but it is the file ``setup_logging()`` opens, so
+#: a sandboxed run that kept the shipped default appended its log lines to the
+#: operator's real ``~/.xpst/logs/xpst.log``. Measured 2026-12-08: a full pytest
+#: run grew that file by ~1.2 MB of test-fixture content, because the CLI's
+#: ``post``/``run`` commands pass ``config.monitoring.log_file`` straight to
+#: ``setup_logging()`` and a test that builds a config without overriding it
+#: resolved the literal ``~`` path. ``video.download_dir`` is deliberately NOT
+#: here: it is a media cache, not state, and the shipped save document keeps it
+#: under ``~`` (pinned by ``crates/xpst-surface/tests/config_save.rs``).
+_REBASABLE_PATH_FIELDS: tuple[tuple[str, str], ...] = (
     ("youtube", "client_secrets"),
     ("youtube", "token_file"),
     ("x", "cookies_file"),
     ("instagram", "session_file"),
     ("tiktok", "cookies_file"),
+    ("monitoring", "log_file"),
 )
 
 
@@ -1427,17 +1440,22 @@ class XPSTConfig:
 
     @classmethod
     def _rebase_credential_paths(cls, config: "XPSTConfig") -> "XPSTConfig":
-        """Re-point default credential paths at an explicit config-dir profile.
+        """Re-point default ``~/.xpst`` paths at an explicit config-dir profile.
 
         ``XPST_CONFIG_DIR`` selects the config directory, and
         ``config.config_dir`` + ``CredentialStore`` honor it — but the shipped
         per-platform defaults are absolute ``~/.xpst/credentials/...`` paths that
         stayed put, so a sandboxed run read and rewrote the real user's
-        credentials.
+        credentials. ``monitoring.log_file`` had the same defect one step
+        further out: the log file is opened by ``setup_logging()``, so a
+        sandboxed run appended to the operator's real ``~/.xpst/logs/xpst.log``.
 
         Only paths that still sit under the DEFAULT config dir are rebased: a
         value the user set deliberately (config file or env var) is never moved,
         and without an override this is a no-op.
+
+        The name is kept for the callers and tests that already use it; the
+        table it walks is :data:`_REBASABLE_PATH_FIELDS`.
         """
         if not _config_dir_override():
             return config
@@ -1445,7 +1463,7 @@ class XPSTConfig:
         active_root = Path(os.path.expanduser(config.config_dir))
         if active_root == default_root:
             return config
-        for section, field_name in _REBASABLE_CREDENTIAL_FIELDS:
+        for section, field_name in _REBASABLE_PATH_FIELDS:
             holder = getattr(config, section, None)
             if holder is None:
                 continue

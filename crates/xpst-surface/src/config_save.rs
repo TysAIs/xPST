@@ -25,8 +25,8 @@
 //!    shipped preset;
 //! 3. `_fix_legacy_paths` — `.crosspstr` → `.xpst`;
 //! 4. `_apply_env_vars` — the `XPST_*` overrides;
-//! 5. `_rebase_credential_paths` — a credential path still under `~/.xpst` moves
-//!    onto an explicit config directory;
+//! 5. `_rebase_credential_paths` — a path still under `~/.xpst` (a credential
+//!    file, or `monitoring.log_file`) moves onto an explicit config directory;
 //! 6. `_expand_paths` — `~` and `$VARS`;
 //! 7. `_validate` — the range checks `load()` raises on;
 //! 8. the `_SECRET_CONFIG_FIELDS` migration — `accounts.tiktok.client_secret`
@@ -1086,8 +1086,21 @@ fn rebase_credential_paths(document: &mut Value, config_dir: &Path, home: &Path)
     if config_dir == default_root {
         return;
     }
-    for (section, field) in LEGACY_PATH_FIELDS {
-        let path: &[&str] = &["accounts", section, field];
+    // The credential fields live under `accounts.<section>.<field>`; the log
+    // file is a top-level `monitoring.log_file`. Both are shipped `~/.xpst`
+    // defaults, so both belong to the profile (Python's
+    // `_REBASABLE_PATH_FIELDS`).
+    let mut fields: Vec<(&str, &str, bool)> = LEGACY_PATH_FIELDS
+        .iter()
+        .map(|(section, field)| (*section, *field, true))
+        .collect();
+    fields.push(("monitoring", "log_file", false));
+    for (section, field, nested) in fields {
+        let path: &[&str] = if nested {
+            &["accounts", section, field]
+        } else {
+            &[section, field]
+        };
         let Some(Value::String(raw)) = get_path(document, path) else {
             continue;
         };

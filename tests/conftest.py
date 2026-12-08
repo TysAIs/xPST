@@ -1,12 +1,62 @@
 """Global test configuration for xPST.
 
 Ensures tests never access the real OS keychain (which would hang waiting
-for authentication prompts on macOS) and never make real network calls.
+for authentication prompts on macOS), never make real network calls, and never
+write into the operator's live ``~/.xpst`` profile.
 """
+
+# ``tests/`` is not a package (no ``__init__.py``), so the guard helper is
+# imported by path: pytest puts the rootdir on ``sys.path``, not ``tests/``.
+import sys as _sys
+from pathlib import Path as _Path
 
 import pytest
 
 import xpst.utils.credentials as _cred_mod
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
+from live_profile_guard import (  # noqa: E402
+    LIVE_PROFILE,
+    changes,
+    install_handler_spy,
+    live_handler_paths,
+    snapshot,
+)
+
+
+@pytest.fixture(autouse=True)
+def live_profile_untouched(monkeypatch):
+    """Fail the test if it writes anywhere under the real ``~/.xpst``.
+
+    The D3 defect family: code that resolves its own default path lands in the
+    invoking user's real profile. ``_isolate_config_dir_env`` below closes it
+    for anything that honours ``XPST_CONFIG_DIR``; this fixture is the backstop
+    for anything that does not, and it is what caught the log-file leak
+    (2026-12-08: a full run appended ~1.2 MB of test-fixture content to the
+    operator's ``~/.xpst/logs/xpst.log``).
+
+    Yields the list of ``RotatingFileHandler`` paths opened during the test, so
+    a test can assert on the resolved log path directly.
+    """
+    opened: list[str] = []
+    install_handler_spy(monkeypatch, opened)
+
+    before = snapshot(LIVE_PROFILE)
+    yield opened
+    after = snapshot(LIVE_PROFILE)
+
+    moved = changes(before, after)
+    assert not moved, (
+        f"this test wrote into the operator's live profile {LIVE_PROFILE}:\n  "
+        + "\n  ".join(moved)
+    )
+
+    live = live_handler_paths(opened)
+    assert not live, (
+        "this test opened a log file handler on the operator's live profile:\n  "
+        + "\n  ".join(live)
+    )
 
 
 @pytest.fixture(autouse=True)
