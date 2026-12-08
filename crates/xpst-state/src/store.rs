@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fd_lock::RwLock;
 use serde_json::Value;
 
-use crate::model::{State, SCHEMA_VERSION};
+use crate::model::{Health, State, SCHEMA_VERSION};
 
 /// The document. Same file name, same directory as the Python engine.
 pub const STATE_FILE_NAME: &str = "state.json";
@@ -332,10 +332,51 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
             }
         }
     }
-    serde_json::from_value(root).map_err(|err| StateError::Corrupt {
+    // The `health` section's own key order, before the typed struct flattens it.
+    let health_order: Vec<String> = root
+        .get("health")
+        .and_then(Value::as_object)
+        .map(|health| health.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut state: State = serde_json::from_value(root).map_err(|err| StateError::Corrupt {
         path: path.to_string(),
         message: err.to_string(),
-    })
+    })?;
+    state.health.key_order = health_order.clone();
+    // The shipped `StateStore` writes `health` as `platforms, sources,
+    // total_processed, last_check, last_wake_check` (`_empty_state`), and the
+    // typed `Health` declares them in that order — but a `serde(flatten)` map is
+    // serialised BEFORE the struct's own fields, so a document that came through
+    // this type would put `last_error` (and any other unmodelled key) first.
+    // Rebuilding the section from the FILE's own key order is what keeps a
+    // `state.json` the engine rewrote byte-identical to the one Python wrote.
+    let mut health = serde_json::Map::new();
+    for key in [
+        "platforms",
+        "sources",
+        "total_processed",
+        "last_check",
+        "last_wake_check",
+    ] {
+        if let Some(value) = serde_json::to_value(&state.health)
+            .ok()
+            .and_then(|health| health.get(key).cloned())
+        {
+            health.insert(key.to_string(), value);
+        }
+    }
+    if let Ok(Value::Object(extra)) = serde_json::to_value(&state.health) {
+        for (key, value) in extra {
+            if !health.contains_key(&key) {
+                health.insert(key, value);
+            }
+        }
+    }
+    if let Ok(mut parsed) = serde_json::from_value::<Health>(Value::Object(health)) {
+        parsed.key_order = health_order;
+        state.health = parsed;
+    }
+    Ok(state)
 }
 
 /// Serialise and atomically replace `path`.

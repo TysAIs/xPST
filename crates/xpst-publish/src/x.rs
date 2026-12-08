@@ -55,6 +55,11 @@ pub const NOT_CONFIGURED: &str =
     "X_API_V2_NOT_CONFIGURED: Set api_key, api_secret, access_token and \
                                   access_token_secret in config, or switch auth_mode to 'cookies'.";
 
+/// The sentence the shipped `SessionManager.get_x_client` raises when no cookie
+/// jar is stored — the cookie-mode text path's own failure
+/// (`XUploader._text_failure` wraps it as `X_UPLOAD_ERROR: …`).
+pub const COOKIES_NOT_FOUND: &str = "X_UPLOAD_ERROR: X cookies not found. Run: xpst auth x";
+
 /// The sentence the shipped uploader raises when the session is gone.
 pub const SESSION_EXPIRED: &str = "X_SESSION_EXPIRED: Run 'xpst auth x'";
 

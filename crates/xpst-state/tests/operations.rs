@@ -151,35 +151,35 @@ fn tombstone_pending_and_soft_hide_are_three_different_states() {
     assert!(manager
         .set_visibility("vid-1", "instagram", "private")
         .unwrap());
-    let entry = &manager.state().posted_videos["vid-1"].posted_to["instagram"];
-    assert_eq!(entry.visibility.as_deref(), Some("private"));
-    assert_eq!(entry.soft_hidden, Some(true));
-    assert_eq!(entry.deleted, None, "a soft hide is not a delete");
+    let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["instagram"];
+    assert_eq!(entry["visibility"], "private");
+    assert_eq!(entry["soft_hidden"], true);
+    assert!(
+        entry.get("deleted").is_none(),
+        "a soft hide is not a delete"
+    );
     assert!(manager.is_posted("vid-1", "instagram").unwrap());
 
     // Unconfirmed delete: still published, awaiting confirmation.
     assert!(manager
         .mark_delete_pending("vid-1", "tiktok", "confirmation_outstanding", Some("202"))
         .unwrap());
-    let entry = &manager.state().posted_videos["vid-1"].posted_to["tiktok"];
-    assert_eq!(entry.delete_pending, Some(true));
-    assert_eq!(entry.deleted, Some(false), "pending is not deleted");
-    assert_eq!(
-        entry.delete_pending_reason.as_deref(),
-        Some("confirmation_outstanding")
-    );
+    let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["tiktok"];
+    assert_eq!(entry["delete_pending"], true);
+    assert_eq!(entry["deleted"], false, "pending is not deleted");
+    assert_eq!(entry["delete_pending_reason"], "confirmation_outstanding");
     assert!(manager.is_posted("vid-1", "tiktok").unwrap());
 
     // Hard delete: a tombstone, history kept, no longer posted.
     assert!(manager
         .record_delete_tombstone("vid-1", "youtube", "hard_delete", Some("removed"))
         .unwrap());
-    let entry = &manager.state().posted_videos["vid-1"].posted_to["youtube"];
-    assert_eq!(entry.deleted, Some(true));
-    assert_eq!(entry.deleted_reason.as_deref(), Some("hard_delete"));
-    assert_eq!(entry.deleted_detail.as_deref(), Some("removed"));
+    let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["youtube"];
+    assert_eq!(entry["deleted"], true);
+    assert_eq!(entry["deleted_reason"], "hard_delete");
+    assert_eq!(entry["deleted_detail"], "removed");
     assert_eq!(
-        entry.post_id(),
+        xpst_state::PostEntry::value_post_id(entry),
         "yt-1",
         "the tombstone keeps its id for analytics"
     );
@@ -192,14 +192,14 @@ fn tombstone_pending_and_soft_hide_are_three_different_states() {
     manager
         .record_delete_tombstone("vid-1", "tiktok", "hard_delete", None)
         .unwrap();
-    let entry = &manager.state().posted_videos["vid-1"].posted_to["tiktok"];
-    assert_eq!(entry.deleted, Some(true));
-    assert_eq!(
-        entry.delete_pending, None,
+    let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["tiktok"];
+    assert_eq!(entry["deleted"], true);
+    assert!(
+        entry.get("delete_pending").is_none(),
         "a confirmed delete clears pending"
     );
-    assert_eq!(entry.delete_pending_at, None);
-    assert_eq!(entry.delete_pending_reason, None);
+    assert!(entry.get("delete_pending_at").is_none());
+    assert!(entry.get("delete_pending_reason").is_none());
 }
 
 #[test]
@@ -213,12 +213,12 @@ fn a_tombstoned_destination_can_be_published_again() {
     assert!(!manager.is_posted("vid-1", "youtube").unwrap());
 
     published(&mut manager, "vid-1", "youtube", "yt-2");
-    let entry = &manager.state().posted_videos["vid-1"].posted_to["youtube"];
-    assert_eq!(
-        entry.deleted, None,
+    let entry = &manager.state().posted_videos["vid-1"]["posted_to"]["youtube"];
+    assert!(
+        entry.get("deleted").is_none(),
         "the tombstone must not survive a re-post"
     );
-    assert_eq!(entry.post_id(), "yt-2");
+    assert_eq!(xpst_state::PostEntry::value_post_id(entry), "yt-2");
     assert!(manager.is_posted("vid-1", "youtube").unwrap());
 }
 
@@ -308,26 +308,28 @@ fn a_failure_is_recorded_but_never_becomes_a_post() {
         .record_failure("vid-1", "tiktok", "rate limited")
         .unwrap();
     let video = &manager.state().posted_videos["vid-1"];
-    assert!(video.posted_to.is_empty());
-    assert_eq!(video.errors["tiktok"].count, Some(2), "failures accumulate");
-    assert_eq!(video.failed_attempts["tiktok"].count, Some(2));
+    assert!(video["posted_to"]
+        .as_object()
+        .is_some_and(|posted| posted.is_empty()));
+    assert_eq!(video["errors"]["tiktok"]["count"], 2, "failures accumulate");
+    assert_eq!(video["failed_attempts"]["tiktok"]["count"], 2);
     assert!(!manager.is_posted("vid-1", "tiktok").unwrap());
     assert_eq!(
-        manager.state().health.platforms["tiktok"].last_error(),
-        Some("rate limited"),
+        manager.state().health.platforms["tiktok"]["last_error"],
+        "rate limited",
         "the platform's health carries the last error"
     );
 
     published(&mut manager, "vid-1", "tiktok", "tt-1");
     assert!(manager.is_posted("vid-1", "tiktok").unwrap());
     assert_eq!(
-        manager.state().health.platforms["tiktok"].failures,
+        manager.state().health.platforms["tiktok"]["failures"],
         0,
         "a success resets the platform's failure count"
     );
     assert_eq!(
-        manager.state().health.platforms["tiktok"].last_error(),
-        Some("rate limited"),
+        manager.state().health.platforms["tiktok"]["last_error"],
+        "rate limited",
         "the historical error stays; health is history, not a live check"
     );
 }

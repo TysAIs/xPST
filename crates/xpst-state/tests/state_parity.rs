@@ -147,7 +147,7 @@ fn python_created_state_survives_a_rust_read_write_cycle() {
     assert_eq!(state.posted_videos.len(), 2, "vid-c was removed");
     assert_eq!(state.content_hashes.len(), 2, "hash-a and hash-b survive");
     assert_eq!(
-        state.posted_videos["vid-a"].posted_to["youtube"].post_id(),
+        xpst_state::PostEntry::value_post_id(&state.posted_videos["vid-a"]["posted_to"]["youtube"]),
         "yt-a",
         "the platform id is read from the canonical key"
     );
