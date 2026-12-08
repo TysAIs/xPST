@@ -66,7 +66,7 @@ def _registry() -> list[tuple[str, str]]:
 
 
 def render_block() -> str:
-    from xpst.mcp.server import _MUTATING_TOOLS
+    from xpst.mcp.server import _MUTATING_TOOLS, _READ_ONLY_ACTIONS
 
     rows = [
         "| Tool | Purpose | Mutates real accounts | Consent gate |",
@@ -79,16 +79,31 @@ def render_block() -> str:
                 name=name,
                 purpose=_purpose(description),
                 mutates="**Yes**" if mutates else "No",
-                gate=(
-                    "`XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true`"
-                    if mutates
-                    else "—"
-                ),
+                gate=_gate(name, mutates, _READ_ONLY_ACTIONS),
             )
         )
     rows.append("")
     rows.append(f"Registry size: **{len(_registry())} tools**.")
     return "\n".join(rows)
+
+
+def _gate(name: str, mutates: bool, read_only_actions: dict[str, frozenset[str]]) -> str:
+    """The consent gate a tool actually enforces, as one table cell.
+
+    A per-action tool is not gated by name: its read actions are free and only
+    the rest need the mutation opt-in, so the cell says which is which instead
+    of claiming the whole tool is gated.
+    """
+    if not mutates:
+        return "—"
+    read_actions = read_only_actions.get(name)
+    if read_actions:
+        reads = ", ".join(f"`{action}`" for action in sorted(read_actions))
+        return (
+            f"{reads} are free; every other action needs "
+            "`XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true`"
+        )
+    return "`XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true`"
 
 
 def render_readme_block() -> str:

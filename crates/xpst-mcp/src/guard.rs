@@ -34,9 +34,51 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "xpst_schedule_resume",
     // A publish job is the durable record a publisher acts on: creating one
     // queues real content, and cancelling one changes what will go out. The
-    // read actions (`status`, `list`) are not gated — reading a queue is safe.
+    // read actions (`status`, `list`) are not gated — reading a queue is safe,
+    // even under XPST_MCP_READONLY. This tool's tier is decided per CALL, not
+    // per name: `READ_ONLY_ACTIONS` below names the actions that only read, and
+    // every other action — including an absent or unrecognised one — is gated
+    // exactly like a mutation, so an unknown action cannot become a read
+    // bypass. It stays in this list so the tool is still classified as mutating
+    // everywhere else (the generated docs, the parity test, the security audit).
     "xpst_publish_job",
 ];
+
+/// Tools in [`MUTATING_TOOLS`] whose consent tier is decided per CALL rather
+/// than per name (`_READ_ONLY_ACTIONS` in the Python registry).
+///
+/// The listed actions only read, and every other action — an absent one, an
+/// unrecognised one, or a mutating one — is gated exactly like a mutation.
+/// Fail-closed is the point: membership is an explicit allowlist and the
+/// default is "gated", so an unknown action cannot become a read bypass.
+pub const READ_ONLY_ACTIONS: &[(&str, &[&str])] = &[("xpst_publish_job", &["status", "list"])];
+
+/// The read actions of a per-action tool, or `None` when the tool is gated by
+/// name alone.
+pub fn read_only_actions(name: &str) -> Option<&'static [&'static str]> {
+    READ_ONLY_ACTIONS
+        .iter()
+        .find(|(tool, _)| *tool == name)
+        .map(|(_, actions)| *actions)
+}
+
+/// True when this call of a per-action tool only reads.
+///
+/// The action is read exactly as the handler reads it — no trimming, no
+/// defaulting. A non-string, empty or absent value is NOT a read (the handler
+/// defaults an absent action to `status`, but the guard must not infer a read
+/// from a missing field, so an absent action stays gated), and anything outside
+/// the tool's read allowlist — including a value the schema would reject — is
+/// gated.
+pub fn is_read_only_call(name: &str, arguments: &serde_json::Value) -> bool {
+    let Some(allowed) = read_only_actions(name) else {
+        return false;
+    };
+    match arguments.get("action").and_then(serde_json::Value::as_str) {
+        Some(action) => allowed.contains(&action),
+        None => false,
+    }
+}
 
 /// The consent decision for one call, decided from the operator's environment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -67,8 +109,20 @@ impl ConsentPolicy {
     }
 
     /// `read_only` wins, exactly as in Python.
-    pub fn permits(&self, entry: &ToolEntry) -> Result<(), ToolError> {
+    ///
+    /// `arguments` is needed because a per-action tool's tier is a property of
+    /// the CALL: `xpst_publish_job` with `action: "list"` reads the local job
+    /// ledger and is free, while `create`/`cancel` — and any action the guard
+    /// cannot classify — are gated exactly like a mutation.
+    pub fn permits(
+        &self,
+        entry: &ToolEntry,
+        arguments: &serde_json::Value,
+    ) -> Result<(), ToolError> {
         if entry.consent == Consent::ReadOnly {
+            return Ok(());
+        }
+        if is_read_only_call(entry.name, arguments) {
             return Ok(());
         }
         let name = entry.name;

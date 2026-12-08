@@ -86,7 +86,7 @@ Read-only metadata tools (`xpst_capabilities`, `xpst_readiness`, `xpst_providers
 | `xpst_setup_reset` | Reset the shared setup transaction and its recovery copies | No | — |
 | `xpst_stream` | Live-stream relay status: every platform's ingest path (api/manual/unsupporte… | No | — |
 | `xpst_chat` | Read-only live chat from Twitch, YouTube and Kick as ONE merged timeline. Eac… | No | — |
-| `xpst_publish_job` | The unified publish job: ONE request envelope with the destination as a field… | **Yes** | `XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true` |
+| `xpst_publish_job` | The unified publish job: ONE request envelope with the destination as a field… | **Yes** | `list`, `status` are free; every other action needs `XPST_MCP_ALLOW_MUTATIONS=1`, or `XPST_MCP_REQUIRE_CONFIRM=1` + `confirm: true` |
 
 Registry size: **47 tools**.
 <!-- END GENERATED TOOL INDEX -->

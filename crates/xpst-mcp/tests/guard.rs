@@ -22,7 +22,7 @@ fn read_only_tools_need_no_consent() {
         "xpst_providers",
     ] {
         assert!(
-            policy.permits(entry(tool)).is_ok(),
+            policy.permits(entry(tool), &json!({})).is_ok(),
             "{tool} must be free to call"
         );
         assert!(policy.confirms(entry(tool), &json!({})).is_ok());
@@ -33,7 +33,7 @@ fn read_only_tools_need_no_consent() {
 fn mutating_tools_are_refused_by_default() {
     let policy = ConsentPolicy::default();
     let err = policy
-        .permits(entry("xpst_post"))
+        .permits(entry("xpst_post"), &json!({}))
         .expect_err("default denies");
     assert_eq!(err.code(), "consent_denied");
     let message = err.to_string();
@@ -53,7 +53,7 @@ fn read_only_mode_blocks_even_an_allowed_mutation() {
         require_confirm: false,
     };
     let err = policy
-        .permits(entry("xpst_run"))
+        .permits(entry("xpst_run"), &json!({}))
         .expect_err("read-only denies");
     assert_eq!(
         err.to_string(),
@@ -69,7 +69,7 @@ fn allowed_mutations_pass_without_confirmation() {
         allow_mutations: true,
         require_confirm: false,
     };
-    assert!(policy.permits(entry("xpst_delete")).is_ok());
+    assert!(policy.permits(entry("xpst_delete"), &json!({})).is_ok());
     assert!(policy.confirms(entry("xpst_delete"), &json!({})).is_ok());
 }
 
@@ -80,7 +80,7 @@ fn confirmation_mode_requires_confirm_true_per_call() {
         allow_mutations: false,
         require_confirm: true,
     };
-    assert!(policy.permits(entry("xpst_disconnect")).is_ok());
+    assert!(policy.permits(entry("xpst_disconnect"), &json!({})).is_ok());
 
     let err = policy
         .confirms(entry("xpst_disconnect"), &json!({}))
@@ -104,4 +104,102 @@ fn pausing_is_deliberately_not_gated_but_resuming_is() {
     assert!(entry("xpst_schedule_pause").is_read_only());
     assert!(!entry("xpst_schedule_resume").is_read_only());
     assert!(entry("xpst_setup_start").is_read_only());
+}
+
+// ── The per-action consent tier (`xpst_publish_job`) ────────────────────────
+//
+// One tool, four actions, and the tier is a property of the CALL: `status` and
+// `list` read the local job ledger, `create` and `cancel` change what will go
+// out. These pin the split in both directions plus the fail-closed default for
+// an action the guard cannot classify — the same four cases the Python suite
+// pins in `tests/test_mcp_publish_job.py`.
+
+#[test]
+fn publish_job_read_actions_are_free_with_no_opt_in() {
+    let policy = ConsentPolicy::default();
+    for action in ["list", "status"] {
+        let arguments = json!({ "action": action, "job_id": "any-id" });
+        assert!(
+            policy
+                .permits(entry("xpst_publish_job"), &arguments)
+                .is_ok(),
+            "action={action} must be readable without opting into mutations"
+        );
+        assert!(policy
+            .confirms(entry("xpst_publish_job"), &arguments)
+            .is_ok());
+    }
+}
+
+#[test]
+fn publish_job_read_actions_are_free_under_read_only_too() {
+    let policy = ConsentPolicy {
+        read_only: true,
+        allow_mutations: false,
+        require_confirm: false,
+    };
+    for action in ["list", "status"] {
+        let arguments = json!({ "action": action });
+        assert!(
+            policy
+                .permits(entry("xpst_publish_job"), &arguments)
+                .is_ok(),
+            "XPST_MCP_READONLY means no mutations, not no reads (action={action})"
+        );
+    }
+}
+
+#[test]
+fn publish_job_mutating_actions_are_refused_by_default() {
+    let policy = ConsentPolicy::default();
+    for action in ["create", "cancel"] {
+        let arguments = json!({ "action": action, "job_id": "any-id" });
+        let err = policy
+            .permits(entry("xpst_publish_job"), &arguments)
+            .expect_err("default denies a mutation");
+        assert_eq!(err.code(), "consent_denied");
+        assert!(
+            err.to_string().contains("XPST_MCP_ALLOW_MUTATIONS=1"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn publish_job_mutating_actions_are_refused_under_read_only() {
+    let policy = ConsentPolicy {
+        read_only: true,
+        allow_mutations: true,
+        require_confirm: false,
+    };
+    for action in ["create", "cancel"] {
+        let arguments = json!({ "action": action });
+        let err = policy
+            .permits(entry("xpst_publish_job"), &arguments)
+            .expect_err("read-only denies a mutation");
+        assert!(err.to_string().contains("XPST_MCP_READONLY"), "{err}");
+    }
+}
+
+#[test]
+fn publish_job_unclassifiable_action_is_gated_fail_closed() {
+    let policy = ConsentPolicy::default();
+    for arguments in [
+        json!({}),
+        json!({ "action": "explode" }),
+        json!({ "action": "" }),
+        json!({ "action": null }),
+        json!({ "action": 7 }),
+        json!({ "action": "LIST" }),
+        json!({ "action": " list " }),
+    ] {
+        let err = policy
+            .permits(entry("xpst_publish_job"), &arguments)
+            .expect_err("an unclassifiable action must not become a read bypass");
+        assert_eq!(err.code(), "consent_denied", "{arguments}");
+        assert!(
+            err.to_string().contains("XPST_MCP_ALLOW_MUTATIONS=1"),
+            "{arguments}: {err}"
+        );
+    }
 }

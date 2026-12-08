@@ -421,6 +421,12 @@ Set `XPST_MCP_READONLY=true` to restrict the MCP server to read-only tools only:
 - ✅ `xpst_status`, `xpst_health`, `xpst_analytics`, `xpst_cross_post_analytics`, `xpst_followers`, `xpst_best_time`, `xpst_security_audit`, `xpst_suggest_caption`, `xpst_transcript`, `xpst_search`, `xpst_config_show`, `xpst_auth_status`, `xpst_providers`, `xpst_schedule_list`, `kb_query`, `kb_areas`
 - ❌ `xpst_run`, `xpst_post`, `xpst_delete`, `xpst_backfill`, `xpst_schedule_add`, `xpst_schedule_cancel`, `xpst_failures_retry`, `messenger_send`, `messenger_set_rules`, `xpst_messenger_check_comments`, `xpst_disconnect`, `kb_add`, `kb_organize`
 
+Read-only mode blocks *mutations*, not reads. One tool is tiered per call:
+`xpst_publish_job` with `action: "status"` or `action: "list"` reads the local
+job ledger and stays available under `XPST_MCP_READONLY`; its `create` and
+`cancel` actions are refused exactly like the tools above, and so is any call
+whose `action` is absent or unrecognised (fail-closed).
+
 ### Confirmation Mode
 
 Set `XPST_MCP_REQUIRE_CONFIRM=true` to require explicit user confirmation before executing any mutating tool. The server returns a confirmation prompt that the client must approve.
