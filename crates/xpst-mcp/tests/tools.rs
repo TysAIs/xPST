@@ -955,37 +955,32 @@ fn post_live_half_reports_a_missing_credential_per_destination() {
         "the shipped uploader's own sentence: {sentence}"
     );
     assert_eq!(payload["status"], json!("failed"));
-    // Nothing was published — and the FAILURE is recorded, exactly as the
-    // shipped engine's `mark_video_failed` does: the record exists under the
-    // video id, `posted_to` carries no destination, and `errors.bluesky` holds
-    // the uploader's own sentence. (A run that failed every destination used to
-    // leave no `state.json` at all, so `failures retry` answered
-    // `VIDEO_NOT_FOUND` for a failure the engine had just reported.)
+    // Nothing was published — and, because this is a TEXT post, nothing is
+    // recorded either: the shipped `upload_text_to_platform` writes no
+    // `mark_video_failed` and no `update_platform_health` on failure, while
+    // `CrossPostEngine.post_text` still ends with `self.state.save()`. So the
+    // document is materialised with the facts it already had — an empty
+    // `posted_videos` and an all-`ok` platform table — and carries no
+    // dead-letter record. (The MEDIA path does record the failure; see
+    // `crates/xpst-publish/tests/batch_candidates.rs`.)
     let state: Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("state.json")).expect("the failure is recorded"),
+        &std::fs::read_to_string(dir.join("state.json")).expect("the document is materialised"),
     )
     .expect("state.json is JSON");
-    let record = &state["posted_videos"]["text-"];
-    let record = record
-        .as_object()
-        .map(|_| record)
-        .or_else(|| {
-            state["posted_videos"]
-                .as_object()
-                .and_then(|videos| videos.values().next())
-        })
-        .expect("one record");
     assert_eq!(
-        record["posted_to"].as_object().map(serde_json::Map::len),
-        Some(0),
-        "a failed attempt records no destination id"
+        state["posted_videos"],
+        json!({}),
+        "a failed TEXT post records no dead-letter entry"
     );
-    assert!(
-        record["errors"]["bluesky"]["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("BLUESKY_NOT_CONFIGURED"),
-        "the failure carries the uploader's own sentence: {record}"
+    assert_eq!(
+        state["health"]["platforms"]["bluesky"],
+        Value::Null,
+        "a failed TEXT post does not add a platform-health row"
+    );
+    assert_eq!(
+        state["health"]["total_processed"],
+        json!(0),
+        "a failed TEXT post does not count as processed"
     );
     assert!(
         !dir.join("schedule.json").exists(),

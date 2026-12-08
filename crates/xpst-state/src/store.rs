@@ -338,10 +338,19 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
         .and_then(Value::as_object)
         .map(|health| health.keys().cloned().collect())
         .unwrap_or_default();
+    // The ROOT key order, for the same reason: the shipped `_store.update`
+    // mutates the raw dict, so a file that predates `content_hashes` keeps it at
+    // the END (`_ensure_state_keys`'s `setdefault`) rather than in
+    // `_empty_state`'s position.
+    let root_order: Vec<String> = root
+        .as_object()
+        .map(|document| document.keys().cloned().collect())
+        .unwrap_or_default();
     let mut state: State = serde_json::from_value(root).map_err(|err| StateError::Corrupt {
         path: path.to_string(),
         message: err.to_string(),
     })?;
+    state.key_order = root_order;
     state.health.key_order = health_order.clone();
     // The shipped `StateStore` writes `health` as `platforms, sources,
     // total_processed, last_check, last_wake_check` (`_empty_state`), and the
@@ -385,13 +394,29 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
 /// in the destination directory (a rename across filesystems is not atomic) and
 /// is removed if anything before the rename fails, so a disk-full write cannot
 /// leave litter behind.
+///
+/// **The bytes are `json.dump`'s, not `serde_json::to_vec`'s.** The shipped
+/// `StateStore._atomic_write` writes
+/// `json.dump(state, tmp, default=str, ensure_ascii=False)` — Python's default
+/// `", "` / `": "` separators and raw UTF-8. `serde_json::to_vec` emits
+/// `{"version":2,...}` with no spaces, so every `state.json` this engine wrote
+/// was a different document from the one the shipped engine writes for the same
+/// facts: a reader diffing the two files saw a whole-file difference, and the
+/// local-surface rows could not see it because `assert_files_match` only ran on
+/// `json`-compare rows. The key order is the document's own (`preserve_order`),
+/// so only the separators and the escaping change.
 fn write_atomic(path: &Path, state: &State) -> Result<(), StateError> {
     let display = path.display().to_string();
-    let payload = serde_json::to_vec(state).map_err(|err| StateError::Io {
-        path: display,
+    let value = serde_json::to_value(state).map_err(|err| StateError::Io {
+        path: display.clone(),
         message: format!("could not serialise state: {err}"),
     })?;
-    write_atomic_bytes(path, &payload)
+    let text =
+        xpst_config::python_style_json_compact_utf8(&value).map_err(|err| StateError::Io {
+            path: display,
+            message: format!("could not render state: {err}"),
+        })?;
+    write_atomic_bytes(path, text.as_bytes())
 }
 
 /// Atomically replace `path` with `payload`.
@@ -436,7 +461,30 @@ pub fn write_atomic_bytes(path: &Path, payload: &[u8]) -> Result<(), StateError>
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut file = options.open(&tmp_path)?;
+        // A temp name that already exists is a leftover from a crashed writer
+        // (or a peer that picked the same nanosecond). Retrying with a fresh
+        // suffix is what keeps two concurrent writers from failing each other
+        // with `AlreadyExists` — the lock serialises the common case, but the
+        // config materialisation path takes no lock at all.
+        let mut file = match options.open(&tmp_path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+                let retry = dir.join(format!(
+                    "{file_name}.tmp.{}.{}",
+                    std::process::id(),
+                    unique_suffix()
+                ));
+                let mut retry_options = OpenOptions::new();
+                retry_options.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    retry_options.mode(0o600);
+                }
+                retry_options.open(&retry)?
+            }
+            Err(err) => return Err(err),
+        };
         file.write_all(payload)?;
         // Durability of the bytes must precede the rename, or a power loss can
         // leave the new name pointing at zero-filled blocks.

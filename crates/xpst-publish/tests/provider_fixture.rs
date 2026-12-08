@@ -829,13 +829,22 @@ fn every_captured_provider_document_is_reproduced() {
                 })
             })
             .unwrap_or(false);
-        // The Rust sink writes compact JSON (`"posted_to":{"youtube":{…}}`), the
-        // shipped engine pretty JSON; the question is whether a destination id
-        // was recorded, so the check is on the platform key inside `posted_to`.
-        let actual_posted = state.contains("\"posted_to\":{\"youtube\"")
-            || state.contains("\"posted_to\":{\"x\"")
-            || state.contains("\"posted_to\": {\n    \"youtube\"")
-            || state.contains("\"posted_to\": {\n    \"x\"");
+        // The Rust sink writes `json.dump`'s separators (`"posted_to": {"youtube"`)
+        // and the shipped engine pretty JSON; the question is whether a
+        // destination id was recorded, so parse the document and ask the same
+        // question of both sides rather than matching a separator shape.
+        let actual_posted = serde_json::from_str::<serde_json::Value>(&state)
+            .ok()
+            .and_then(|document| {
+                document["posted_videos"].as_object().map(|videos| {
+                    videos.values().any(|video| {
+                        video["posted_to"]
+                            .as_object()
+                            .is_some_and(|posted| !posted.is_empty())
+                    })
+                })
+            })
+            .unwrap_or(false);
         if actual_posted != expected_posted {
             failures.push(format!(
                 "{name}: state.json posted={actual_posted} but the shipped engine recorded {expected_posted}"

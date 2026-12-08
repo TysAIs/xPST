@@ -52,7 +52,7 @@ pub const LEGACY_POST_ID_KEY: &str = "post_id";
 pub const DEFAULT_PLATFORMS: [&str; 5] = ["youtube", "x", "instagram", "tiktok", "threads"];
 
 /// The whole document.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct State {
     #[serde(default = "default_version")]
     pub version: u64,
@@ -62,16 +62,88 @@ pub struct State {
     pub health: Health,
     /// Always serialised, including as `{}`: the shipped `StateStore` writes
     /// the key on every save, so a file that gains it is the shipped document.
-    ///
-    /// Declared AFTER `health` because that is the order the shipped
-    /// `StateStore` writes (`version`, `posted_videos`, `health`,
-    /// `content_hashes`); the typed struct serialises in declaration order.
     #[serde(default)]
     pub content_hashes: serde_json::Map<String, Value>,
     /// Keys this build does not model, preserved verbatim (e.g. the legacy
     /// top-level `cross_posted` map older engines wrote).
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+    /// The ROOT key order the file carried, when it was read from one.
+    ///
+    /// The shipped `StateStore._store.update` mutates the raw dict, so a
+    /// `state.json` keeps the root order it was written in — and the two orders
+    /// that occur in practice differ: `_empty_state` writes `version,
+    /// posted_videos, content_hashes, health`, while a file that predates
+    /// `content_hashes` gains it at the END through `_ensure_state_keys`'s
+    /// `setdefault` (`version, posted_videos, health, content_hashes`). A
+    /// declaration order can only reproduce one of them, so the order is data.
+    #[serde(skip)]
+    pub key_order: Vec<String>,
+}
+
+/// `state.json` serialises in the FILE's root key order.
+///
+/// See [`State::key_order`]: the shipped engine mutates the raw dict, so the
+/// root order is a property of the document rather than of the schema. A
+/// derived `Serialize` would emit declaration order and silently reorder a file
+/// the engine merely touched — which is a whole-file byte difference for the
+/// same facts.
+impl Serialize for State {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+
+        let mut values: serde_json::Map<String, Value> = serde_json::Map::new();
+        values.insert("version".to_string(), Value::from(self.version));
+        values.insert(
+            "posted_videos".to_string(),
+            Value::Object(self.posted_videos.clone()),
+        );
+        values.insert(
+            "health".to_string(),
+            serde_json::to_value(&self.health).unwrap_or(Value::Null),
+        );
+        values.insert(
+            "content_hashes".to_string(),
+            Value::Object(self.content_hashes.clone()),
+        );
+        for (key, value) in &self.extra {
+            values.insert(key.clone(), value.clone());
+        }
+
+        // Exactly the keys the document carried (in its order), then anything
+        // this build models that the file did not carry, then the unmodelled
+        // keys — so a document the engine CREATES is `_empty_state`'s order and
+        // one it merely READS keeps its own.
+        let mut emitted: Vec<&str> = Vec::with_capacity(values.len());
+        let mut map = serializer.serialize_map(Some(values.len()))?;
+        for key in &self.key_order {
+            if let Some(value) = values.get(key) {
+                map.serialize_entry(key, value)?;
+                emitted.push(key.as_str());
+            }
+        }
+        for key in ["version", "posted_videos", "content_hashes", "health"] {
+            if emitted.contains(&key) {
+                continue;
+            }
+            if let Some(value) = values.get(key) {
+                map.serialize_entry(key, value)?;
+                emitted.push(key);
+            }
+        }
+        for key in values.keys() {
+            if emitted.contains(&key.as_str()) {
+                continue;
+            }
+            if let Some(value) = values.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
 }
 
 fn default_version() -> u64 {
@@ -86,6 +158,14 @@ impl Default for State {
             content_hashes: serde_json::Map::new(),
             health: Health::default(),
             extra: BTreeMap::new(),
+            // `StateStore._empty_state`'s own order, so a document this engine
+            // CREATES is the shipped document.
+            key_order: vec![
+                "version".to_string(),
+                "posted_videos".to_string(),
+                "content_hashes".to_string(),
+                "health".to_string(),
+            ],
         }
     }
 }

@@ -101,6 +101,15 @@ impl StateManager {
         self.file.refresh()
     }
 
+    /// Persist the current in-memory document without applying a change.
+    ///
+    /// The shipped `StateManager` exposes `save()`; `CrossPostEngine.post_text`
+    /// calls it at the end of every text post, so a text post that failed still
+    /// materialises `state.json`.
+    pub fn save(&mut self) -> Result<(), StateError> {
+        self.file.save()
+    }
+
     /// Apply `mutate` to the `health` block and persist it.
     ///
     /// The source-fetch bookkeeping (`health.sources.<name>`) and the cycle

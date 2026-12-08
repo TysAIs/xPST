@@ -45,6 +45,18 @@ pub struct StateDocumentSink {
     /// The content hash the run's identity was derived from — recorded on the
     /// record the publish creates, as the shipped `mark_video_posted` does.
     content_hash: String,
+    /// Whether this run is a TEXT post.
+    ///
+    /// The shipped `upload_text_to_platform` records a SUCCESS
+    /// (`mark_video_posted`) but records **nothing** on failure: no
+    /// `mark_video_failed`, no `update_platform_health`, only the circuit
+    /// breaker and a notification. The media path (`upload_to_platform`) does
+    /// record the failure. So a text post that fails leaves `state.json`
+    /// untouched, and writing a dead-letter record for it was a document the
+    /// shipped engine never produces — one nothing could ever clear, because
+    /// `failures retry` resolves a target from a local media file and a text
+    /// post has none.
+    text_route: bool,
 }
 
 impl StateDocumentSink {
@@ -64,7 +76,15 @@ impl StateDocumentSink {
             source_platform: "local".to_owned(),
             caption: caption.into(),
             content_hash: content_hash.into(),
+            text_route: false,
         })
+    }
+
+    /// Mark this run as a TEXT post, whose failures the shipped engine does not
+    /// record (see [`Self::text_route`]).
+    pub fn with_text_route(mut self, text_route: bool) -> Self {
+        self.text_route = text_route;
+        self
     }
 
     /// The `video_id` this sink records under.
@@ -98,6 +118,19 @@ impl StateDocumentSink {
         &mut self.manager
     }
 
+    /// Write the document out unchanged.
+    ///
+    /// The shipped `CrossPostEngine.post_text` ends with `self.state.save()`
+    /// whether or not anything published, so a text post that failed still
+    /// MATERIALISES `state.json` — with the same facts it already had. A run
+    /// that wrote nothing left the file absent where the shipped engine left a
+    /// document, which is a different `state.json` for the same act.
+    pub fn save(&mut self) -> Result<(), StateWriteError> {
+        self.manager
+            .save()
+            .map_err(|error| StateWriteError::new(format!("state.json: {error}")))
+    }
+
     /// Record one destination's failure directly.
     ///
     /// The pipeline's sink path settles a destination and then records it; the
@@ -108,6 +141,16 @@ impl StateDocumentSink {
     /// and `failures retry` can find it. Without this write a run that failed
     /// every destination left no `state.json` at all.
     pub fn record_failure(&mut self, platform: &str, detail: &str) -> Result<(), StateWriteError> {
+        // The shipped `upload_text_to_platform` records NOTHING on failure — no
+        // `mark_video_failed`, no `update_platform_health` — so a text post that
+        // failed leaves `state.json` exactly as it was. Writing a dead-letter
+        // record here made the Rust engine's document a different one for the
+        // same act, and the record could never be cleared (`failures retry`
+        // resolves a target from a local media file, which a text post has none
+        // of).
+        if self.text_route {
+            return Ok(());
+        }
         // The shipped `_record_failure_inner` creates a missing record with
         // `source_url: ""`, `source_platform: ""`, `caption: ""` — it does not
         // know the source or the caption. Writing them here made a failed
@@ -258,9 +301,12 @@ mod tests {
         let publisher = FakePublisher::publishing("bluesky");
         run(&dir, &publisher).await;
         let text = std::fs::read_to_string(dir.join("state.json")).expect("state");
-        assert!(text.contains("\"id\":\"bluesky-post-1\""), "{text}");
+        assert!(text.contains("\"id\": \"bluesky-post-1\""), "{text}");
         assert!(text.contains("\"text-abc\""), "{text}");
-        assert!(text.contains("\"hash\""), "{text}");
+        assert!(
+            text.contains("\"content_hashes\": {\"hash\": \"text-abc\"}"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
@@ -275,10 +321,7 @@ mod tests {
         run(&dir, &publisher).await;
         let text = std::fs::read_to_string(dir.join("state.json")).expect("state");
         assert!(text.contains("InvalidRequest"), "{text}");
-        assert!(
-            !text.contains("\"posted_to\": {\n    \"bluesky\""),
-            "{text}"
-        );
+        assert!(!text.contains("\"posted_to\": {\"bluesky\""), "{text}");
     }
 
     #[tokio::test]

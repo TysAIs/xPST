@@ -652,9 +652,10 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                     let store = xpst_auth::credentials::CredentialStore::new(context.config_dir);
                     build_failures.insert(
                         platform.clone(),
-                        credential_message(platform, context.host.view(), &store).unwrap_or_else(
-                            || format!("{platform}: no credential is stored for this account"),
-                        ),
+                        credential_message_for(platform, context.host.view(), &store, &route)
+                            .unwrap_or_else(|| {
+                                format!("{platform}: no credential is stored for this account")
+                            }),
                     );
                     false
                 }
@@ -781,8 +782,10 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         // reported.
         let mut state_write_error = None;
         match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash)
-            .map(|sink| sink.with_source_platform(source_platform(request)))
-        {
+            .map(|sink| {
+                sink.with_source_platform(source_platform(request))
+                    .with_text_route(route == crate::defer::TEXT_ROUTE)
+            }) {
             Ok(mut sink) => {
                 for entry in report.entries() {
                     let detail = match &entry.outcome {
@@ -790,6 +793,16 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                         _ => continue,
                     };
                     if let Err(error) = sink.record_failure(&entry.platform, detail) {
+                        state_write_error = Some(error.to_string());
+                    }
+                }
+                // A TEXT post records no failure, but the shipped
+                // `CrossPostEngine.post_text` still ends with
+                // `self.state.save()` — so the document is materialised with the
+                // facts it already had. Skipping the write left the file absent
+                // where the shipped engine left one.
+                if route == crate::defer::TEXT_ROUTE {
+                    if let Err(error) = sink.save() {
                         state_write_error = Some(error.to_string());
                     }
                 }
@@ -820,8 +833,10 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
 
     let mut sink =
         match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash)
-            .map(|sink| sink.with_source_platform(source_platform(request)))
-        {
+            .map(|sink| {
+                sink.with_source_platform(source_platform(request))
+                    .with_text_route(route == crate::defer::TEXT_ROUTE)
+            }) {
             Ok(sink) => sink,
             Err(error) => {
                 return LiveOutcome::Failed {
@@ -1409,11 +1424,40 @@ pub fn youtube_token_document(
 /// profile rather than a constant. Tranche 6 shipped only the third and its
 /// capture patched `_get_service` to raise it, which is why the difference was
 /// invisible until a real profile was driven.
+///
+/// **X has two, and the ROUTE decides which.** The shipped uploader has two
+/// separate failure mappers for the same missing cookie jar:
+///
+/// * the media path (`_upload_twikit`'s generic `except`) →
+///   `X_UPLOAD_ERROR: X cookies not found. Run: xpst auth x`;
+/// * the text path (`_text_failure`'s generic fallback) →
+///   `X_POST_TEXT_ERROR: X cookies not found. Run: xpst auth x`.
+///
+/// A `schedule run` entry with `content_type: "text"` fires through
+/// `engine.post_text` → `upload_text_to_platform` → `uploader.post_text`, so it
+/// reports the SECOND sentence. Reporting the media one for it was a different
+/// document for the same fact, and no row could see it because the only live
+/// `schedule run` row fired a video entry.
 #[must_use]
 pub fn credential_message(
     platform: &str,
     view: &xpst_surface::config_view::ConfigView,
     store: &xpst_auth::credentials::CredentialStore,
+) -> Option<String> {
+    credential_message_for(platform, view, store, "video")
+}
+
+/// [`credential_message`] for a caller that knows the route the attempt takes.
+///
+/// `route` is the content verdict's route (`text`, `video`, `image`,
+/// `carousel`). Only X's sentence depends on it today; every other provider
+/// raises the same text on both paths.
+#[must_use]
+pub fn credential_message_for(
+    platform: &str,
+    view: &xpst_surface::config_view::ConfigView,
+    store: &xpst_auth::credentials::CredentialStore,
+    route: &str,
 ) -> Option<String> {
     match platform {
         "bluesky" => Some(NOT_CONFIGURED.to_owned()),
@@ -1435,6 +1479,8 @@ pub fn credential_message(
             };
             if mode == "api_v2" {
                 Some(crate::x::NOT_CONFIGURED.to_owned())
+            } else if route == crate::defer::TEXT_ROUTE {
+                Some(crate::x::COOKIES_NOT_FOUND_TEXT.to_owned())
             } else {
                 Some(crate::x::COOKIES_NOT_FOUND.to_owned())
             }
