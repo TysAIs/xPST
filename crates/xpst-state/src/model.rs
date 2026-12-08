@@ -288,11 +288,24 @@ impl VideoRecord {
 pub struct PostEntry {
     /// Canonical platform post id. Empty means "no id was recorded" — never
     /// fabricate one.
-    #[serde(default, deserialize_with = "deserialize_scalar_string")]
+    ///
+    /// **Absent when the file did not carry it.** The shipped engine mutates the
+    /// raw dict, so a destination record it did not write keeps its own key set:
+    /// a legacy `{"post_id": "x", "url": "u"}` stays exactly that. A typed
+    /// `String` with `#[serde(default)]` re-serialised it as
+    /// `{"id": "", "url": "u", "timestamp": "", "post_id": "x"}` — a different
+    /// document for the same fact. (A record the engine WRITES always carries
+    /// all three, `""` when empty: `record_published_post` builds the entry as
+    /// a raw map, so this skip never applies to it.)
+    #[serde(
+        default,
+        deserialize_with = "deserialize_scalar_string",
+        skip_serializing_if = "String::is_empty"
+    )]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub timestamp: String,
 
     /// Hard delete: the post is gone from the platform. The row stays as a
