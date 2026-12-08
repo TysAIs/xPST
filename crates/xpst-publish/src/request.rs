@@ -108,6 +108,19 @@ pub struct PostRequest {
     /// `None` keeps the manual-post rule (`<stem>-<content_hash[:8]>`), which is
     /// what `post` and `xpst_post` use.
     pub record_id: Option<String>,
+    /// The `source_platform` the record this publish creates carries.
+    ///
+    /// The shipped engine passes the source it fetched from
+    /// (`_process_video(video, source)` → `upload_to_platform(source_platform=
+    /// source)`), so a `run` record says `tiktok`; a manual post (`post`,
+    /// `xpst_post`, `backfill`, `failures retry`) says `local`. `backfill`'s
+    /// source filter reads this field, so a record that always said `local` was
+    /// invisible to `xpst_backfill {"source": "tiktok"}`.
+    ///
+    /// `None` means "derive it from `record_id`" — the composite
+    /// `source:video_id` a bidirectional post keys on carries its source in the
+    /// prefix, and a manual post has no source at all.
+    pub source_platform: Option<String>,
 }
 
 impl PostRequest {
@@ -189,6 +202,9 @@ impl PostRequest {
             now,
             // `post` keys on the file (`<stem>-<content_hash[:8]>`).
             record_id: None,
+            // A manual post has no source: `post_manual` passes
+            // `source_platform="local"`.
+            source_platform: None,
         })
     }
 
@@ -270,6 +286,9 @@ impl PostRequest {
             now: python_truthy(arguments.get("force")),
             // The manual-post rule: `post`/`xpst_post` key on the file.
             record_id: None,
+            // A manual post has no source: `post_manual` passes
+            // `source_platform="local"`.
+            source_platform: None,
         }))
     }
 

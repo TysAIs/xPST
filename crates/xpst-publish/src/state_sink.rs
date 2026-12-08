@@ -42,7 +42,8 @@ pub struct StateDocumentSink {
     source_platform: String,
     /// The caption the run carried.
     caption: String,
-    /// The content hash the run's identity was derived from.
+    /// The content hash the run's identity was derived from — recorded on the
+    /// record the publish creates, as the shipped `mark_video_posted` does.
     content_hash: String,
 }
 
@@ -72,10 +73,29 @@ impl StateDocumentSink {
         &self.video_id
     }
 
+    /// The `source_platform` a NEW record carries.
+    ///
+    /// The shipped engine passes the source it fetched from
+    /// (`_process_video(video, source)` → `upload_to_platform(source_platform=
+    /// source)`), so a `run` record says `tiktok` and a manual post says
+    /// `local`. `backfill`'s source filter reads this field, so a record that
+    /// always said `local` was invisible to `xpst_backfill {"source": ...}`.
+    pub fn with_source_platform(mut self, source_platform: impl Into<String>) -> Self {
+        self.source_platform = source_platform.into();
+        self
+    }
+
     /// The document underneath, for a caller that wants to read it back.
     #[must_use]
     pub fn manager(&self) -> &StateManager {
         &self.manager
+    }
+
+    /// The document underneath, mutably — for the platform-health bumps the
+    /// shipped `mark_video_failed` makes alongside `record_failure`.
+    #[allow(dead_code)]
+    pub fn manager_mut(&mut self) -> &mut StateManager {
+        &mut self.manager
     }
 
     /// Record one destination's failure directly.
@@ -88,8 +108,21 @@ impl StateDocumentSink {
     /// and `failures retry` can find it. Without this write a run that failed
     /// every destination left no `state.json` at all.
     pub fn record_failure(&mut self, platform: &str, detail: &str) -> Result<(), StateWriteError> {
+        // The shipped `_record_failure_inner` creates a missing record with
+        // `source_url: ""`, `source_platform: ""`, `caption: ""` — it does not
+        // know the source or the caption. Writing them here made a failed
+        // attempt's record a different document from the shipped one.
         self.manager
-            .record_failure(&self.video_id, platform, detail)
+            .record_failure_from(&self.video_id, platform, detail, "", "")
+            .map_err(|error| StateWriteError::new(format!("state.json: {error}")))?;
+        // The shipped `mark_video_failed` is `record_failure` +
+        // `update_platform_health(platform, "error")`, and the upload service
+        // bumps it once more — so ONE failed attempt counts 3 in
+        // `health.platforms.<p>.failures`. Counting 1 was a different document
+        // for the same fact.
+        self.manager
+            .update_platform_health(platform, "error")
+            .and_then(|()| self.manager.update_platform_health(platform, "error"))
             .map_err(|error| StateWriteError::new(format!("state.json: {error}")))
     }
 
@@ -106,6 +139,18 @@ impl StateDocumentSink {
                         published.url.clone().unwrap_or_default(),
                     ),
                 );
+                // `add_posted_video` creates a missing record with
+                // `source_url: ""`, `source_platform: ""`, `caption: ""` — the
+                // engine fills them in only where it knows the value. Writing
+                // the sink's own caption/source here made a `run` record a
+                // different document from the shipped one.
+                //
+                // The shipped `upload_service` calls `mark_video_posted` with
+                // the caption it sent, the source it fetched from and the
+                // content hash it computed — so a SUCCESSFUL publish's record
+                // carries all three. (A FAILED attempt's record is
+                // `_record_failure_inner`'s, which writes `""` for the first
+                // two and `None` for the hash; see `record_failure`.)
                 self.manager
                     .record_published_post(
                         &self.video_id,
@@ -117,10 +162,9 @@ impl StateDocumentSink {
                     )
                     .map_err(|error| StateWriteError::new(format!("state.json: {error}")))
             }
-            Some(DestinationOutcome::Failed(failed)) => self
-                .manager
-                .record_failure(&self.video_id, &platform, &failed.detail)
-                .map_err(|error| StateWriteError::new(format!("state.json: {error}"))),
+            Some(DestinationOutcome::Failed(failed)) => {
+                self.record_failure(&platform, &failed.detail)
+            }
             // A dedupe no-op is not a post this run made, a deferral is not a
             // failure, a refusal is not a failure, and an unconfirmed attempt may
             // be live — none of them is a `state.json` fact.

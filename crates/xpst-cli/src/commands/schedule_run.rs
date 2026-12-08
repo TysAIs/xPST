@@ -246,16 +246,37 @@ pub fn run(
             continue;
         }
 
-        let document = xpst_publish::report::live_cli(&outcome, code);
-        let post_results = document
-            .get("platforms")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        // The shipped `post_results` is `{platform: upload_result.to_dict()}` —
+        // the CLI-shaped entry, which carries `metadata` (the `caption_sent`
+        // the uploader actually sent) and omits `retryable` unless the uploader
+        // declared a class.
+        let post_results = match &outcome {
+            LiveOutcome::Published { report, .. } => {
+                let mut rows = serde_json::Map::new();
+                for entry in report.entries() {
+                    if let Some(destination) = entry.outcome.as_ref() {
+                        rows.insert(
+                            entry.platform.clone(),
+                            xpst_publish::report::upload_result_to_dict(
+                                &entry.platform,
+                                destination,
+                            ),
+                        );
+                    }
+                }
+                Value::Object(rows)
+            }
+            _ => json!({}),
+        };
         let success = code == exit::SUCCESS;
+        // The shipped `error_msg` is `"; ".join(f"{p}: {ur.error}" for p, ur in
+        // result.results.items() if not ur.success)` — built from the ENGINE's
+        // result, whose `success` is `is_published`. A destination that was
+        // attempted and failed is named; a deferred one is not a failure.
         let error = if success {
             None
         } else {
-            Some(failure_summary(&document))
+            Some(failure_summary(&post_results))
         };
         let _ = xpst_state::fire::mark_complete(
             &config_dir,
@@ -464,6 +485,9 @@ fn request_for(entry: &Value, route: &str) -> PostRequest {
         // on the file (or the text); the entry's own id is the schedule store's,
         // not a `posted_videos` key.
         record_id: None,
+        // A scheduled entry fires through `post_manual`, which passes
+        // `source_platform="local"`.
+        source_platform: None,
     }
 }
 
@@ -494,9 +518,9 @@ fn all_deferred_resume(outcome: &LiveOutcome) -> Option<Option<jiff::Timestamp>>
 }
 
 /// The `; `-joined per-destination failure sentences (`error_msg`).
-fn failure_summary(document: &Value) -> String {
+fn failure_summary(post_results: &Value) -> String {
     let mut parts = Vec::new();
-    if let Some(platforms) = document.get("platforms").and_then(Value::as_object) {
+    if let Some(platforms) = post_results.as_object() {
         for (platform, entry) in platforms {
             if entry.get("success").and_then(Value::as_bool) == Some(true) {
                 continue;

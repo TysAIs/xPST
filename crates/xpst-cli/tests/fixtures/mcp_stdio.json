@@ -4621,7 +4621,10 @@
       "seed": {
         "config.yaml": "version: 4\nvideo:\n  download_dir: <PROFILE>/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n    username: someone\n",
         "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
-        "bin/yt-dlp": "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--dump-json\" ]; then LIST=1; fi\ndone\nif [ -n \"$LIST\" ]; then\n  echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n  exit 0\nfi\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then OUT=\"$arg\"; fi\n  prev=\"$arg\"\ndone\nif [ -n \"$OUT\" ]; then\n  i=0\n  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > \"$OUT\"\n  exit 0\nfi\nexit 0\n"
+        "bin/yt-dlp": "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--dump-json\" ]; then LIST=1; fi\ndone\nif [ -n \"$LIST\" ]; then\n  echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n  exit 0\nfi\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then OUT=\"$arg\"; fi\n  prev=\"$arg\"\ndone\nif [ -n \"$OUT\" ]; then\n  i=0\n  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > \"$OUT\"\n  exit 0\nfi\nexit 0\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"ttclip\": {\n      \"source_url\": \"\",\n      \"source_platform\": \"tiktok\",\n      \"caption\": \"tt\",\n      \"posted_to\": {},\n      \"downloaded_at\": \"2026-12-01T00:00:00.000000\",\n      \"last_attempt\": \"2026-12-01T00:00:00.000000\",\n      \"content_hash\": null\n    },\n    \"ytclip\": {\n      \"source_url\": \"\",\n      \"source_platform\": \"youtube\",\n      \"caption\": \"yt\",\n      \"posted_to\": {},\n      \"downloaded_at\": \"2026-12-01T00:00:00.000000\",\n      \"last_attempt\": \"2026-12-01T00:00:00.000000\",\n      \"content_hash\": null\n    }\n  },\n  \"health\": {\n    \"total_processed\": 2,\n    \"last_check\": null,\n    \"last_wake_check\": null,\n    \"platforms\": {},\n    \"sources\": {}\n  }\n}",
+        "downloads/ttclip.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "downloads/ytclip.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       },
       "snapshots": [
         [
@@ -4784,6 +4787,40 @@
           "scenario_mask_keys_any_depth": [],
           "multiline": true,
           "text": "{\n  \"dry_run\": true,\n  \"fetch_count\": 1,\n  \"videos\": [\n    {\n      \"video_id\": \"111\",\n      \"caption\": \"first clip\",\n      \"source\": \"tiktok\",\n      \"targets\": [\n        \"youtube\"\n      ]\n    }\n  ]\n}"
+        },
+        {
+          "id": 722,
+          "method": "tools/call",
+          "tool": "xpst_backfill",
+          "arguments": {
+            "source": "youtube",
+            "max_count": 10
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"attempted\": 1,\n  \"successful\": 0,\n  \"exit_code\": 1,\n  \"batch_status\": \"failed\",\n  \"failed_destinations\": [\n    {\n      \"video_id\": \"ytclip-7720c1d5\",\n      \"platform\": \"youtube\",\n      \"attempted\": true,\n      \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\",\n      \"exit_code\": 1,\n      \"reason\": \"post failed\"\n    }\n  ],\n  \"results\": [\n    {\n      \"video_id\": \"ytclip-7720c1d5\",\n      \"caption\": \"yt\",\n      \"results\": {\n        \"youtube\": {\n          \"success\": false,\n          \"post_id\": null,\n          \"post_url\": null,\n          \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\",\n          \"platform\": \"youtube\",\n          \"metadata\": {\n            \"caption_sent\": \"yt\"\n          },\n          \"outcome\": \"failed\",\n          \"retryable\": null,\n          \"status\": \"failed\"\n        }\n      },\n      \"all_success\": false,\n      \"partial_success\": false,\n      \"quota_blocked\": {}\n    }\n  ]\n}"
+        },
+        {
+          "id": 723,
+          "method": "tools/call",
+          "tool": "xpst_backfill",
+          "arguments": {
+            "source": "tiktok",
+            "max_count": 10
+          },
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": true,
+          "text": "{\n  \"attempted\": 1,\n  \"successful\": 0,\n  \"exit_code\": 1,\n  \"batch_status\": \"failed\",\n  \"failed_destinations\": [\n    {\n      \"video_id\": \"ttclip-dbcd325e\",\n      \"platform\": \"youtube\",\n      \"attempted\": true,\n      \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\",\n      \"exit_code\": 1,\n      \"reason\": \"post failed\"\n    }\n  ],\n  \"results\": [\n    {\n      \"video_id\": \"ttclip-dbcd325e\",\n      \"caption\": \"tt\",\n      \"results\": {\n        \"youtube\": {\n          \"success\": false,\n          \"post_id\": null,\n          \"post_url\": null,\n          \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\",\n          \"platform\": \"youtube\",\n          \"metadata\": {\n            \"caption_sent\": \"tt\"\n          },\n          \"outcome\": \"failed\",\n          \"retryable\": null,\n          \"status\": \"failed\"\n        }\n      },\n      \"all_success\": false,\n      \"partial_success\": false,\n      \"quota_blocked\": {}\n    }\n  ]\n}"
         }
       ]
     },

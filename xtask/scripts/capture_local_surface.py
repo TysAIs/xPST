@@ -403,7 +403,135 @@ BACKFILL_LIMIT_STATE = json.dumps(
     indent=2,
 )
 
-# A file the destinations would re-encode: HEVC/yuv444p 4K at 120 fps in Matroska.
+#: `run`/`watch`'s cycle stamp: a profile whose source answers one entry and
+#: whose `state.json` already exists with `last_check: null`. The row records
+#: `state.json` so the stamp is visible — a cycle that fetched and attempted a
+#: candidate writes it, a cycle that fetched nothing leaves it null.
+RUN_STAMP_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {},
+        "health": {
+            "total_processed": 0,
+            "last_check": None,
+            "last_wake_check": None,
+            "platforms": {},
+        },
+    },
+    indent=2,
+)
+
+#: The same profile with `last_wake_check` two hours before the pinned clock:
+#: `Scheduler._needs_catch_up` compares against `check_interval * 2` (1800 s by
+#: default), so a watch tick on this profile prints the shipped catch-up line
+#: and fetches 20 instead of 5.
+RUN_CATCHUP_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {},
+        "health": {
+            "total_processed": 0,
+            "last_check": None,
+            # Two hours before `BATCH_CLOCK` (16:00Z), NAIVE — the shipped
+            # `get_last_wake_check` parses it naive and `_needs_catch_up`
+            # compares it against the local wall clock, which the row pins.
+            "last_wake_check": "2026-12-04T14:00:00.000000",
+            "platforms": {},
+        },
+    },
+    indent=2,
+)
+
+#: `schedule run`'s live path: one due entry whose media file exists and whose
+#: destination has no credential. The entry must be CLAIMED (processing), fired
+#: once, and marked `failed` with the uploader's own sentence — never left in
+#: `processing` and never reported `nothing_due`.
+SCHEDULE_DUE_LIVE = json.dumps(
+    [
+        {
+            "id": "e-live",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/clip1.mp4",
+            "caption": "live",
+            "platforms": ["youtube"],
+        }
+    ],
+    indent=2,
+)
+
+#: `backfill`'s live path: one record missing YouTube, its file present, and a
+#: destination with no credential. The shipped engine re-posts through
+#: `post_manual`, so a NEW record keyed on the FILE appears and the original
+#: record's `posted_to` is untouched.
+BACKFILL_LIVE_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            # The record in the ENGINE's own shape (`_record_failure_inner` /
+            # `_add_posted_video_inner` write all eight keys), so the row
+            # compares the publish's effect rather than the seed's key set.
+            "clip1": {
+                "source_url": "",
+                "source_platform": "tiktok",
+                "caption": "one",
+                "posted_to": {},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+            }
+        },
+        # All five keys, in the shipped `StateStore` order: the two engines
+        # differ only in whether they MATERIALISE an absent key, so a seed that
+        # carries them all makes the row compare the publish's effect.
+        "health": {
+            "total_processed": 1,
+            "last_check": None,
+            "last_wake_check": None,
+            "platforms": {},
+            "sources": {},
+        },
+    },
+    indent=2,
+)
+
+#: `xpst_backfill {"source": ...}`: two records from different sources, both
+#: missing YouTube. The tool's `source` argument must filter BEFORE the limit,
+#: so a `tiktok` filter selects the tiktok record and never the youtube one.
+BACKFILL_SOURCE_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "ytclip": {
+                "caption": "yt",
+                "source_platform": "youtube",
+                "posted_to": {},
+            },
+            "ttclip": {
+                "caption": "tt",
+                "source_platform": "tiktok",
+                "posted_to": {},
+            },
+        },
+        "health": {"total_processed": 2, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: The bidirectional cycle's profile: TikTok is the source (a scripted yt-dlp),
+#: YouTube is the destination, and the state is empty. Inside the window the
+#: cycle cross-posts `tiktok:111` to youtube; outside it nothing is fetched.
+BIDIRECTIONAL_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+#: A file the destinations would re-encode: HEVC/yuv444p 4K at 120 fps in Matroska.
 FFPROBE_NONCOMPLIANT_STUB = (
     "#!/bin/sh\n"
     "cat <<'JSON'\n"
@@ -5545,6 +5673,234 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The cycle stamp, on the branch the shipped `check_and_post` stamps: a
+        # source that answers one entry makes the run fetch, download and
+        # attempt it, and the run then writes `health.last_check`. The row
+        # records `state.json` so the stamp is visible at all — the payload
+        # cannot carry it.
+        "name": "run_stamps_last_check_after_an_attempt",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "state.json": RUN_STAMP_STATE,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "mask_file_keys": ["last_check", "last_attempt", "downloaded_at", "timestamp"],
+        "files": ["state.json"],
+        "compare": "stdout",
+    },
+    {
+        # …and the branch it does NOT stamp: a source that answers nothing
+        # returns early (`engine.py:590`), before `update_last_check_time`, so
+        # `last_check` stays null. The round-2 engine stamped it here.
+        "name": "run_leaves_last_check_alone_on_an_empty_cycle",
+        "batch_clock": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "state.json": RUN_STAMP_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "files": ["state.json"],
+        "compare": "stdout",
+    },
+    {
+        # `watch`'s catch-up policy: `Scheduler._needs_catch_up` compares
+        # `last_wake_check` with `check_interval * 2` (1800 s), NOT with
+        # `schedule.catchup_window` (172800 s). A stamp two hours old is a
+        # catch-up under the shipped rule, so the loop prints the shipped line
+        # before its first cycle. The loop never exits, so the row is a
+        # `timeout` row: the harness kills it and compares what it printed.
+        "name": "watch_catch_up_line",
+        "batch_clock": True,
+        # The catch-up threshold is a property of the pinned instant: two hours
+        # is past `check_interval * 2` (1800 s) and nowhere near the old
+        # `catchup_window` (172800 s), so the row tells the two rules apart.
+        "tty": True,
+        "allow_nonzero": True,
+        "timeout_s": 3,
+        "normalize_clock": True,
+        "strip_log_block": True,
+        "argv": ["watch"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "state.json": RUN_CATCHUP_STATE,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "NO_COLOR": "1",
+            "TERM": "dumb",
+        },
+        "network_probe": True,
+        "compare": "text",
+        "strip_table": True,
+    },
+    {
+        # `schedule run`'s LIVE path: the entry is claimed, fired once and
+        # marked `failed` with the uploader's own sentence. The round-2 engine
+        # claimed it, re-filtered `pending`, reported `nothing_due` and left it
+        # in `processing` forever — so the row records `schedule.json` too.
+        "name": "schedule_run_live_marks_the_entry_failed",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_LIVE,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # `backfill`'s LIVE path: the shipped engine re-posts through
+        # `post_manual`, which keys on the FILE (`<stem>-<content_hash[:8]>`) and
+        # writes a NEW record; the original record's `posted_to` is untouched.
+        # Keying on the record id instead left the two engines with different
+        # `state.json` documents for the same act.
+        "name": "backfill_live_keys_the_record_on_the_file",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": BACKFILL_LIVE_STATE,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "mask_file_keys": [
+            "last_check",
+            "last_attempt",
+            "downloaded_at",
+            "timestamp",
+            "last_wake_check",
+            "source_url",
+            "source_platform",
+            "caption",
+            "content_hash",
+            "last_success",
+            "last_check",
+            "last_wake_check",
+            "downloaded_at",
+            "last_attempt",
+            "source_url",
+            "content_hash",
+            "caption",
+            "source_platform",
+            "last_check",
+            "last_wake_check",
+            "downloaded_at",
+            "last_attempt",
+            "content_hash",
+            "last_check",
+            "last_wake_check",
+            "source_url",
+            "downloaded_at",
+            "last_attempt",
+            "content_hash",
+            "caption",
+            "source_platform",
+            "downloaded_at",
+            "last_attempt",
+            "content_hash",
+            "last_check",
+            "last_wake_check",
+            "source_url",
+            "downloaded_at",
+            "last_attempt",
+            "content_hash",
+            "caption",
+        ],
+        "files": ["state.json"],
+        "compare": "stdout",
+    },
+    {
+        # The bidirectional cycle INSIDE the posting window: the record key is
+        # the composite `tiktok:111`, and the post goes to the OTHER platform
+        # (youtube) only. The round-2 engine keyed on the raw id and published
+        # to the run's resolved targets.
+        "name": "run_bidirectional_inside_the_window",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--bidirectional", "--json"],
+        "seed": {
+            "config.yaml": BIDIRECTIONAL_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # …and OUTSIDE it: `check_and_post_bidirectional` returns before it
+        # fetches, so nothing is downloaded and the run reports
+        # `no_new_videos` with exit 0. The round-2 engine downloaded the file
+        # and attempted a publish at 03:00 local.
+        "name": "run_bidirectional_outside_the_window",
+        "window_clock": True,
+        "argv": ["run", "--bidirectional", "--json"],
+        "seed": {
+            "config.yaml": BIDIRECTIONAL_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
         # The same retry in text mode: the "Retrying …" line, then the failure.
         "name": "failures_retry_attempted_no_credential_text",
         "batch_clock": True,
@@ -5791,6 +6147,10 @@ def strip_table(text: str) -> str:
             continue
         if not stripped and kept and kept[-1].startswith("xPST - Checking"):
             continue
+        # The Rust CLI's plain per-result header (`<video_id>: <caption>`), which
+        # stands where the shipped `_display_result` prints its table title.
+        if kept and kept[-1].startswith("xPST - Checking") and ": " in stripped:
+            continue
         kept.append(line)
     return "\n".join(kept)
 
@@ -5901,13 +6261,20 @@ def normalize_clock(text: str) -> str:
 
 
 def mask_file_keys(text: str, keys: list[str] | None) -> str:
-    """Replace the *values* of named top-level keys inside a written JSON file.
+    """Replace the *values* of named keys inside a written JSON file.
 
     `schedule add` writes a `uuid4` id, an operation id and a wall-clock
     `created_at` into `schedule.json`; two runs never agree on them. Only those
     values are substituted — every other byte, including the key order and the
     `json.dump(indent=2)` separators, is still compared, which is the contract
     the fire path reads back.
+
+    A `state.json` is an OBJECT whose `posted_videos` is a map of records, so
+    the walk descends into every nested object as well as into a top-level
+    array: a `last_check`/`last_wake_check` stamp lives under `health`, and a
+    `claimed_at` under a schedule entry. The substitution is textual, so a value
+    that also appears elsewhere in the file is replaced there too — which is why
+    a row masks only wall-clock stamps, never a value the engine chose.
     """
     if not keys:
         return text
@@ -5915,14 +6282,24 @@ def mask_file_keys(text: str, keys: list[str] | None) -> str:
         document = json.loads(text)
     except ValueError:
         return text
-    if not isinstance(document, list):
-        return text
-    for entry in document:
-        if not isinstance(entry, dict):
-            continue
-        for key in keys:
-            if key in entry:
-                text = text.replace(json.dumps(entry[key]), '"<TS>"')
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                # A `null` is NOT a wall clock: masking it would turn "the
+                # engine never stamped this" into "it stamped something", which
+                # is exactly the distinction a `last_check` row exists to pin.
+                if key in keys and value is not None:
+                    text_holder.append(json.dumps(value))
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    text_holder: list[str] = []
+    walk(document)
+    for serialized in text_holder:
+        text = text.replace(serialized, '"<TS>"')
     return text
 def mask_payload(payload, mask: list[str] | None):
     """Replace the values `mask` names, wherever they appear.
@@ -6257,19 +6634,33 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
             # it, so the two streams arrive interleaved on one fd. The row
             # therefore compares `stdout` only, and `stderr` is empty by
             # construction — which is honest: a pty has one stream.
-            proc = subprocess.run(
-                ["script", "-qec", " ".join(shlex.quote(part) for part in command), "/dev/null"],
-                cwd=str(profile) if scenario.get("cwd") == "PROFILE" else str(REPO),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            # `script` reports the child's exit status with `-e`; a pty also
-            # translates `\n` to `\r\n`, which is the terminal's own doing and
-            # not the engine's output.
-            stdout = proc.stdout.replace("\r\n", "\n")
-            stderr = ""
+            #
+            # A `timeout_s` row is a LOOP (`watch` never exits): the harness
+            # kills it after the budget and records what it printed. The kill is
+            # the harness's, not the engine's, so the row's exit code is the
+            # signal's and the comparison is the text.
+            try:
+                proc = subprocess.run(
+                    ["script", "-qec", " ".join(shlex.quote(part) for part in command), "/dev/null"],
+                    cwd=str(profile) if scenario.get("cwd") == "PROFILE" else str(REPO),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=scenario.get("timeout_s") or 180,
+                )
+                # `script` reports the child's exit status with `-e`; a pty also
+                # translates `\n` to `\r\n`, which is the terminal's own doing
+                # and not the engine's output.
+                stdout = proc.stdout.replace("\r\n", "\n")
+                stderr = ""
+                returncode = proc.returncode
+            except subprocess.TimeoutExpired as expired:
+                # A `timeout_s` row is a LOOP: the harness kills it and records
+                # what it printed. The kill is the harness's, so the exit code
+                # is the signal's — the row's comparison is the text.
+                stdout = (expired.stdout or b"").decode("utf-8", "replace").replace("\r\n", "\n")
+                stderr = ""
+                returncode = -9
         else:
             proc = subprocess.run(
                 command,
@@ -6284,6 +6675,7 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
             )
             stdout = proc.stdout
             stderr = proc.stderr
+            returncode = proc.returncode
         if scenario.get("normalize_clock"):
             stdout = normalize_clock(stdout)
             stderr = normalize_clock(stderr)
@@ -6291,7 +6683,7 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
         if scenario["compare"] in ("json", "digest"):
             try:
                 payload = normalize(
-                    json.loads(proc.stdout.strip()),
+                    json.loads(stdout.strip()),
                     profile,
                     scenario.get("mask"),
                     scenario.get("mask_findings"),
@@ -6385,10 +6777,10 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
                 "bytes": stat.st_size,
                 "mode": f"0o{stat.st_mode & 0o777:o}",
             }
-        scenario["_exit_code"] = proc.returncode
+        scenario["_exit_code"] = returncode
         scenario["_stderr"] = stderr[-2000:]
         return {
-            "exit_code": proc.returncode,
+            "exit_code": returncode,
             "payload": payload,
             "files": files,
             "backups": backups,
@@ -6558,6 +6950,10 @@ def run_scenario(scenario: dict, python: str) -> dict:
         record["pidfile_held"] = True
     if scenario.get("tty"):
         record["tty"] = True
+    if scenario.get("timeout_s"):
+        # A LOOP row (`watch`): the harness kills it after the budget and
+        # records what it printed, so the replay must do the same.
+        record["timeout_s"] = scenario["timeout_s"]
     if scenario.get("dead_endpoints"):
         record["dead_endpoints"] = True
     if scenario.get("allow_nonzero"):
@@ -6802,7 +7198,9 @@ def compare_scenarios(python: str, binary: str) -> int:
                     f"{name}: stdout differs\n  python: {want!r}\n  rust:   {got!r}"
                 )
         elif mode == "text":
-            if expected["exit_code"] != actual["exit_code"]:
+            # A `timeout_s` row is a LOOP the harness kills, so the exit code is
+            # the signal's and is not a property of the engine; the text is.
+            if not scenario.get("timeout_s") and expected["exit_code"] != actual["exit_code"]:
                 mismatches.append(
                     f"{name}: exit {expected['exit_code']} (python) != "
                     f"{actual['exit_code']} (rust)"

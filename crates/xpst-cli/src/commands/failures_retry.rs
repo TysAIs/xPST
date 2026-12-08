@@ -169,9 +169,11 @@ fn execute(
         caption_for: std::collections::BTreeMap::new(),
         now: false,
         // The shipped `execute_failure_retry` re-posts through `post_manual`,
-        // which keys on the file; the record being retried already exists under
-        // the source id.
-        record_id: Some(plan.video_id.clone()),
+        // which keys on the FILE (`<stem>-<content_hash[:8]>`) and writes a new
+        // record; the retried record's own `posted_to` is never touched.
+        record_id: None,
+        // `post_manual` passes `source_platform="local"`.
+        source_platform: None,
     };
     let now = xpst_publish::now(env);
     let account = |platform: &str| {
@@ -248,7 +250,7 @@ fn execute(
 /// `StateManager.clear_dead_letter_queue(video_id)` for one record.
 fn clear_dead_letter(config_dir: &Path, video_id: &str) -> Result<(), xpst_state::StateError> {
     let mut manager = xpst_state::StateManager::open(config_dir)?;
-    manager.clear_errors(video_id).map(|_| ())
+    manager.clear_dead_letter_queue(video_id).map(|_| ())
 }
 
 #[cfg(test)]

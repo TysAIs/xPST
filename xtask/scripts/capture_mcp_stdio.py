@@ -551,12 +551,56 @@ BATCH_RUN_CONFIG = (
     "  tiktok:\n    enabled: false\n    username: someone\n"
 )
 
+#: The `batch_run` scenario's seeded state: one record per source, each missing
+#: YouTube, each with its file in `downloads/`. The `xpst_backfill` calls filter
+#: on `source`, so each must attempt exactly one of them.
+BATCH_RUN_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "ttclip": {
+                "source_url": "",
+                "source_platform": "tiktok",
+                "caption": "tt",
+                "posted_to": {},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+            },
+            "ytclip": {
+                "source_url": "",
+                "source_platform": "youtube",
+                "caption": "yt",
+                "posted_to": {},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+            },
+        },
+        "health": {
+            "total_processed": 2,
+            "last_check": None,
+            "last_wake_check": None,
+            "platforms": {},
+            "sources": {},
+        },
+    },
+    indent=2,
+)
+
 #: `xpst_run`'s calls on that profile: the live run (which downloads and
 #: attempts), then the dry run that must see the record the live run wrote under
 #: the RAW source id and select nothing.
 BATCH_RUN_CALLS = [
     ("xpst_run", {}),
     ("xpst_run", {"dry_run": True}),
+    # `xpst_backfill`'s `source` filter: the live run above wrote a record whose
+    # `source_platform` is `tiktok`, so a `youtube` filter must select NOTHING
+    # (the shipped `engine.backfill` filters before the limit). Ignoring the
+    # argument attempted the tiktok record — the defect this call exists for.
+    ("xpst_backfill", {"source": "youtube", "max_count": 10}),
+    # …and the same tool with the matching source, which DOES attempt it.
+    ("xpst_backfill", {"source": "tiktok", "max_count": 10}),
 ]
 
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
@@ -1375,6 +1419,13 @@ SCENARIOS = [
             "config.yaml": BATCH_RUN_CONFIG,
             "bin/ffprobe": BATCH_FFPROBE_STUB,
             "bin/yt-dlp": BATCH_YTDLP_STUB,
+            # Two records from DIFFERENT sources, both missing YouTube, both with
+            # their file present: `xpst_backfill {"source": ...}` must attempt
+            # exactly the matching one. (The live `xpst_run` above adds a third,
+            # whose failed-attempt record carries `source_platform: ""`.)
+            "state.json": BATCH_RUN_STATE,
+            "downloads/ttclip.mp4": "x" * 64,
+            "downloads/ytclip.mp4": "x" * 64,
         },
         "executable": ["bin/ffprobe", "bin/yt-dlp"],
     },

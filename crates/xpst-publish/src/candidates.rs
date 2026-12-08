@@ -117,6 +117,12 @@ pub fn request_for(video: &VideoMetadata, media: &str, targets: &[String]) -> Po
         now: false,
         // The shipped engine keys `posted_videos` by the source's own id.
         record_id: Some(video.video_id.clone()),
+        // The record the shipped engine creates for a FAILED attempt carries
+        // `source_platform: ""` (`_record_failure_inner` does not know the
+        // source), so the batch path states nothing and lets the sink write the
+        // shipped empty string. A SUCCESSFUL run records the source through
+        // `record_published_post`'s own `source_platform` argument.
+        source_platform: None,
     }
 }
 

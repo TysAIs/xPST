@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 303;
+const EXPECTED_SCENARIOS: usize = 310;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -284,27 +284,36 @@ fn strip_log_block(text: &str) -> String {
 /// divergence, so it is removed and the banner/verdict lines are still compared
 /// exactly. Mirrors `strip_table` in `xtask/scripts/capture_local_surface.py`.
 fn strip_table(text: &str) -> String {
-    text.split('\n')
-        .filter(|line| {
-            let trimmed = line.trim_start();
-            if matches!(
-                trimmed.chars().next(),
-                Some('┏' | '┡' | '└' | '┃' | '│' | '┌' | '├')
-            ) {
-                return false;
-            }
-            // The table's own header rows, and the Rust CLI's plain replacement
-            // for the table (`  - platform: state` plus its indented error).
-            if trimmed.ends_with(" - ❌ Failed") || trimmed.starts_with("Caption: ") {
-                return false;
-            }
-            if trimmed.starts_with("- ") || line.starts_with("    ") {
-                return false;
-            }
-            true
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.split('\n') {
+        let trimmed = line.trim_start();
+        if matches!(
+            trimmed.chars().next(),
+            Some('┏' | '┡' | '└' | '┃' | '│' | '┌' | '├')
+        ) {
+            continue;
+        }
+        // The table's own header rows, and the Rust CLI's plain replacement
+        // for the table (`  - platform: state` plus its indented error).
+        if trimmed.ends_with(" - ❌ Failed") || trimmed.starts_with("Caption: ") {
+            continue;
+        }
+        if trimmed.starts_with("- ") || line.starts_with("    ") {
+            continue;
+        }
+        // The Rust CLI's plain per-result header (`<video_id>: <caption>`),
+        // which stands where the shipped `_display_result` prints its table
+        // title.
+        if kept
+            .last()
+            .is_some_and(|previous| previous.starts_with("xPST - Checking"))
+            && trimmed.contains(": ")
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
 }
 
 /// POSIX single-quote a word for `script -qec`'s shell.
@@ -326,6 +335,7 @@ struct Invocation<'a> {
     cwd: Option<&'a Path>,
     row_clock: Option<&'a str>,
     tty: bool,
+    timeout_s: Option<i64>,
 }
 
 fn run(invocation: Invocation<'_>) -> (i32, String, String) {
@@ -338,6 +348,7 @@ fn run(invocation: Invocation<'_>) -> (i32, String, String) {
         cwd,
         row_clock,
         tty,
+        timeout_s,
     } = invocation;
     let mut command = Command::new(binary);
     command.args(argv).env("XPST_CONFIG_DIR", config_dir);
@@ -395,7 +406,32 @@ fn run(invocation: Invocation<'_>) -> (i32, String, String) {
         if let Some(dir) = cwd {
             scripted.current_dir(dir);
         }
-        let output = scripted.output().expect("the rust binary runs under a pty");
+        // A `timeout_s` row is a LOOP (`watch` never exits): the harness kills
+        // it after the budget and records what it printed, exactly as the
+        // capture does.
+        let output = match timeout_s {
+            Some(seconds) => {
+                let mut child = scripted
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("the rust binary runs under a pty");
+                let deadline =
+                    std::time::Instant::now() + std::time::Duration::from_secs(seconds as u64);
+                loop {
+                    match child.try_wait().expect("poll the loop") {
+                        Some(_) => break,
+                        None if std::time::Instant::now() >= deadline => {
+                            let _ = child.kill();
+                            break;
+                        }
+                        None => std::thread::sleep(std::time::Duration::from_millis(50)),
+                    }
+                }
+                child.wait_with_output().expect("collect the loop's output")
+            }
+            None => scripted.output().expect("the rust binary runs under a pty"),
+        };
         // A pty translates `\n` to `\r\n`; that is the terminal's doing, not the
         // engine's output.
         let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
@@ -1099,21 +1135,42 @@ fn mask_file_keys(text: &str, keys: &[String]) -> String {
     if keys.is_empty() {
         return text.to_string();
     }
-    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(text) else {
+    let Ok(document) = serde_json::from_str::<Value>(text) else {
         return text.to_string();
     };
-    let mut masked = text.to_string();
-    for entry in entries {
-        let Value::Object(entry) = entry else {
-            continue;
-        };
-        for key in keys {
-            let Some(value) = entry.get(key) else {
-                continue;
-            };
-            let serialized = serde_json::to_string(value).expect("serialise the masked value");
-            masked = masked.replace(&serialized, "\"<TS>\"");
+    // A `state.json` is an OBJECT whose `posted_videos` is a map of records, so
+    // the walk descends into every nested object as well as into a top-level
+    // array (a `schedule.json`): a `last_check` stamp lives under `health`, a
+    // `claimed_at` under a schedule entry.
+    fn walk(node: &Value, keys: &[String], found: &mut Vec<String>) {
+        match node {
+            Value::Object(map) => {
+                for (key, value) in map {
+                    // A `null` is NOT a wall clock: masking it would turn "the
+                    // engine never stamped this" into "it stamped something",
+                    // which is exactly the distinction a `last_check` row
+                    // exists to pin.
+                    if keys.iter().any(|wanted| wanted == key) && !value.is_null() {
+                        found.push(
+                            serde_json::to_string(value).expect("serialise the masked value"),
+                        );
+                    }
+                    walk(value, keys, found);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, keys, found);
+                }
+            }
+            _ => {}
         }
+    }
+    let mut found = Vec::new();
+    walk(&document, keys, &mut found);
+    let mut masked = text.to_string();
+    for serialized in found {
+        masked = masked.replace(&serialized, "\"<TS>\"");
     }
     masked
 }
@@ -1223,6 +1280,7 @@ fn every_recorded_scenario_matches_the_python_engine() {
             cwd: cwd.as_deref(),
             row_clock,
             tty: row.get("tty").and_then(Value::as_bool).unwrap_or(false),
+            timeout_s: row.get("timeout_s").and_then(Value::as_i64),
         });
         let compare = row["compare"].as_str().expect("compare mode");
 
@@ -1267,11 +1325,16 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 // The config-error path is Rich text on stdout plus a
                 // RichHandler block on stderr, even under `--json`; both are
                 // the expectation, and the backup the run wrote is part of it.
-                assert_eq!(
-                    code,
-                    row["exit_code"].as_i64().unwrap_or(-1) as i32,
-                    "scenario `{name}` exit code drifted: {stderr}"
-                );
+                //
+                // A `timeout_s` row is a LOOP the harness kills, so the exit
+                // code is the signal's and is not a property of the engine.
+                if row.get("timeout_s").is_none() {
+                    assert_eq!(
+                        code,
+                        row["exit_code"].as_i64().unwrap_or(-1) as i32,
+                        "scenario `{name}` exit code drifted: {stderr}"
+                    );
+                }
                 let root = profile.path().display().to_string();
                 let expected_stdout = row["stdout"]
                     .as_str()
@@ -1413,6 +1476,7 @@ fn a_fresh_profile_is_created_with_the_same_config_the_python_engine_writes() {
         cwd: None,
         row_clock: None,
         tty: false,
+        timeout_s: None,
     });
     assert_eq!(code, 0, "status must not fail on a fresh profile: {stderr}");
     let written = std::fs::read_to_string(profile.path().join("config.yaml"))
@@ -1464,6 +1528,7 @@ fn schedule_list_never_writes_into_the_profile() {
         cwd: None,
         row_clock: None,
         tty: false,
+        timeout_s: None,
     });
     assert_eq!(code, 0, "{stderr}");
     let after = std::fs::read_dir(profile.path())

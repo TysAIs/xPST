@@ -40,6 +40,16 @@ pub struct PostedPost {
     pub timestamp: Option<String>,
 }
 
+/// `find_duplicate_by_hash`'s answer: the record a caption hash resolved to and
+/// the destinations it is live on (the excluded source platform removed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Duplicate {
+    /// The record the hash resolved to.
+    pub video_id: String,
+    /// The destinations that already carry this content, sorted.
+    pub posted_platforms: Vec<String>,
+}
+
 impl PostedPost {
     pub fn new(post_id: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
@@ -102,7 +112,59 @@ impl StateManager {
         &mut self,
         mutate: impl FnOnce(&mut Health) -> T,
     ) -> Result<T, StateError> {
-        self.file.update(|state| mutate(&mut state.health))
+        self.file.update(|state| {
+            // The shipped `StateManager._store.update` mutates the RAW dict, so
+            // a `health` section the file never carried keeps its own key set.
+            // The typed `Health` always serialises `last_check` and
+            // `last_wake_check`, which would ADD two `null`s to a hand-seeded
+            // `{"total_processed": 0, "platforms": {}}` — a different document
+            // for the same fact. Only the keys the file already had are written
+            // back, plus the one this call set.
+            let before = serde_json::to_value(&state.health).unwrap_or(Value::Null);
+            let result = mutate(&mut state.health);
+            let after = serde_json::to_value(&state.health).unwrap_or(Value::Null);
+            if let (Value::Object(before), Value::Object(after)) = (&before, &after) {
+                let mut kept = serde_json::Map::new();
+                for (key, value) in after {
+                    let existed = before.contains_key(key);
+                    let changed = before.get(key) != Some(value);
+                    if existed || changed {
+                        kept.insert(key.clone(), value.clone());
+                    }
+                }
+                // The typed fields are re-read from the map, so a key the file
+                // never carried stays absent instead of being written as a
+                // default (`null`, `0`, `{}`). The map is rebuilt in the
+                // shipped order (`platforms`, `sources`, `total_processed`,
+                // `last_check`, `last_wake_check`, then anything else), because
+                // the typed struct serialises in declaration order and the
+                // shipped `_store.update` preserves the file's own order.
+                // `Health` declares `platforms, sources, total_processed,
+                // last_check, last_wake_check` — the shipped `StateStore`'s own
+                // order — so the typed fields are filled from the kept map and
+                // `extra` keeps only the keys this build does not model.
+                state.health.platforms = kept
+                    .remove("platforms")
+                    .and_then(|value| serde_json::from_value(value).ok())
+                    .unwrap_or_default();
+                state.health.sources = kept
+                    .remove("sources")
+                    .and_then(|value| serde_json::from_value(value).ok())
+                    .unwrap_or_default();
+                state.health.total_processed = kept
+                    .remove("total_processed")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                state.health.last_check = kept
+                    .remove("last_check")
+                    .and_then(|value| value.as_str().map(str::to_string));
+                state.health.last_wake_check = kept
+                    .remove("last_wake_check")
+                    .and_then(|value| value.as_str().map(str::to_string));
+                state.health.extra = kept.into_iter().collect();
+            }
+            result
+        })
     }
 
     /// `StateManager.update_last_check_time()`.
@@ -128,6 +190,25 @@ impl StateManager {
     ///
     /// Returns whether anything was cleared.
     pub fn clear_errors(&mut self, video_id: &str) -> Result<bool, StateError> {
+        self.file.update(|state| {
+            let Some(video) = state.posted_videos.get_mut(video_id) else {
+                return false;
+            };
+            let cleared = !video.errors.is_empty() || !video.failed_attempts.is_empty();
+            video.errors.clear();
+            video.failed_attempts.clear();
+            cleared
+        })
+    }
+
+    /// `StateManager.clear_dead_letter_queue(video_id)` — the shipped method.
+    ///
+    /// The shipped `clear_dead_letter_queue` drops the record's `errors` (and
+    /// the legacy `failed_attempts` mirror) AND the dead-letter entry the
+    /// failure wrote, so `xpst failures list` stops reporting a failure that has
+    /// since been posted. [`Self::clear_errors`] is the same mutation without
+    /// the DLQ half; a retry that succeeded calls this one.
+    pub fn clear_dead_letter_queue(&mut self, video_id: &str) -> Result<bool, StateError> {
         self.file.update(|state| {
             let Some(video) = state.posted_videos.get_mut(video_id) else {
                 return false;
@@ -175,6 +256,12 @@ impl StateManager {
                 .get_mut(video_id)
                 .expect("just inserted");
             video.last_attempt = now.clone();
+            // `_add_posted_video_inner` writes `content_hash` on the record it
+            // creates — `None` when the caller passed no hash — so the key is
+            // present on a record the engine created.
+            if video.content_hash.is_none() && !video.extra.contains_key("content_hash") {
+                video.extra.insert("content_hash".to_string(), Value::Null);
+            }
 
             for (platform, post) in posted_to {
                 // A fresh entry: re-recording a tombstoned destination is a
@@ -196,6 +283,10 @@ impl StateManager {
                     .insert(hash.to_string(), video_id.to_string());
             }
 
+            // `_add_posted_video_inner` bumps `total_processed` and stamps
+            // `last_check` — the shipped method's own bookkeeping, which is why
+            // a `backfill`/`failures retry` publish stamps the cycle clock even
+            // though neither command calls `update_last_check_time`.
             state.health.total_processed += 1;
             state.health.last_check = Some(now.clone());
 
@@ -225,12 +316,34 @@ impl StateManager {
         platform: &str,
         error: &str,
     ) -> Result<(), StateError> {
+        self.record_failure_from(video_id, platform, error, "", "")
+    }
+
+    /// `record_failure` with the record's provenance.
+    ///
+    /// The shipped `_record_failure_inner` creates a missing record with
+    /// `source_url: ""`, `source_platform: ""`, `caption: ""` — but the record
+    /// the engine creates for a FAILED attempt is the same record a later
+    /// success fills in, and `backfill`'s source filter reads
+    /// `source_platform`. A `run` that failed every destination must therefore
+    /// still say which source it came from, exactly as the shipped
+    /// `upload_to_platform(source_platform=source)` does.
+    pub fn record_failure_from(
+        &mut self,
+        video_id: &str,
+        platform: &str,
+        error: &str,
+        source_platform: &str,
+        caption: &str,
+    ) -> Result<(), StateError> {
         self.file.update(|state| {
             let now = utc_now_iso();
             state
                 .posted_videos
                 .entry(video_id.to_string())
                 .or_insert_with(|| VideoRecord {
+                    source_platform: source_platform.to_string(),
+                    caption: caption.to_string(),
                     downloaded_at: now.clone(),
                     last_attempt: now.clone(),
                     ..VideoRecord::default()
@@ -240,7 +353,16 @@ impl StateManager {
                 .get_mut(video_id)
                 .expect("just inserted");
             video.last_attempt = now.clone();
+            if video.source_platform.is_empty() && !source_platform.is_empty() {
+                video.source_platform = source_platform.to_string();
+            }
+            if video.caption.is_empty() && !caption.is_empty() {
+                video.caption = caption.to_string();
+            }
 
+            // `_record_failure_inner` bumps the count from the record it is
+            // about to replace, and writes the SAME record into `errors` and
+            // `failed_attempts` — the two maps are one fact.
             let count = video
                 .errors
                 .get(platform)
@@ -256,10 +378,58 @@ impl StateManager {
             video.errors.insert(platform.to_string(), record.clone());
             video.failed_attempts.insert(platform.to_string(), record);
 
+            // `_record_failure_inner` bumps the platform's failure count and
+            // sets `last_error` to the ERROR TEXT (not a generic sentence).
+            // `mark_video_failed` then calls `update_platform_health` once more
+            // and the upload service once again, so one failed attempt counts 3
+            // — the sink's own two bumps are the other two.
             if let Some(health) = state.health.platforms.get_mut(platform) {
                 health.failures += 1;
                 health.status = "error".to_string();
                 health.set_last_error(Some(Value::String(error.to_string())));
+            }
+        })
+    }
+
+    /// `StateManager.update_platform_health(platform, False)` — the shipped
+    /// method the upload service calls AFTER `mark_video_failed`.
+    ///
+    /// The shipped failure path is `mark_video_failed` (which is
+    /// `record_failure` + `update_platform_health(platform, "error")`) followed
+    /// by a second `update_platform_health(platform, False)` in
+    /// `upload_service.upload_to_platform`. Each of those increments
+    /// `health.platforms.<p>.failures`, so ONE failed attempt counts 3 in the
+    /// shipped engine (and 4 on the exception path). The Rust engine counted 1,
+    /// which is a different document for the same fact.
+    ///
+    /// `status == "ok"` resets `failures` to 0 and clears `last_error` (the
+    /// circuit-breaker recovery branch); anything else increments and sets
+    /// `last_error` to `"Platform error"` only when it is not already set.
+    pub fn update_platform_health(
+        &mut self,
+        platform: &str,
+        status: &str,
+    ) -> Result<(), StateError> {
+        let now = utc_now_iso();
+        self.file.update(|state| {
+            let Some(health) = state.health.platforms.get_mut(platform) else {
+                return;
+            };
+            if status == "ok" {
+                health.status = "ok".to_string();
+                health.last_success = Some(now);
+                health.failures = 0;
+                health.set_last_error(None);
+            } else {
+                health.status = status.to_string();
+                health.failures += 1;
+                // `update_platform_health` sets `last_error` to the generic
+                // `"Platform error"` only when nothing set it already — the
+                // `record_failure` that runs alongside it writes the real
+                // sentence first.
+                if health.extra.get("last_error").is_none_or(Value::is_null) {
+                    health.set_last_error(Some(Value::String("Platform error".to_string())));
+                }
             }
         })
     }
@@ -407,12 +577,97 @@ impl StateManager {
     /// Is this video published on `platform`, with the post still live?
     ///
     /// Tombstones do not count: a hard-deleted post can be re-published.
+    ///
+    /// **An EMPTY `posted_to.<platform>` object is not a post.** The shipped
+    /// `is_posted` asks `if not entry: return False`, so a record the engine
+    /// created for a FAILED attempt (`posted_to: {}`) answers "not posted" — and
+    /// so does a destination recorded as `{}`. `PostEntry::is_live` alone would
+    /// answer `true` for `{}` (nothing is deleted), which made a failed attempt
+    /// look published and stopped the next cycle from retrying it.
     pub fn is_posted(&mut self, video_id: &str, platform: &str) -> Result<bool, StateError> {
         let state = self.file.refresh()?;
         Ok(state
             .video(video_id)
             .and_then(|video| video.posted_to.get(platform))
-            .is_some_and(PostEntry::is_live))
+            .is_some_and(|entry| !entry.is_empty() && entry.is_live()))
+    }
+
+    /// `StateManager.mark_cross_posted(video_id, platform, ...)` — the shipped
+    /// bidirectional cycle's record write.
+    ///
+    /// `mark_cross_posted` is `add_posted_video` under the COMPOSITE key
+    /// (`tiktok:111`) with `source_platform` derived from the key's prefix, plus
+    /// the legacy top-level `cross_posted` mirror the shipped engine keeps for
+    /// its own readers. The bidirectional cycle keys on the composite id, not
+    /// the raw source id, so the two cycles never collide on one record.
+    pub fn mark_cross_posted(
+        &mut self,
+        video_id: &str,
+        platform: &str,
+        post_id: &str,
+        post_url: &str,
+        caption: &str,
+        content_hash: Option<&str>,
+    ) -> Result<(), StateError> {
+        let source_platform = video_id
+            .split_once(':')
+            .map(|(prefix, _)| prefix.to_string())
+            .unwrap_or_default();
+        let mut posted = BTreeMap::new();
+        posted.insert(platform.to_string(), PostedPost::new(post_id, post_url));
+        self.record_published_post(
+            video_id,
+            "",
+            &source_platform,
+            &posted,
+            caption,
+            content_hash,
+        )?;
+        // The legacy mirror: `cross_posted[<composite>][<platform>]`.
+        let composite = if video_id.contains(':') {
+            video_id.to_string()
+        } else {
+            format!("tiktok:{video_id}")
+        };
+        let now = utc_now_iso();
+        self.file.update(|state| {
+            let mirror = state
+                .extra
+                .entry("cross_posted".to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if !mirror.is_object() {
+                *mirror = serde_json::json!({});
+            }
+            let Some(object) = mirror.as_object_mut() else {
+                return;
+            };
+            let entry = object
+                .entry(composite)
+                .or_insert_with(|| serde_json::json!({}));
+            if !entry.is_object() {
+                *entry = serde_json::json!({});
+            }
+            if let Some(platforms) = entry.as_object_mut() {
+                platforms.insert(
+                    platform.to_string(),
+                    serde_json::json!({
+                        "post_id": post_id,
+                        "url": post_url,
+                        "timestamp": now,
+                    }),
+                );
+            }
+        })
+    }
+
+    /// `StateManager.mark_cross_post_failed(video_id, platform, error)`.
+    pub fn mark_cross_post_failed(
+        &mut self,
+        video_id: &str,
+        platform: &str,
+        error: &str,
+    ) -> Result<(), StateError> {
+        self.record_failure(video_id, platform, error)
     }
 
     /// Is this video published on *every* platform in `platforms`?
@@ -433,7 +688,7 @@ impl StateManager {
                 video
                     .posted_to
                     .get(*platform)
-                    .is_some_and(PostEntry::is_live)
+                    .is_some_and(|entry| !entry.is_empty() && entry.is_live())
             })
         }))
     }
@@ -442,6 +697,44 @@ impl StateManager {
     pub fn get_by_hash(&mut self, content_hash: &str) -> Result<Option<String>, StateError> {
         let state = self.file.refresh()?;
         Ok(state.content_hashes.get(content_hash).cloned())
+    }
+
+    /// `StateManager.find_duplicate_by_hash(content_hash, exclude_platform)`.
+    ///
+    /// The shipped method resolves the hash to a record, drops the excluded
+    /// source platform from its `posted_to`, and answers `None` when nothing is
+    /// left. `Monitor._get_dedup_skip_targets` uses it to skip a destination
+    /// that already carries the same caption — the bidirectional cycle's dedupe.
+    pub fn find_duplicate_by_hash(
+        &mut self,
+        content_hash: &str,
+        exclude_platform: Option<&str>,
+    ) -> Result<Option<Duplicate>, StateError> {
+        let state = self.file.refresh()?;
+        let Some(video_id) = state.content_hashes.get(content_hash).cloned() else {
+            return Ok(None);
+        };
+        let Some(video) = state.video(&video_id) else {
+            return Ok(None);
+        };
+        let mut posted: Vec<String> = video
+            .posted_to
+            .iter()
+            .filter(|(platform, entry)| {
+                !entry.is_empty()
+                    && entry.is_live()
+                    && exclude_platform.is_none_or(|excluded| platform.as_str() != excluded)
+            })
+            .map(|(platform, _)| platform.clone())
+            .collect();
+        posted.sort();
+        if posted.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Duplicate {
+            video_id,
+            posted_platforms: posted,
+        }))
     }
 
     /// Is this content hash already recorded?

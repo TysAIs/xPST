@@ -48,6 +48,10 @@ pub struct VideoMetadata {
     /// The media files this item carries (one for a video, several for a
     /// carousel). A source that has not downloaded yet leaves it empty.
     pub media_paths: Vec<String>,
+    /// The item's own creation stamp (`upload_date`), when the source reports
+    /// one. `Monitor._is_too_old` reads it for the bidirectional cycle's 24-hour
+    /// window; empty means "the source did not say", which is never too old.
+    pub timestamp: String,
     /// Source-specific fields (YouTube's channel, a local file's size).
     pub extra: Value,
 }
@@ -176,6 +180,36 @@ impl SourceService {
         names
     }
 
+    /// The sources the shipped engine actually INITIALISED, in its own order.
+    ///
+    /// `CrossPostEngine.__init__` builds `self._sources` — the map
+    /// `Monitor.check_all_sources` iterates — and it is narrower than
+    /// [`Self::enabled_source_names`]: TikTok only when a username is set,
+    /// YouTube only when a channel is set, X only when a username is set,
+    /// Instagram only when a username is set, local only when `local_path` is
+    /// set. A source with no account field is simply absent, so the
+    /// bidirectional cycle never asks it (and never reports it as a failure).
+    #[must_use]
+    pub fn initialised_source_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        if !self.field("tiktok", "username").is_empty() {
+            names.push("tiktok".to_string());
+        }
+        if !self.field("youtube", "channel_id").is_empty() {
+            names.push("youtube".to_string());
+        }
+        if !self.field("x", "username").is_empty() {
+            names.push("x".to_string());
+        }
+        if !self.field("instagram", "username").is_empty() {
+            names.push("instagram".to_string());
+        }
+        if !self.local_path().is_empty() {
+            names.push("local".to_string());
+        }
+        names
+    }
+
     /// `accounts.<platform>.enabled`, defaulting to the shipped `True`.
     fn enabled(&self, platform: &str) -> bool {
         match self.view.raw(platform, "enabled") {
@@ -242,7 +276,12 @@ impl SourceService {
         match &outcome {
             FetchOutcome::Fetched(_) => self.record_success(source),
             FetchOutcome::Failed { error, .. } => self.record_failure(source, error),
-            FetchOutcome::Unconfigured { .. } => {}
+            // The shipped `list_videos` RAISES `ValueError("<source> username
+            // not configured")` for an unconfigured source, and
+            // `fetch_new_videos` catches it and records the failure — so an
+            // unconfigured source is a recorded `health.sources.<name>` error,
+            // not a silent empty list.
+            FetchOutcome::Unconfigured { reason, .. } => self.record_failure(source, reason),
         }
         outcome
     }
@@ -540,6 +579,11 @@ impl SourceService {
 
 /// `StateManager.is_posted(video_id, platform)`: a recorded destination that is
 /// not a tombstone.
+///
+/// An EMPTY destination object is not a post — the shipped `is_posted` asks
+/// `if not entry: return False`, and the engine writes `posted_to: {}` for a
+/// failed attempt. Answering `true` there made a failed candidate look published
+/// and stopped the next cycle from retrying it.
 fn is_posted(state: &Value, video_id: &str, platform: &str) -> bool {
     let Some(entry) = state
         .get("posted_videos")
@@ -550,6 +594,9 @@ fn is_posted(state: &Value, video_id: &str, platform: &str) -> bool {
         return false;
     };
     if entry.is_null() {
+        return false;
+    }
+    if entry.as_object().is_some_and(serde_json::Map::is_empty) {
         return false;
     }
     !entry
@@ -581,6 +628,7 @@ mod tests {
             source_platform: platform.to_string(),
             author: String::new(),
             media_paths: Vec::new(),
+            timestamp: String::new(),
             extra: Value::Null,
         }
     }
@@ -633,6 +681,21 @@ mod tests {
         let platforms = vec!["youtube".to_string()];
         let kept = SourceService::filter_new(vec![video("1", "tiktok")], &state, &platforms);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn an_empty_destination_object_is_not_a_post() {
+        // The shipped `is_posted` asks `if not entry: return False`; the engine
+        // writes `posted_to: {}` for a failed attempt, so a record with an empty
+        // destination must still be a candidate.
+        let state = serde_json::json!({
+            "posted_videos": {
+                "1": {"posted_to": {"youtube": {}}},
+            }
+        });
+        let platforms = vec!["youtube".to_string()];
+        let kept = SourceService::filter_new(vec![video("1", "tiktok")], &state, &platforms);
+        assert_eq!(kept.len(), 1, "an empty destination is not a post");
     }
 
     #[test]

@@ -11,9 +11,12 @@
 //!   `base + base * uniform(-0.3, 0.3)`, floored at 60 s — the anti-bot
 //!   behaviour that stops the loop posting at exact intervals. A unidirectional
 //!   watch sleeps the plain interval.
-//! * **The catch-up.** A tick whose `last_wake_check` is older than the catch-up
-//!   window fetches 20 videos instead of 5, so a laptop that slept through
-//!   several cycles does not silently drop them.
+//! * **The catch-up.** `Scheduler._needs_catch_up` compares `last_wake_check`
+//!   with **`check_interval * 2`** (not `schedule.catchup_window`, which the
+//!   shipped scheduler never reads): a tick that finds the machine has been
+//!   asleep for more than two intervals prints `Mac was asleep. Running
+//!   catch-up...` and fetches 20 videos instead of 5, so a laptop that slept
+//!   through several cycles does not silently drop them.
 //!
 //! **The guard is the same pidfile `run` takes**, held for the whole loop: a
 //! watch that overlapped a cron `run` would double-post.
@@ -151,17 +154,49 @@ pub fn run(
         shape: xpst_publish::compose::PlanShape::CLI,
     };
     loop {
-        let catch_up = needs_catch_up(&config_dir, &view);
+        // The catch-up question is asked at the CYCLE's clock, not the wall
+        // clock: `XPST_NOW_MS` pins it (the shipped `_needs_catch_up` reads
+        // `datetime.now()`, which the harness pins the same way), so a row can
+        // pin the threshold instead of drifting with the runner's hour.
+        let catch_up = needs_catch_up(&config_dir, check_interval, xpst_publish::now(&env));
         let max_count = if catch_up { 20 } else { 5 };
-        let sources: Vec<String> = if bidirectional {
-            service.enabled_source_names()
-        } else {
-            vec![source.clone()]
-        };
 
-        let mut fetched = Vec::new();
-        for name in &sources {
-            match service.fetch(name, max_count) {
+        // The shipped `watch` prints this BEFORE the cycle it describes
+        // (`console.print("[yellow]Mac was asleep. Running catch-up...[/yellow]")`
+        // then `scheduler._run_check(catch_up=True)`), and only in the
+        // unidirectional branch — the bidirectional branch never asks.
+        if catch_up && !bidirectional && !quiet {
+            let _ = write_text(out, "Mac was asleep. Running catch-up...\n");
+        }
+
+        if bidirectional {
+            // The shipped bidirectional branch calls
+            // `engine.check_and_post_bidirectional()` directly — a different
+            // cycle from the unidirectional one (posting window first, composite
+            // `source:video_id` keys, cross-post to the OTHER platforms only).
+            let now = xpst_publish::now(&env);
+            let state = xpst_state::status::effective_state(&config_dir);
+            let posts =
+                xpst_publish::bidirectional::check_all_sources(&service, &state, &targets, 5, now);
+            for post in &posts {
+                let run =
+                    xpst_publish::bidirectional::publish_post(&batch, &service, post, &downloads);
+                if !quiet {
+                    if let Some(error) = &run.download_error {
+                        let _ = write_text(
+                            out,
+                            &format!("  {}: download failed: {error}\n", run.video_id),
+                        );
+                    } else if let Some(outcome) = &run.outcome {
+                        let code = xpst_publish::report::live_exit_code(outcome);
+                        let document = xpst_publish::report::batch_cli(outcome, code);
+                        let _ = write_text(out, &render_result(&document));
+                    }
+                }
+            }
+        } else {
+            let mut fetched = Vec::new();
+            match service.fetch(&source, max_count) {
                 FetchOutcome::Fetched(videos) => fetched.extend(videos),
                 FetchOutcome::Failed { source, error } => {
                     if !quiet {
@@ -175,28 +210,28 @@ pub fn run(
                     }
                 }
             }
-        }
 
-        let state = xpst_state::status::effective_state(&config_dir);
-        let new_videos = SourceService::filter_new(fetched, &state, &targets);
-        for video in &new_videos {
-            // The loop publishes through the SAME composition root `run` uses:
-            // download the candidate, compose the request, call
-            // `publish_live_with`. A download failure is reported and the loop
-            // continues to the next candidate rather than dying.
-            let run = xpst_publish::candidates::publish_candidate(
-                &batch, &service, video, &targets, &downloads,
-            );
-            if !quiet {
-                if let Some(error) = &run.download_error {
-                    let _ = write_text(
-                        out,
-                        &format!("  {}: download failed: {error}\n", video.video_id),
-                    );
-                } else if let Some(outcome) = &run.outcome {
-                    let code = xpst_publish::report::live_exit_code(outcome);
-                    let document = xpst_publish::report::batch_cli(outcome, code);
-                    let _ = write_text(out, &render_result(&document));
+            let state = xpst_state::status::effective_state(&config_dir);
+            let new_videos = SourceService::filter_new(fetched, &state, &targets);
+            for video in &new_videos {
+                // The loop publishes through the SAME composition root `run`
+                // uses: download the candidate, compose the request, call
+                // `publish_live_with`. A download failure is reported and the
+                // loop continues to the next candidate rather than dying.
+                let run = xpst_publish::candidates::publish_candidate(
+                    &batch, &service, video, &targets, &downloads,
+                );
+                if !quiet {
+                    if let Some(error) = &run.download_error {
+                        let _ = write_text(
+                            out,
+                            &format!("  {}: download failed: {error}\n", video.video_id),
+                        );
+                    } else if let Some(outcome) = &run.outcome {
+                        let code = xpst_publish::report::live_exit_code(outcome);
+                        let document = xpst_publish::report::batch_cli(outcome, code);
+                        let _ = write_text(out, &render_result(&document));
+                    }
                 }
             }
         }
@@ -218,7 +253,11 @@ pub fn run(
             check_interval as f64
         };
         if !quiet {
-            let _ = write_text(out, &format!("Next check in {sleep_s:.0}s...\n"));
+            // The shipped `console.print(f"[dim]Next check in {jittered:.0f}s...[/dim]")`
+            // follows the cycle's own output, which ends with a blank line
+            // (`_display_result`'s table, or the empty-cycle's own line); the
+            // Rust CLI prints the same blank line so the two streams agree.
+            let _ = write_text(out, &format!("\nNext check in {sleep_s:.0}s...\n"));
         }
         std::thread::sleep(std::time::Duration::from_secs_f64(sleep_s.max(1.0)));
     }
@@ -226,35 +265,62 @@ pub fn run(
 
 /// `Scheduler._needs_catch_up()`: has the machine been asleep past the window?
 ///
-/// The shipped heuristic compares `last_wake_check` with the catch-up window
-/// (`schedule.catchup_window`, 172800 s by default). A missing or unparseable
-/// stamp is "no catch-up" — the first tick of a fresh profile is a normal one.
-fn needs_catch_up(config_dir: &std::path::Path, view: &config_view::ConfigView) -> bool {
-    let window = view
-        .document()
-        .get("schedule")
-        .and_then(|section| section.get("catchup_window"))
-        .and_then(xpst_config::Value::as_i64)
-        .unwrap_or(172_800);
+/// The shipped heuristic (`src/xpst/scheduler.py:154-188`) compares
+/// `last_wake_check` with **`config.schedule.check_interval * 2`** — it never
+/// reads `schedule.catchup_window`. A missing or unparseable stamp is "no
+/// catch-up" — the first tick of a fresh profile is a normal one.
+///
+/// The stored stamp is naive UTC (`_utc_now_iso()`), and the shipped
+/// `get_last_wake_check` parses it with `datetime.fromisoformat`, which yields a
+/// NAIVE datetime; `_needs_catch_up` then takes its naive branch and compares
+/// against `datetime.now()` — the machine's LOCAL wall clock. So a naive stamp
+/// is read as local wall clock here too, and an aware one keeps its instant.
+fn needs_catch_up(config_dir: &std::path::Path, check_interval: i64, now: jiff::Timestamp) -> bool {
     let state = xpst_state::status::effective_state(config_dir);
-    let Some(stamp) = state
+    let Some(raw) = state
         .get("health")
         .and_then(|health| health.get("last_wake_check"))
         .and_then(|value| value.as_str())
-        .and_then(xpst_state::status::parse_instant)
     else {
         return false;
     };
-    let elapsed = jiff::Timestamp::now().as_second() - stamp.as_second();
-    elapsed > window
+    let Some(stamp) = wake_instant(raw) else {
+        return false;
+    };
+    let elapsed = now.as_second() - stamp.as_second();
+    elapsed > check_interval * 2
+}
+
+/// A stored `last_wake_check` as an instant, with the shipped naive reading.
+fn wake_instant(raw: &str) -> Option<jiff::Timestamp> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let aware = text.ends_with('Z')
+        || text.ends_with('z')
+        || text
+            .split_once('T')
+            .is_some_and(|(_, tail)| tail.contains('+') || tail[1..].contains('-'));
+    if aware {
+        return xpst_state::status::parse_instant(text);
+    }
+    let civil: jiff::civil::DateTime = text.parse().ok()?;
+    civil
+        .to_zoned_datetime(xpst_publish::window::local_zone())
+        .ok()
+        .map(|zoned| zoned.timestamp())
 }
 
 /// `StateManager.update_last_wake_check()`.
 fn record_wake_check(config_dir: &std::path::Path) -> Result<(), xpst_state::StateError> {
     let mut manager = xpst_state::StateManager::open(config_dir)?;
+    // `_utc_now_iso()`: naive UTC, no offset — the shipped `get_last_wake_check`
+    // parses it with `datetime.fromisoformat` and gets a NAIVE datetime, which
+    // `_needs_catch_up` compares against the local wall clock.
     let now = jiff::Timestamp::now()
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%dT%H:%M:%S%.6f%:z")
+        .strftime("%Y-%m-%dT%H:%M:%S%.6f")
         .to_string();
     manager.update_health(|health| {
         health.last_wake_check = Some(now);
@@ -327,5 +393,54 @@ mod tests {
                 "sample {sample} out of band"
             );
         }
+    }
+
+    #[test]
+    fn the_catch_up_threshold_is_two_check_intervals() {
+        // `Scheduler._needs_catch_up` compares against `check_interval * 2`, not
+        // `schedule.catchup_window` (172800 s). A stamp 2 h old is a catch-up
+        // under the shipped rule and NOT one under the old window rule.
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-watch-catchup-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        // A NAIVE stamp is read as LOCAL wall clock (the shipped
+        // `datetime.fromisoformat` + `datetime.now()` pair), so the seed is
+        // local too — a UTC stamp would be seven hours in the future on a
+        // machine west of Greenwich and the test would pass only under TZ=UTC.
+        let two_hours_ago = jiff::Timestamp::now()
+            .checked_sub(jiff::Span::new().hours(2))
+            .expect("two hours ago")
+            .to_zoned_datetime(xpst_publish::window::local_zone())
+            .strftime("%Y-%m-%dT%H:%M:%S%.6f")
+            .to_string();
+        std::fs::write(
+            dir.join("state.json"),
+            serde_json::json!({
+                "version": 2,
+                "posted_videos": {},
+                "health": {"total_processed": 0, "last_check": null,
+                           "last_wake_check": two_hours_ago, "platforms": {}},
+            })
+            .to_string(),
+        )
+        .expect("seed state.json");
+        // The comparison clock is the caller's (the cycle's `XPST_NOW_MS`), so
+        // the test pins it instead of racing the wall clock.
+        let now = jiff::Timestamp::now();
+        // 900 s * 2 = 1800 s: two hours is well past it.
+        assert!(needs_catch_up(&dir, 900, now));
+        // A 4-hour interval doubles to 8 h: two hours is inside it.
+        assert!(!needs_catch_up(&dir, 14_400, now));
+        // No stamp at all is a normal first tick.
+        std::fs::write(
+            dir.join("state.json"),
+            serde_json::json!({"version": 2, "posted_videos": {}, "health": {}}).to_string(),
+        )
+        .expect("seed empty state.json");
+        assert!(!needs_catch_up(&dir, 900, now));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

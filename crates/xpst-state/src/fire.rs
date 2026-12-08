@@ -42,10 +42,20 @@ pub fn get_due(dir: &Path, now: jiff::Timestamp) -> Vec<Value> {
 
 /// `ScheduleManager.claim_due(now)`: claim every due entry for this worker.
 ///
-/// Returns the claimed entries (now `processing`, with `claimed_at` stamped) and
-/// persists the transition under the cross-process lock. An empty result means
-/// another worker claimed them first — the CLI reports that as
-/// `nothing_due` with a note rather than as a failure.
+/// Returns the entries THIS worker claimed — the ones it just moved to
+/// `processing` — and persists the transition under the cross-process lock. An
+/// empty result means another worker claimed them first (or nothing was due);
+/// the CLI reports that as `nothing_due` with a note rather than as a failure.
+///
+/// **The return value is the claimed set, not a re-filter of `pending`.** The
+/// shipped `claim_due` returns the `due` list it mutated; re-asking
+/// `due_entries` after the write answers `pending`-only and therefore returns
+/// nothing, which left `schedule run` reporting `nothing_due` for an entry it
+/// had just claimed and stranded that entry in `processing` forever.
+///
+/// `claimed_at` is the CLAIM instant (`datetime.now(_UTC)`), not the comparison
+/// clock: a tick that fires a backlog stamps each entry with when it was taken,
+/// so the lease a later `reclaim_stale` measures is real.
 pub fn claim_due(dir: &Path, now: jiff::Timestamp) -> Result<Vec<Value>, StateError> {
     if crate::schedule::pause_state(dir)["paused"]
         .as_bool()
@@ -60,7 +70,7 @@ pub fn claim_due(dir: &Path, now: jiff::Timestamp) -> Result<Vec<Value>, StateEr
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        let claimed_at = now
+        let claimed_at = jiff::Timestamp::now()
             .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .strftime("%Y-%m-%dT%H:%M:%S%.6f%:z")
             .to_string();
@@ -69,6 +79,7 @@ pub fn claim_due(dir: &Path, now: jiff::Timestamp) -> Result<Vec<Value>, StateEr
             .filter_map(|entry| entry.get("id").and_then(Value::as_str))
             .map(str::to_string)
             .collect();
+        let mut claimed: Vec<Value> = Vec::new();
         for entry in &mut entries {
             let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
             if ids.iter().any(|wanted| wanted == id) {
@@ -76,13 +87,11 @@ pub fn claim_due(dir: &Path, now: jiff::Timestamp) -> Result<Vec<Value>, StateEr
                     object.insert("status".to_string(), json!("processing"));
                     object.insert("claimed_at".to_string(), json!(claimed_at));
                 }
+                claimed.push(entry.clone());
             }
         }
         write_entries(dir, &entries)?;
-        Ok(due_entries(&entries, now)
-            .into_iter()
-            .map(with_local_view)
-            .collect())
+        Ok(claimed.into_iter().map(with_local_view).collect())
     })
 }
 
@@ -447,5 +456,112 @@ mod tests {
         assert_eq!(clamp_day(31, 2028, 2), 29);
         assert_eq!(clamp_day(31, 2026, 4), 30);
         assert_eq!(clamp_day(15, 2026, 4), 15);
+    }
+
+    // ── The fire path: claim → mark_complete / requeue ──────────────────────
+    //
+    // These three tests are the ones that fail on the pre-fix tree: `claim_due`
+    // returned a re-filter of `pending` (always empty after the write), so
+    // `schedule run` reported `nothing_due` for an entry it had just claimed and
+    // left it in `processing` forever.
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-fire-{name}-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    fn seed(dir: &Path, entries: &[Value]) {
+        write_entries(dir, entries).expect("seed the store");
+    }
+
+    fn status_of(dir: &Path, id: &str) -> String {
+        read_entries(dir)
+            .into_iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(|entry| {
+                entry
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_claim_returns_the_entries_it_claimed() {
+        let dir = scratch("claim");
+        seed(
+            &dir,
+            &[
+                entry("due", "pending", "2020-01-01T00:00:00+00:00"),
+                entry("future", "pending", "2099-01-01T00:00:00+00:00"),
+            ],
+        );
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let claimed = claim_due(&dir, now).expect("claim");
+        let ids: Vec<&str> = claimed
+            .iter()
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(ids, vec!["due"], "the claim must return what it took");
+        // …and the store agrees: the entry is processing, the future one is not.
+        assert_eq!(status_of(&dir, "due"), "processing");
+        assert_eq!(status_of(&dir, "future"), "pending");
+        // A second worker finds nothing left to claim.
+        assert!(claim_due(&dir, now).expect("second claim").is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_claimed_entry_can_be_marked_complete() {
+        let dir = scratch("complete");
+        seed(
+            &dir,
+            &[entry("due", "pending", "2020-01-01T00:00:00+00:00")],
+        );
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let claimed = claim_due(&dir, now).expect("claim");
+        assert_eq!(claimed.len(), 1);
+        assert!(mark_complete(&dir, "due", true, None, Some(json!({})), now).expect("complete"));
+        assert_eq!(status_of(&dir, "due"), "completed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_claimed_entry_can_be_requeued() {
+        let dir = scratch("requeue");
+        seed(
+            &dir,
+            &[entry("due", "pending", "2020-01-01T00:00:00+00:00")],
+        );
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        assert_eq!(claim_due(&dir, now).expect("claim").len(), 1);
+        let resume = "2026-12-02T08:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        assert!(requeue(&dir, "due", Some(resume), Some("deferred")).expect("requeue"));
+        let stored = read_entries(&dir)
+            .into_iter()
+            .find(|entry| entry.get("id").and_then(Value::as_str) == Some("due"))
+            .expect("the entry survives");
+        assert_eq!(stored["status"], json!("pending"));
+        assert_eq!(
+            stored["scheduled_time"],
+            json!("2026-12-02T08:00:00.000000+00:00")
+        );
+        assert_eq!(stored["error"], json!("deferred"));
+        assert!(stored.get("claimed_at").is_none(), "the lease is released");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

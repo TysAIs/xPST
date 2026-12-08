@@ -34,7 +34,6 @@ use clap::ArgMatches;
 use serde_json::{json, Value};
 use xpst_config::output::{write_python_json_value, write_text};
 use xpst_publish::live::LiveOutcome;
-use xpst_publish::request::PostRequest;
 use xpst_source::service::{FetchOutcome, SourceService};
 use xpst_surface::preflight::Host;
 
@@ -122,11 +121,32 @@ pub fn run(
         }
     }
 
-    let sources: Vec<String> = if bidirectional {
-        service.enabled_source_names()
-    } else {
-        vec![source.clone()]
-    };
+    // ── 3a. The bidirectional cycle is a different cycle ───────────────────
+    //
+    // `check_and_post_bidirectional` refuses OUTSIDE the posting window before
+    // it fetches anything (`engine.py:1646`), keys its records on the composite
+    // `source:video_id`, and cross-posts to the OTHER platforms only. It is not
+    // "fetch every source and publish to the run's targets", so it gets its own
+    // path rather than a flag on the unidirectional one.
+    if bidirectional {
+        return run_bidirectional(
+            global,
+            leaf,
+            out,
+            err,
+            &view,
+            &config_dir,
+            &env,
+            &host,
+            &service,
+            &network,
+            dry_run,
+            json_mode,
+            quiet,
+        );
+    }
+
+    let sources: Vec<String> = vec![source.clone()];
 
     let mut fetched: Vec<xpst_source::service::VideoMetadata> = Vec::new();
     let mut failures: Vec<Value> = Vec::new();
@@ -154,32 +174,19 @@ pub fn run(
     let new_videos = SourceService::filter_new(fetched, &state, &targets);
 
     if dry_run {
-        let payload = if bidirectional {
-            json!({
-                "dry_run": true,
-                "network": network.to_value(),
-                "posts": new_videos.iter().map(|video| json!({
-                    "source": video.source_platform,
-                    "video_id": video.video_id,
-                    "caption": truncate(&video.caption, 50),
-                    "targets": targets,
-                })).collect::<Vec<Value>>(),
-            })
-        } else {
-            json!({
-                "dry_run": true,
-                "network": network.to_value(),
-                "videos": new_videos.iter().map(|video| json!({
-                    "video_id": video.video_id,
-                    "caption": truncate(&video.caption, 50),
-                    "targets": targets,
-                })).collect::<Vec<Value>>(),
-            })
-        };
+        let payload = json!({
+            "dry_run": true,
+            "network": network.to_value(),
+            "videos": new_videos.iter().map(|video| json!({
+                "video_id": video.video_id,
+                "caption": truncate(&video.caption, 50),
+                "targets": targets,
+            })).collect::<Vec<Value>>(),
+        });
         if json_mode {
             let _ = write_python_json_value(out, &payload);
         } else if !quiet {
-            let _ = write_text(out, &render_dry_run(&new_videos, &targets, bidirectional));
+            let _ = write_text(out, &render_dry_run(&new_videos, &targets));
         }
         return exit::SUCCESS;
     }
@@ -187,15 +194,14 @@ pub fn run(
     // ── 4. The publish, once per new video ─────────────────────────────────
     //
     // The shipped `_run_check_and_post` announces the cycle before it fetches
-    // anything: `xPST - Checking <source> for new videos...` (or the
-    // bidirectional line), on stdout, never under `--json` or `--quiet`.
+    // anything: `xPST - Checking <source> for new videos...`, on stdout, never
+    // under `--json` or `--quiet`. (The bidirectional banner belongs to the
+    // bidirectional path, which has its own function.)
     if !json_mode && !quiet {
-        let banner = if bidirectional {
-            "xPST - Bidirectional cross-posting check...".to_string()
-        } else {
-            format!("xPST - Checking {source} for new videos...")
-        };
-        let _ = write_text(out, &format!("{banner}\n"));
+        let _ = write_text(
+            out,
+            &format!("xPST - Checking {source} for new videos...\n"),
+        );
     }
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -241,6 +247,11 @@ pub fn run(
     }
 
     // The batch verdict: nothing to do is a success, a source failure is not.
+    //
+    // The rows are keyed on the SOURCE's `video_id`, as the shipped
+    // `_aggregate_post_exit_code` sees `CrossPostResult.video_id` — a
+    // `failed_destinations` entry that named `result-0` was a different
+    // document for the same fact.
     let batch_rows: Vec<xpst_publish::batch::BatchResult> = batch_runs
         .iter()
         .map(xpst_publish::candidates::batch_result)
@@ -255,13 +266,20 @@ pub fn run(
         exit_code = exit::GENERAL;
     }
 
-    // The cycle stamp: the shipped `check_and_post` ends with
-    // `state.update_last_check_time()` + `save()`, so a cycle that fetched and
-    // failed every upload still records that it ran. `xpst status` renders this
-    // as `last_check`; leaving it null made the two engines disagree about
-    // whether the engine had ever run.
-    if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
-        let _ = manager.update_last_check_time();
+    // The cycle stamp: the shipped `check_and_post` stamps `last_check` only on
+    // the branch that got as far as processing a candidate — it returns early
+    // (`engine.py:590` `if not videos`, `:596` `if not new_videos`) BEFORE
+    // `update_last_check_time()` at `:635`. So a cycle with nothing to do leaves
+    // `last_check` untouched, and a cycle that fetched and failed every upload
+    // records that it ran. `xpst status` renders it as `last_check`.
+    //
+    // (`watch` is the exception and it is the shipped one: `Scheduler._run_check`
+    // stamps unconditionally after `check_and_post` returns, so an empty watch
+    // tick DOES stamp. Measured against the shipped engine, not assumed.)
+    if !new_videos.is_empty() {
+        if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
+            let _ = manager.update_last_check_time();
+        }
     }
 
     // The shipped status vocabulary: `no_new_videos` (nothing was attempted
@@ -269,6 +287,212 @@ pub fn run(
     // probe's own reason), `ok` (the batch ran) and `source_failed` (a source
     // that could not be asked — the one shape the shipped engine reported as a
     // false `no_new_videos`).
+    let status = if results.is_empty() {
+        if !failures.is_empty() {
+            "source_failed"
+        } else if network.online {
+            "no_new_videos"
+        } else {
+            "offline_no_network"
+        }
+    } else {
+        "ok"
+    };
+
+    if json_mode {
+        let mut payload = json!({
+            "status": status,
+            "network": network.to_value(),
+            "results": results,
+        });
+        if !failures.is_empty() {
+            payload["source_failures"] = Value::Array(failures.clone());
+        }
+        if exit_code != exit::SUCCESS {
+            payload["exit_code"] = json!(exit_code);
+        }
+        let _ = write_python_json_value(out, &payload);
+    } else if !quiet {
+        if results.is_empty() {
+            if failures.is_empty() {
+                let _ = write_text(out, "No new videos to post\n");
+            } else {
+                for failure in &failures {
+                    let _ = write_text(
+                        out,
+                        &format!(
+                            "Error: {} source failed: {}\n",
+                            failure["source"].as_str().unwrap_or(""),
+                            failure["error"].as_str().unwrap_or("")
+                        ),
+                    );
+                }
+            }
+        } else {
+            for result in &results {
+                let _ = write_text(out, &render_result(result));
+            }
+            if exit_code != exit::SUCCESS {
+                let _ = write_text(
+                    out,
+                    &format!("{}\n", xpst_publish::batch::post_failure_message(exit_code)),
+                );
+            }
+        }
+    }
+    exit_code
+}
+
+/// The bidirectional cycle (`check_and_post_bidirectional`).
+///
+/// Four rules, each the shipped engine's own (see
+/// `xpst_publish::bidirectional`):
+///
+/// 1. **Outside the posting window nothing happens at all.** The shipped
+///    `check_and_post_bidirectional` returns an empty list before it fetches, so
+///    the CLI reports `no_new_videos` with exit 0 — not a deferral, not a
+///    failure, and nothing downloaded.
+/// 2. **The record key is the composite `source:video_id`.**
+/// 3. **A post goes to the OTHER platforms only.**
+/// 4. **Dedupe by caption hash, and a 24-hour age window.**
+#[allow(clippy::too_many_arguments)]
+fn run_bidirectional(
+    _global: &GlobalOptions,
+    _leaf: Option<&ArgMatches>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    view: &ConfigView,
+    config_dir: &std::path::Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    host: &Host<'_>,
+    service: &SourceService,
+    network: &xpst_surface::net::NetworkStatus,
+    dry_run: bool,
+    json_mode: bool,
+    quiet: bool,
+) -> i32 {
+    let now = xpst_publish::now(env);
+    let window = xpst_publish::window::PostingWindow::local(now);
+
+    // 1. The window is a precondition of the whole cycle.
+    if !window.is_open() {
+        if dry_run {
+            // The shipped dry run asks the monitor directly and never consults
+            // the window; it is a plan, not a cycle.
+        } else {
+            if json_mode {
+                let _ = write_python_json_value(
+                    out,
+                    &json!({
+                        "status": if network.online { "no_new_videos" } else { "offline_no_network" },
+                        "network": network.to_value(),
+                        "results": [],
+                    }),
+                );
+            } else if !quiet {
+                let _ = write_text(out, "No new videos to post\n");
+            }
+            return exit::SUCCESS;
+        }
+    }
+
+    let targets = match resolve_run_targets(view, config_dir, env) {
+        Ok(targets) => targets,
+        Err(reason) => return refuse_no_destinations(out, err, json_mode, quiet, &reason),
+    };
+    let state = xpst_state::status::effective_state(config_dir);
+    let posts = xpst_publish::bidirectional::check_all_sources(service, &state, &targets, 5, now);
+
+    if dry_run {
+        if json_mode {
+            let _ = write_python_json_value(
+                out,
+                &json!({
+                    "dry_run": true,
+                    "network": network.to_value(),
+                    "posts": xpst_publish::bidirectional::dry_run_posts(&posts),
+                }),
+            );
+        } else if !quiet {
+            if posts.is_empty() {
+                let _ = write_text(out, "No new videos to post\n");
+            } else {
+                let _ = write_text(out, "Dry run — would cross-post:\n");
+                for post in &posts {
+                    let _ = write_text(
+                        out,
+                        &format!(
+                            "  {}:{} → {}\n",
+                            post.source_platform,
+                            post.video_id,
+                            post.target_platforms.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+        return exit::SUCCESS;
+    }
+
+    if !json_mode && !quiet {
+        let _ = write_text(out, "xPST - Bidirectional cross-posting check...\n");
+    }
+
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = write_text(err, &format!("xpst run: cannot start the runtime: {error}"));
+            return exit::GENERAL;
+        }
+    };
+    let downloads = download_dir(view, env);
+    let owner = format!("xpst-cli:{}", std::process::id());
+    let batch = xpst_publish::candidates::BatchContext {
+        runtime: Some(&runtime),
+        view,
+        config_dir,
+        env,
+        host,
+        owner: &owner,
+        shape: xpst_publish::compose::PlanShape::CLI,
+    };
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
+    let mut failures: Vec<Value> = Vec::new();
+    for post in &posts {
+        let run = xpst_publish::bidirectional::publish_post(&batch, service, post, &downloads);
+        if let Some(failure) = xpst_publish::candidates::download_failure(&run) {
+            failures.push(failure);
+        }
+        if let Some(outcome) = &run.outcome {
+            let code = xpst_publish::report::live_exit_code(outcome);
+            results.push(xpst_publish::report::batch_cli(outcome, code));
+        }
+        batch_runs.push(run);
+    }
+
+    let batch_rows: Vec<xpst_publish::batch::BatchResult> = batch_runs
+        .iter()
+        .map(xpst_publish::candidates::batch_result)
+        .collect();
+    let batch = xpst_publish::batch::batch_outcome(&batch_rows);
+    let mut exit_code = batch["exit_code"].as_i64().unwrap_or(0) as i32;
+    if !failures.is_empty() && results.is_empty() {
+        exit_code = exit::GENERAL;
+    }
+
+    // The shipped cycle stamps `last_check` only when it processed something
+    // (`if not new_posts: return results` precedes `update_last_check_time`).
+    if !posts.is_empty() {
+        if let Ok(mut manager) = xpst_state::StateManager::open(config_dir) {
+            let _ = manager.update_last_check_time();
+        }
+    }
+
     let status = if results.is_empty() {
         if !failures.is_empty() {
             "source_failed"
@@ -342,25 +566,6 @@ pub fn resolve_run_targets(
             .unwrap_or_else(|| "No destination was resolved for this run.".to_string()));
     }
     Ok(resolution.targets)
-}
-
-/// The `PostRequest` one fetched video becomes.
-///
-/// The media path is the file the source produced (a local source's own path, or
-/// the download the source wrote); the caption is the source's own caption. The
-/// destination set is the run's resolved set, so a video is never published to a
-/// destination the run did not resolve.
-///
-/// Kept as a thin wrapper over the shared helper so the record id (the source's
-/// own `video_id`) is the same one `watch`, `backfill` and the MCP tool use.
-#[must_use]
-pub fn request_for(video: &xpst_source::service::VideoMetadata, targets: &[String]) -> PostRequest {
-    let media = video
-        .media_paths
-        .first()
-        .cloned()
-        .unwrap_or_else(|| video.url.clone());
-    xpst_publish::candidates::request_for(video, &media, targets)
 }
 
 /// The batch rule's view of the outcomes.
@@ -437,20 +642,13 @@ fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// The plain-text dry run.
-fn render_dry_run(
-    videos: &[xpst_source::service::VideoMetadata],
-    targets: &[String],
-    bidirectional: bool,
-) -> String {
+/// The plain-text dry run (the unidirectional shape; the bidirectional one is
+/// rendered by `run_bidirectional` from its own `NewPost` list).
+fn render_dry_run(videos: &[xpst_source::service::VideoMetadata], targets: &[String]) -> String {
     if videos.is_empty() {
         return "No new videos to post\n".to_string();
     }
-    let mut text = if bidirectional {
-        "Dry run — would cross-post:\n".to_string()
-    } else {
-        "Dry run — would post:\n".to_string()
-    };
+    let mut text = "Dry run — would post:\n".to_string();
     for video in videos {
         text.push_str(&format!(
             "  {}: {} → {}\n",

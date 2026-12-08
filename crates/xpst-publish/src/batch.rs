@@ -525,6 +525,33 @@ mod tests {
             "no destination was attempted"
         );
     }
+
+    #[test]
+    fn the_source_filter_runs_before_the_limit() {
+        // `engine.py:1354-1363`: the source filter is applied to the whole map
+        // and the limit slices the FILTERED list, so a record from another
+        // source cannot consume the budget. `xpst_backfill {"source": "tiktok"}`
+        // over a youtube record must select nothing.
+        let state = serde_json::json!({
+            "posted_videos": {
+                "ytclip": {"caption": "yt", "source_platform": "youtube", "posted_to": {}},
+                "ttclip": {"caption": "tt", "source_platform": "tiktok", "posted_to": {}},
+            }
+        });
+        let targets = vec!["youtube".to_string()];
+        let all = candidates_for_source(&state, &targets, 10, None);
+        assert_eq!(all.len(), 2);
+        let tiktok = candidates_for_source(&state, &targets, 10, Some("tiktok"));
+        assert_eq!(tiktok.len(), 1);
+        assert_eq!(tiktok[0].video_id, "ttclip");
+        // The limit applies to the filtered list: `limit 1` still finds ttclip
+        // even though ytclip comes first in store order.
+        let limited = candidates_for_source(&state, &targets, 1, Some("tiktok"));
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].video_id, "ttclip");
+        // A source nothing came from selects nothing.
+        assert!(candidates_for_source(&state, &targets, 10, Some("instagram")).is_empty());
+    }
 }
 
 // ── The batch commands' selection half ─────────────────────────────────────
@@ -574,11 +601,39 @@ pub struct Candidate {
 /// candidate the shipped engine would never attempt.
 #[must_use]
 pub fn candidates(state: &Value, targets: &[String], limit: usize) -> Vec<Candidate> {
+    candidates_for_source(state, targets, limit, None)
+}
+
+/// `CrossPostEngine.backfill`'s candidate selection, with the source filter.
+///
+/// The shipped engine filters by `source_platform` BEFORE the limit
+/// (`engine.py:1354-1363`: "Limit AFTER source filtering so a source filter does
+/// not silently consume the candidate budget with records from other sources"),
+/// then slices `[:limit]`, then asks which destinations are missing. The CLI's
+/// dry run (`cli.py:1938`) has no `--source` option and slices first — that is
+/// [`candidates`], which is this function with `source = None`.
+///
+/// `source` is the MCP tool's `source` argument: a record whose
+/// `source_platform` differs is not a candidate at all.
+#[must_use]
+pub fn candidates_for_source(
+    state: &Value,
+    targets: &[String],
+    limit: usize,
+    source: Option<&str>,
+) -> Vec<Candidate> {
     let Some(videos) = state.get("posted_videos").and_then(Value::as_object) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for (video_id, record) in videos.iter().take(limit) {
+    for (video_id, record) in videos
+        .iter()
+        .filter(|(_, record)| match source {
+            None => true,
+            Some(wanted) => record.get("source_platform").and_then(Value::as_str) == Some(wanted),
+        })
+        .take(limit)
+    {
         let posted_to = record.get("posted_to").and_then(Value::as_object);
         let missing: Vec<String> = targets
             .iter()
