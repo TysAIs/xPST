@@ -336,6 +336,13 @@ impl StateManager {
                 for (platform, post) in posted_to {
                     // A fresh entry: re-recording a tombstoned destination is a
                     // re-post, and the tombstone must not survive it.
+                    //
+                    // The three keys are written the way `_add_posted_video_inner`
+                    // writes them — ALWAYS, `""` when empty — because the shipped
+                    // engine builds a fresh dict for the destination it records.
+                    // (`PostEntry`'s `Serialize` skips an empty value so a record
+                    // the engine did NOT write keeps its own key set; this is the
+                    // one place the engine writes one.)
                     let mut entry = serde_json::Map::new();
                     entry.insert("id".to_string(), json!(post.post_id));
                     entry.insert("url".to_string(), json!(post.url));
