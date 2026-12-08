@@ -36,6 +36,7 @@
 #![forbid(unsafe_code)]
 
 pub mod batch;
+pub mod bidirectional;
 pub mod bluesky;
 pub mod candidates;
 pub mod compose;

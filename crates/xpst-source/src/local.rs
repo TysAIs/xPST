@@ -125,6 +125,8 @@ impl LocalSource {
             duration: 0.0,
             author: "local".to_string(),
             media_paths: vec![file_path.display().to_string()],
+            // `timestamp=None` in the shipped local source.
+            timestamp: String::new(),
             extra: serde_json::json!({
                 "file_path": file_path.display().to_string(),
                 "file_size": size,
@@ -346,6 +348,8 @@ fn carousel_metadata(files: &[PathBuf], group_name: &str) -> VideoMetadata {
             .iter()
             .map(|path| path.display().to_string())
             .collect(),
+        // `timestamp=None` in the shipped local source.
+        timestamp: String::new(),
         extra: serde_json::json!({
             "file_count": files.len(),
             "directory": parent,

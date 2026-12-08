@@ -481,6 +481,7 @@ fn the_record_id_is_the_callers_when_it_has_one() {
         source_platform: "tiktok".to_string(),
         author: "someone".to_string(),
         media_paths: Vec::new(),
+        timestamp: String::new(),
         extra: Value::Null,
     };
     let request =

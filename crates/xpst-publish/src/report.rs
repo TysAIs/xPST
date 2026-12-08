@@ -928,6 +928,10 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
         ),
     };
     let mut entry = serde_json::Map::new();
+    // `dataclasses.asdict(UploadResult)` — the MCP document's own shape: every
+    // declared field, in declaration order, with `retryable` present as `null`
+    // when the uploader declared nothing. (`to_dict()` is the CLI's shape and
+    // omits `retryable`; see [`upload_result_to_dict`].)
     entry.insert("success".to_owned(), json!(success));
     entry.insert("post_id".to_owned(), post_id);
     entry.insert("post_url".to_owned(), post_url);
@@ -940,6 +944,34 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
         retryable.map_or(Value::Null, |flag| json!(flag)),
     );
     entry.insert("status".to_owned(), json!(status));
+    Value::Object(entry)
+}
+
+/// `UploadResult.to_dict()` — the CLI's per-destination entry.
+///
+/// `{success, outcome, status, post_id, post_url, error, platform, metadata}`
+/// and, only when the uploader declared a class, `{retryable, terminal}`. This
+/// is the shape `_result_to_dict` and `schedule run`'s `post_results` carry;
+/// the MCP document is `dataclasses.asdict` instead (see [`mcp_result_entry`]),
+/// which always carries `retryable` — `null` when nothing was declared.
+#[must_use]
+pub fn upload_result_to_dict(platform: &str, outcome: &DestinationOutcome) -> Value {
+    let asdict = mcp_result_entry(platform, outcome);
+    let mut entry = serde_json::Map::new();
+    for key in [
+        "success", "outcome", "status", "post_id", "post_url", "error", "platform", "metadata",
+    ] {
+        if let Some(value) = asdict.get(key) {
+            entry.insert(key.to_owned(), value.clone());
+        }
+    }
+    if let Some(flag) = asdict.get("retryable").filter(|value| !value.is_null()) {
+        entry.insert("retryable".to_owned(), flag.clone());
+        entry.insert(
+            "terminal".to_owned(),
+            json!(flag.as_bool().is_some_and(|retryable| !retryable)),
+        );
+    }
     Value::Object(entry)
 }
 

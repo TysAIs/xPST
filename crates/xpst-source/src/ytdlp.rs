@@ -295,6 +295,13 @@ impl YtDlpSource {
                 source_platform: self.spec.name.to_string(),
                 author,
                 media_paths: Vec::new(),
+                // `timestamp=data.get("upload_date", "")` — the shipped
+                // `list_videos` reads the same field for the 24-hour window.
+                timestamp: data
+                    .get("upload_date")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
                 extra,
             });
         }

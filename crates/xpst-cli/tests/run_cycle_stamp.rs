@@ -5,12 +5,14 @@
 //! This file pins the one property those rows structurally cannot: the
 //! **`health.last_check` write**.
 //!
-//! The shipped `CrossPostEngine.check_and_post` ends with
-//! `state.update_last_check_time()` + `save()`, so a cycle that fetched a
-//! candidate and failed every upload still records that it ran — and
-//! `xpst status` renders that stamp as `last_check`. The Rust `run` did not
-//! write it, so after the same cycle the two engines disagreed about whether
-//! the engine had ever run: Python answered a timestamp, Rust answered `null`.
+//! The shipped `CrossPostEngine.check_and_post` stamps `last_check` at the END
+//! of the branch that processed a candidate — a cycle that fetched a candidate
+//! and failed every upload still records that it ran, and `xpst status` renders
+//! that stamp as `last_check`. It returns EARLY for an empty cycle (nothing
+//! fetched, or everything already posted), so that branch leaves the stamp
+//! alone. The Rust `run` did not write it at all, so after the same cycle the
+//! two engines disagreed about whether the engine had ever run: Python answered
+//! a timestamp, Rust answered `null`.
 //!
 //! A fixture row cannot see it. The `run_scripted_source_attempted` row
 //! compares stdout, and the stamp is a `state.json` fact; the `files` block
@@ -221,11 +223,14 @@ fn a_run_that_failed_every_upload_still_stamps_last_check() {
 }
 
 #[test]
-fn a_run_with_nothing_to_do_still_stamps_last_check() {
-    // The shipped `check_and_post` stamps the cycle even when the source
-    // answers with nothing: the stamp is "the engine ran", not "something
-    // published". A profile whose only source is unconfigured is the cheapest
-    // such cycle.
+fn a_run_with_nothing_to_do_does_not_stamp_last_check() {
+    // The shipped `check_and_post` returns EARLY for an empty cycle
+    // (`engine.py:590` `if not videos: return results`, `:596` `if not
+    // new_videos: return results`) — both BEFORE `update_last_check_time()` at
+    // `:635`. So a cycle with nothing to do leaves `last_check` untouched, and
+    // the round-2 claim that "the stamp is 'the engine ran'" was wrong for this
+    // branch. Measured against the shipped engine: `run --json` on an
+    // unconfigured source leaves `last_check = None`.
     let profile = Profile::new("empty-cycle");
     std::fs::write(
         profile.dir.join("config.yaml"),
@@ -240,11 +245,9 @@ fn a_run_with_nothing_to_do_still_stamps_last_check() {
         String::from_utf8_lossy(&output.stderr)
     );
     let state = profile.state();
-    let stamp = state["health"]["last_check"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the cycle must stamp health.last_check: {state}"));
-    assert!(
-        is_naive_utc_stamp(stamp),
-        "the stamp is the shipped naive-UTC shape, got {stamp:?}"
+    assert_eq!(
+        state["health"]["last_check"],
+        Value::Null,
+        "an empty cycle must NOT stamp health.last_check: {state}"
     );
 }

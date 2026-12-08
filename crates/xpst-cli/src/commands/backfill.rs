@@ -156,9 +156,13 @@ pub fn run(
             caption_for: std::collections::BTreeMap::new(),
             now: false,
             // The shipped `backfill` re-posts through `post_manual`, which keys
-            // on the file; the record it is completing already exists under the
-            // source id, so the publish must not create a second one.
-            record_id: Some(candidate.video_id.clone()),
+            // on the FILE (`<stem>-<content_hash[:8]>`, `engine.py:817`) and
+            // writes a NEW record; the original record's `posted_to` is never
+            // touched. Keying on the record id instead left the two engines
+            // with different `state.json` documents for the same act.
+            record_id: None,
+            // `post_manual` passes `source_platform="local"`.
+            source_platform: None,
         };
         let now = xpst_publish::now(&env);
         let account = |platform: &str| {
@@ -187,6 +191,8 @@ pub fn run(
         };
         let outcome = runtime.block_on(publish_live_with(&context, &request));
         let code = xpst_publish::report::live_exit_code(&outcome);
+        // `_result_to_dict`: the ENGINE's `CrossPostResult`, which is what the
+        // shipped `backfill` serves — not the live `post` document.
         results.push(xpst_publish::report::batch_cli(&outcome, code));
         outcomes.push(outcome);
     }
@@ -195,6 +201,9 @@ pub fn run(
     let exit_code = batch["exit_code"].as_i64().unwrap_or(0) as i32;
 
     if json_mode {
+        // The shipped `backfill` serves `_result_to_dict` rows — the ENGINE's
+        // `CrossPostResult`, not the live `post` document — and names the exit
+        // code only when the batch failed.
         let mut payload = json!({"status": "ok", "results": results});
         if exit_code != exit::SUCCESS {
             payload["exit_code"] = json!(exit_code);
@@ -202,20 +211,7 @@ pub fn run(
         let _ = write_python_json_value(out, &payload);
     } else if !quiet {
         for result in &results {
-            if let Some(platforms) = result.get("platforms").and_then(Value::as_object) {
-                for (platform, entry) in platforms {
-                    let _ = write_text(
-                        out,
-                        &format!(
-                            "  - {platform}: {}\n",
-                            entry
-                                .get("outcome")
-                                .and_then(Value::as_str)
-                                .unwrap_or("unknown")
-                        ),
-                    );
-                }
-            }
+            let _ = write_text(out, &render_result(result));
         }
         if exit_code != exit::SUCCESS {
             let _ = write_text(
@@ -225,6 +221,25 @@ pub fn run(
         }
     }
     exit_code
+}
+
+/// The plain-text rendering of one `_result_to_dict` row.
+fn render_result(result: &Value) -> String {
+    let video_id = result.get("video_id").and_then(Value::as_str).unwrap_or("");
+    let caption = result.get("caption").and_then(Value::as_str).unwrap_or("");
+    let mut text = format!("{video_id}: {caption}\n");
+    if let Some(platforms) = result.get("platforms").and_then(Value::as_object) {
+        for (platform, entry) in platforms {
+            text.push_str(&format!(
+                "  - {platform}: {}\n",
+                entry
+                    .get("outcome")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+            ));
+        }
+    }
+    text
 }
 
 pub use xpst_publish::batch::{candidates, Candidate};

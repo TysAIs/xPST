@@ -156,6 +156,35 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
                 None => json!({"video_id": run.video_id, "caption": run.caption, "results": {}, "all_success": false, "partial_success": false, "quota_blocked": {}}),
             };
             document["video_id"] = json!(run.video_id);
+            // `_serialize_result`'s `quota_blocked`: the destinations whose
+            // failure carries a `QUOTA_EXHAUSTED` sentence, with the uploader's
+            // own quota metadata. An empty map is the shipped answer for a run
+            // where nothing was quota-blocked.
+            let quota: serde_json::Map<String, Value> = document
+                .get("results")
+                .and_then(Value::as_object)
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|(_, row)| {
+                            row.get("success").and_then(Value::as_bool) != Some(true)
+                                && row
+                                    .get("error")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|error| error.contains("QUOTA_EXHAUSTED"))
+                        })
+                        .map(|(platform, row)| {
+                            (
+                                platform.clone(),
+                                row.get("metadata")
+                                    .and_then(|metadata| metadata.get("quota"))
+                                    .cloned()
+                                    .unwrap_or(Value::Null),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            document["quota_blocked"] = Value::Object(quota);
             document
         })
         .collect();
@@ -165,12 +194,14 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         .collect();
     let batch = batch_outcome(&batch_rows);
 
-    // The cycle stamp: the shipped handler calls `engine.check_and_post`, whose
-    // last act is `state.update_last_check_time()` + `save()`, so a cycle that
-    // failed every upload still records that it ran. `xpst_status` renders it
-    // as `last_check`.
-    if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
-        let _ = manager.update_last_check_time();
+    // The cycle stamp: the shipped handler calls `engine.check_and_post`, which
+    // stamps `last_check` only on the branch that processed a candidate (it
+    // returns early for an empty fetch / an all-posted fetch, before
+    // `update_last_check_time`). `xpst_status` renders it as `last_check`.
+    if !new_videos.is_empty() {
+        if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
+            let _ = manager.update_last_check_time();
+        }
     }
 
     let uploads = results
@@ -262,7 +293,11 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     }
 
     let state = xpst_state::status::effective_state(&config_dir);
-    let candidates = candidates(&state, &targets, max_count);
+    // The shipped `_handle_backfill` passes `source=source` to
+    // `engine.backfill`, which filters `source_platform == source` BEFORE the
+    // limit (`engine.py:1354-1363`). Ignoring it made
+    // `xpst_backfill {"source": "tiktok"}` attempt a youtube record.
+    let candidates = candidates_for_source(&state, &targets, max_count, Some(&source));
     let downloads = download_dir(&view, &env);
 
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
@@ -292,13 +327,23 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
             caption_for: std::collections::BTreeMap::new(),
             now: false,
             // The shipped `backfill` re-posts through `post_manual`, which keys
-            // on the file; the record it is completing already exists under the
-            // source id, so the publish must not create a second one.
-            record_id: Some(candidate.video_id.clone()),
+            // on the FILE (`<stem>-<content_hash[:8]>`, `engine.py:817`) and
+            // writes a NEW record; the original record's `posted_to` is never
+            // touched. Keying on the record id instead left the two engines
+            // with different `state.json` documents for the same act.
+            record_id: None,
+            // `post_manual` passes `source_platform="local"`.
+            source_platform: None,
         };
         let outcome = xpst_publish::candidates::publish_request(&batch, &request);
+        // The shipped `engine.backfill` appends `post_manual`'s own
+        // `CrossPostResult`, whose `video_id` is the FILE-derived key
+        // (`<stem>-<content_hash[:8]>`) — not the record it was selected from.
+        // Reporting the record id made the tool's `results[].video_id` a
+        // different document from the shipped one.
+        let published_id = xpst_publish::live::video_id_for(&request, "video");
         batch_runs.push(xpst_publish::candidates::CandidateRun {
-            video_id: candidate.video_id.clone(),
+            video_id: published_id,
             caption: candidate.caption.clone(),
             media_path: Some(video_path.display().to_string()),
             download_error: None,
@@ -402,9 +447,11 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         caption_for: std::collections::BTreeMap::new(),
         now: false,
         // The shipped `execute_failure_retry` re-posts through `post_manual`,
-        // which keys on the file; the record being retried already exists under
-        // the source id.
-        record_id: Some(plan.video_id.clone()),
+        // which keys on the FILE (`<stem>-<content_hash[:8]>`) and writes a new
+        // record; the retried record's own `posted_to` is never touched.
+        record_id: None,
+        // `post_manual` passes `source_platform="local"`.
+        source_platform: None,
     };
     let outcome = publish(&view, &config_dir, &env, &host, &request);
     let document = xpst_publish::report::live_mcp(&outcome);
@@ -420,7 +467,7 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
             xpst_state::StateManager::open(&config_dir).map_err(|error| ToolError::Handler {
                 message: format!("state.json: {error}"),
             })?;
-        let _ = manager.clear_errors(&plan.video_id);
+        let _ = manager.clear_dead_letter_queue(&plan.video_id);
         return Ok(plan.to_payload(
             false,
             true,
@@ -440,20 +487,6 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         message: xpst_config::python_style_json(&xpst_config::output::from_json(&payload))
             .unwrap_or_default(),
     })
-}
-
-/// The `PostRequest` one fetched video becomes.
-///
-/// Kept as a thin wrapper over the shared helper so the record id (the source's
-/// own `video_id`) is the same one the CLI's `run` uses.
-#[allow(dead_code)]
-fn request_for(video: &xpst_source::service::VideoMetadata, targets: &[String]) -> PostRequest {
-    let media = video
-        .media_paths
-        .first()
-        .cloned()
-        .unwrap_or_else(|| video.url.clone());
-    xpst_publish::candidates::request_for(video, &media, targets)
 }
 
 /// Drive one publish from the synchronous handler.
@@ -536,4 +569,6 @@ fn download_dir(
 /// Both live in `xpst-publish::batch` (below both surfaces) so the CLI's
 /// `backfill`/`failures retry` and these tools cannot disagree about which
 /// record is a candidate or which file a retry would re-post.
-pub use xpst_publish::batch::{candidates, plan_failure_retry, Candidate, RetryPlan, RETRY_FAILED};
+pub use xpst_publish::batch::{
+    candidates, candidates_for_source, plan_failure_retry, Candidate, RetryPlan, RETRY_FAILED,
+};

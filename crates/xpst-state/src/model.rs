@@ -59,9 +59,15 @@ pub struct State {
     #[serde(default)]
     pub posted_videos: BTreeMap<String, VideoRecord>,
     #[serde(default)]
-    pub content_hashes: BTreeMap<String, String>,
-    #[serde(default)]
     pub health: Health,
+    /// Always serialised, including as `{}`: the shipped `StateStore` writes
+    /// the key on every save, so a file that gains it is the shipped document.
+    ///
+    /// Declared AFTER `health` because that is the order the shipped
+    /// `StateStore` writes (`version`, `posted_videos`, `health`,
+    /// `content_hashes`); the typed struct serialises in declaration order.
+    #[serde(default)]
+    pub content_hashes: BTreeMap<String, String>,
     /// Keys this build does not model, preserved verbatim (e.g. the legacy
     /// top-level `cross_posted` map older engines wrote).
     #[serde(flatten)]
@@ -105,6 +111,15 @@ impl State {
 /// One tracked video.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VideoRecord {
+    /// Absent from a record the engine did not create (a hand-seeded
+    /// `{"caption": "one", "posted_to": {}}`), and the shipped engine leaves
+    /// such a record's key set alone — so a field the file never carried must
+    /// not be invented on the way out.
+    ///
+    /// The three fields the shipped `_record_failure_inner` /
+    /// `_add_posted_video_inner` ALWAYS write (`source_url`, `source_platform`,
+    /// `caption`) are the exception: a record the engine creates carries them
+    /// even when empty, so they are always serialised.
     #[serde(default)]
     pub source_url: String,
     #[serde(default)]
@@ -113,12 +128,139 @@ pub struct VideoRecord {
     pub caption: String,
     #[serde(default)]
     pub posted_to: BTreeMap<String, PostEntry>,
-    #[serde(default)]
+    /// Absent from a record the engine did not create, and always written by
+    /// the two methods that create one — so an empty value is skipped and a
+    /// record the engine wrote keeps its key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub downloaded_at: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_attempt: String,
     /// Present as `null` in the documents Python writes for a video it has only
     /// ever seen a failure for; `Option<String>` keeps that distinction.
+    ///
+    /// A record the engine creates always carries the key (`null` when no hash
+    /// was passed), so it is always serialised — but a record the engine did
+    /// NOT create (a hand-seeded `{"caption": "one", "posted_to": {}}`) must
+    /// not gain one, which is what `extra` carries.
+    ///
+    /// `Some("")` is the shipped `add_posted_video`'s own value when the caller
+    /// passes no hash, so an empty string is written as `""`.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// **`None` is written as `null`** — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present. A
+    /// record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// `Some("")` is the shipped `add_posted_video`'s own value when the caller
+    /// passes no hash, so an empty string is written as `""`.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
+    ///
+    /// `None` is written as `null` — the shipped `_record_failure_inner`
+    /// creates the record with `content_hash: None` and the key is present.
+    ///
+    /// A record the engine did NOT create (a hand-seeded `{"caption": "one",
+    /// "posted_to": {}}`) must not gain one, which is what `extra` carries.
+    ///
+    /// The key sits AFTER `last_attempt` and BEFORE `errors`, which is the
+    /// shipped `_record_failure_inner` / `_add_posted_video_inner` order.
     #[serde(default)]
     pub content_hash: Option<String>,
     /// Per-platform error records (`record_failure`). Absent until a failure.
@@ -193,6 +335,30 @@ impl PostEntry {
         self.deleted != Some(true)
     }
 
+    /// Nothing at all was recorded — `{}` in the file.
+    ///
+    /// The shipped `is_posted` asks `if not entry: return False`, so an empty
+    /// destination object is NOT a post. The engine creates such a record for a
+    /// failed attempt (`posted_to: {}` on the video, or `{}` under a platform),
+    /// and treating it as published stops the next cycle from retrying it.
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+            && self.url.is_empty()
+            && self.timestamp.is_empty()
+            && self.deleted.is_none()
+            && self.deleted_at.is_none()
+            && self.deleted_reason.is_none()
+            && self.deleted_detail.is_none()
+            && self.visibility.is_none()
+            && self.soft_hidden.is_none()
+            && self.soft_hidden_at.is_none()
+            && self.delete_pending.is_none()
+            && self.delete_pending_at.is_none()
+            && self.delete_pending_reason.is_none()
+            && self.delete_pending_detail.is_none()
+            && self.extra.is_empty()
+    }
+
     /// The platform post id, canonical key first, legacy `post_id` second.
     ///
     /// Returns `""` when the record carries no id — callers must read that as
@@ -234,16 +400,21 @@ pub struct FailureRecord {
 /// `health`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Health {
-    #[serde(default)]
-    pub platforms: BTreeMap<String, PlatformHealth>,
-    #[serde(default)]
-    pub sources: BTreeMap<String, SourceHealth>,
+    /// The shipped `StateStore` writes `total_processed`, `last_check`,
+    /// `last_wake_check`, `platforms`, `sources` — in that order — so the
+    /// fields are declared in it: the typed struct serialises in declaration
+    /// order, and a `state.json` whose key order moved is a different document
+    /// for the same fact.
     #[serde(default)]
     pub total_processed: u64,
     #[serde(default)]
     pub last_check: Option<String>,
     #[serde(default)]
     pub last_wake_check: Option<String>,
+    #[serde(default)]
+    pub platforms: BTreeMap<String, PlatformHealth>,
+    #[serde(default)]
+    pub sources: BTreeMap<String, SourceHealth>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

@@ -213,6 +213,82 @@ pub fn compute_content_hash(path: &Path) -> String {
         .collect()
 }
 
+/// The `source_platform` a record this publish creates carries.
+///
+/// The shipped engine passes the source it fetched from
+/// (`_process_video(video, source)` → `upload_to_platform(source_platform=
+/// source)`), so a `run` record says `tiktok`; a manual post (`post`,
+/// `xpst_post`, `backfill`, `failures retry`) says `local`. `backfill`'s source
+/// filter reads this field, so a record that always said `local` was invisible
+/// to `xpst_backfill {"source": "tiktok"}`.
+///
+/// The bidirectional cycle is the exception the shipped engine makes: it keys on
+/// the COMPOSITE id and `mark_cross_posted` derives `source_platform` from the
+/// key's prefix, so `tiktok:111` records `tiktok`.
+#[must_use]
+pub fn source_platform(request: &PostRequest) -> String {
+    if let Some(stated) = request.source_platform.as_deref() {
+        return stated.to_string();
+    }
+    // A batch command keys on the SOURCE's own id (`111`), and the shipped
+    // `_record_failure_inner` creates the record for a failed attempt with
+    // `source_platform: ""` — it does not know the source. Only the composite
+    // `source:video_id` a bidirectional post keys on carries its source in the
+    // prefix (`mark_cross_posted` derives it that way).
+    match request.record_id.as_deref() {
+        Some(record_id) => record_id
+            .split_once(':')
+            .map(|(prefix, _)| prefix.to_string())
+            .unwrap_or_default(),
+        None => "local".to_string(),
+    }
+}
+
+/// `compute_caption_hash(caption)`: the normalized caption's SHA-256, first 16
+/// hex characters.
+///
+/// `src/xpst/utils/content_hash.py` normalizes with `" ".join(caption.lower()
+/// .split())` — whitespace runs collapse to one space and the ends are trimmed —
+/// then hashes the UTF-8 bytes. `Monitor.check_all_sources` uses it as the
+/// bidirectional cycle's dedupe key, so a Rust bidirectional run must compute
+/// the same value the shipped engine would.
+#[must_use]
+pub fn compute_caption_hash(caption: &str) -> String {
+    let normalized = caption
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ");
+    let digest = Sha256::digest(normalized.as_bytes());
+    digest
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `captions_are_similar(a, b, threshold)`: Jaccard word overlap.
+#[must_use]
+pub fn captions_are_similar(a: &str, b: &str, threshold: f64) -> bool {
+    let words = |text: &str| -> std::collections::BTreeSet<String> {
+        text.to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    };
+    let left = words(a);
+    let right = words(b);
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    let union: std::collections::BTreeSet<&String> = left.union(&right).collect();
+    if union.is_empty() {
+        return false;
+    }
+    let intersection = left.intersection(&right).count();
+    (intersection as f64) / (union.len() as f64) >= threshold
+}
+
 /// The `video_id` a run records under.
 ///
 /// A text post keys on the text itself (`text-<sha256[:8]>`), a media post on
@@ -604,7 +680,9 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         // retry` answered `VIDEO_NOT_FOUND` for the failure the engine had just
         // reported.
         let mut state_write_error = None;
-        match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash) {
+        match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash)
+            .map(|sink| sink.with_source_platform(source_platform(request)))
+        {
             Ok(mut sink) => {
                 for entry in report.entries() {
                     let detail = match &entry.outcome {
@@ -640,22 +718,20 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     }
     let mut pipeline = Pipeline::new(&mut gate, publishers);
 
-    let mut sink = match StateDocumentSink::open(
-        context.config_dir,
-        &video_id,
-        &request.body,
-        &content_hash,
-    ) {
-        Ok(sink) => sink,
-        Err(error) => {
-            return LiveOutcome::Failed {
-                code: "STATE_WRITE_FAILED".to_owned(),
-                message: format!(
-                    "state.json could not be opened, so nothing was published: {error}"
-                ),
+    let mut sink =
+        match StateDocumentSink::open(context.config_dir, &video_id, &request.body, &content_hash)
+            .map(|sink| sink.with_source_platform(source_platform(request)))
+        {
+            Ok(sink) => sink,
+            Err(error) => {
+                return LiveOutcome::Failed {
+                    code: "STATE_WRITE_FAILED".to_owned(),
+                    message: format!(
+                        "state.json could not be opened, so nothing was published: {error}"
+                    ),
+                }
             }
-        }
-    };
+        };
     let mut journal_sink = JournalSink::new(journal.clone());
 
     // Two sinks, one pipeline: the journal records the attempt lease and the
