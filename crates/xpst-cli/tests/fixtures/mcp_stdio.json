@@ -4307,6 +4307,7 @@
       "name": "batch",
       "env": {
         "XPST_MCP_ALLOW_MUTATIONS": "1",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
         "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
@@ -4611,6 +4612,7 @@
       "name": "batch_run",
       "env": {
         "XPST_MCP_ALLOW_MUTATIONS": "1",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
         "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",

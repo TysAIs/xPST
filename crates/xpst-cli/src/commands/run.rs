@@ -81,6 +81,26 @@ pub fn run(
         }
     };
 
+    // ── 1b. The live-publish guard ─────────────────────────────────────────
+    //
+    // A batch command publishes to whatever profile it resolves, so a bare
+    // `xpst run` posts to the operator's real accounts — which is what happened
+    // during this tranche's review. It is off by default and needs
+    // `XPST_ALLOW_LIVE_PUBLISH=1`; `--dry-run` is always allowed. The refusal
+    // sits after the destination refusal (a run with nothing connected is a
+    // diagnosis, not a publish) and before the pidfile, the source fetch and the
+    // journal, so a refused run writes nothing at all.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if let Some(message) = guard.refusal() {
+        if json_mode {
+            let _ =
+                write_python_json_value(out, &guard.refusal_payload().unwrap_or_else(|| json!({})));
+        } else if !quiet {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
+
     // ── 2. The pidfile guard ───────────────────────────────────────────────
     let _guard = match Pidfile::acquire(&config_dir) {
         Ok(guard) => guard,

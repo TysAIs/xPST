@@ -11,7 +11,7 @@
     "PYTHONHASHSEED": "0"
   },
   "note": "Captured by running the shipped Python CLI against scratch profiles. `environment` is the block both engines are run under (a scenario's `env` overrides it); scheduled_time values carry an explicit offset plus a timezone field so the local rendering is machine-independent, and an entry without one renders in the pinned TZ; snapshot modified_at is stripped and its epoch recorded instead.",
-  "scenario_count": 313,
+  "scenario_count": 315,
   "scenarios": [
     {
       "name": "status_empty_profile",
@@ -2695,6 +2695,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe"
       },
       "stdout_json": {
@@ -5306,6 +5307,7 @@
       "env": {
         "HOME": "PROFILE",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
@@ -5335,6 +5337,7 @@
       "env": {
         "HOME": "PROFILE",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
@@ -5370,6 +5373,7 @@
       "env": {
         "HOME": "PROFILE",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
@@ -5416,6 +5420,7 @@
       "env": {
         "HOME": "PROFILE",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
@@ -6832,6 +6837,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -7407,6 +7413,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -7982,6 +7989,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -8584,6 +8592,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -9141,6 +9150,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -9734,6 +9744,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "config_dir": ".xpst",
@@ -10301,6 +10312,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "config_dir": ".xpst",
@@ -10868,6 +10880,7 @@
       "env": {
         "HOME": "PROFILE",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "mask_checks": [
@@ -11433,6 +11446,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
       },
       "config_dir": ".xpst",
@@ -12194,7 +12208,8 @@
       "exit_code": 0,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffprobe",
@@ -12219,7 +12234,8 @@
       "exit_code": 0,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffprobe",
@@ -12595,7 +12611,8 @@
       "exit_code": 0,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffprobe",
@@ -12695,7 +12712,8 @@
       "exit_code": 0,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffprobe",
@@ -24045,7 +24063,8 @@
       "exit_code": 0,
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/yt-dlp",
@@ -24102,6 +24121,7 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "COLUMNS": "200"
       },
@@ -24127,12 +24147,64 @@
       "exit_code": 0,
       "env": {
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "COLUMNS": "200"
       },
       "executable": [
         "bin/ffmpeg"
       ],
       "stdout": "media: ffmpeg -> <PROFILE>/bin/ffmpeg (env)\n{\"bin_dir\": \"<PROFILE>/bin\", \"binaries\": {\"ffmpeg\": {\"name\": \"ffmpeg\", \"ok\": true, \"path\": \"<PROFILE>/bin/ffmpeg\", \"source\": \"env\"}}, \"ok\": true}\n"
+    },
+    {
+      "name": "run_refused_live_publish_disabled",
+      "argv": [
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "divergence",
+      "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "mask": [
+        "network.detail"
+      ],
+      "executable": [
+        "bin/ffmpeg"
+      ],
+      "network_probe": true,
+      "allow_nonzero": true,
+      "rust_exit_code": 1,
+      "why": "The Rust batch commands refuse a live publish unless XPST_ALLOW_LIVE_PUBLISH=1 (or --dry-run); the shipped engine has no such switch and runs the cycle. The guard exists because a bare `xpst run` posted to a real channel during this tranche's review. The Rust refusal's sentence and its 'nothing was written' half are pinned by `crates/xpst-cli/tests/live_guard.rs`."
+    },
+    {
+      "name": "run_refused_live_publish_disabled_text",
+      "argv": [
+        "run"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "divergence",
+      "exit_code": 0,
+      "env": {
+        "NO_COLOR": "1",
+        "TERM": "dumb",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
+      "network_probe": true,
+      "tty": true,
+      "allow_nonzero": true,
+      "rust_exit_code": 1,
+      "why": "The same guard in text mode: the Rust CLI prints the refusal sentence and exits 1 where the shipped engine reports `No new videos to post` and exits 0."
     },
     {
       "name": "run_refused_no_destinations",
@@ -24185,7 +24257,8 @@
       "compare": "stdout",
       "exit_code": 0,
       "env": {
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24240,7 +24313,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24275,6 +24349,7 @@
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "NO_COLOR": "1",
         "TERM": "dumb"
       },
@@ -24312,7 +24387,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24343,7 +24419,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/yt-dlp",
@@ -24368,7 +24445,8 @@
       "compare": "text",
       "exit_code": 1,
       "env": {
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffmpeg"
@@ -24414,7 +24492,8 @@
       "compare": "text",
       "exit_code": 1,
       "env": {
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffmpeg"
@@ -24456,6 +24535,9 @@
       },
       "compare": "stdout",
       "exit_code": 0,
+      "env": {
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
       "stdout": "{\"status\": \"nothing_due\", \"processed\": 0}\n"
     },
     {
@@ -24612,6 +24694,9 @@
       },
       "compare": "stdout",
       "exit_code": 1,
+      "env": {
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
       "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:999\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"VIDEO_NOT_FOUND\", \"message\": \"Unknown video id: tiktok:999\", \"video_id\": \"tiktok:999\", \"platform\": \"youtube\"}}\n"
     },
     {
@@ -24630,6 +24715,9 @@
       },
       "compare": "stdout",
       "exit_code": 1,
+      "env": {
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
       "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:222\", \"platform\": \"youtube\", \"failure\": null, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_RECORDED_FAILURE\", \"message\": \"tiktok:222 has no recorded failure on youtube.\", \"video_id\": \"tiktok:222\", \"platform\": \"youtube\"}}\n"
     },
     {
@@ -24649,6 +24737,9 @@
       },
       "compare": "stdout",
       "exit_code": 1,
+      "env": {
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
       "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:333\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_LOCAL_FILE\", \"message\": \"No local file for tiktok:333 in <PROFILE>/downloads. Re-run the source cycle (`xpst run`) or post manually with `xpst post`.\", \"video_id\": \"tiktok:333\", \"platform\": \"youtube\"}}\n"
     },
     {
@@ -24672,7 +24763,8 @@
       "exit_code": 1,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "executable": [
         "bin/ffprobe",
@@ -24699,7 +24791,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24737,7 +24830,8 @@
       "compare": "stdout",
       "exit_code": 0,
       "env": {
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24775,6 +24869,7 @@
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "NO_COLOR": "1",
         "TERM": "dumb"
       },
@@ -24812,7 +24907,8 @@
       "exit_code": 1,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask_file_keys": [
         "claimed_at",
@@ -24847,7 +24943,8 @@
       "exit_code": 1,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask_file_keys": [
         "claimed_at",
@@ -24885,7 +24982,8 @@
       "exit_code": 1,
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask_file_keys": [
         "last_check",
@@ -24959,7 +25057,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -24992,7 +25091,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -25050,7 +25150,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -25118,7 +25219,8 @@
       "env": {
         "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
-        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "mask": [
         "network.detail"
@@ -25163,6 +25265,7 @@
       "env": {
         "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
         "NO_COLOR": "1",
         "TERM": "dumb"
       },

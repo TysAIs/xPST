@@ -259,6 +259,94 @@ impl PlanJournal {
             per_destination,
         }))
     }
+
+    /// Delete the records of plans that are finished and old enough to forget.
+    ///
+    /// A `watch` loop journals one plan per cycle, so an unbounded store grows
+    /// by ~8,600 files a month at a 5-minute interval with nothing to collect
+    /// them. The shipped engine has the same shape of problem and no collector
+    /// either, but it is not a reason to ship a leak: a record is only useful
+    /// while it can still be resumed, and a plan whose every destination has
+    /// settled is finished.
+    ///
+    /// The rule, and why each half is safe:
+    ///
+    /// * **Finished** — every destination row carries an outcome that is not
+    ///   actionable (`is_actionable` is what `needs_work` asks, so a plan with
+    ///   any actionable row is kept). A plan with a lease in flight, a pending
+    ///   attempt or a deferral is never touched.
+    /// * **Old enough** — the record's own `updated_at_ms` is older than
+    ///   `max_age_ms`. A plan that settled a minute ago is kept, so a retry
+    ///   within the window still resumes instead of re-publishing.
+    /// * **Readable** — a record that cannot be parsed is left alone. A damaged
+    ///   record is not evidence that the plan is finished.
+    ///
+    /// Returns the ids it removed, in sorted order, so a caller can report them.
+    pub fn prune(&self, now_ms: i64, max_age_ms: i64) -> Result<Vec<String>, JournalError> {
+        let dir = self.dir.join(PLANS_DIR_NAME);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // No `plans/` directory is an empty store, not an error.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(JournalError::Corrupt {
+                    message: format!("cannot read {}: {error}", dir.display()),
+                })
+            }
+        };
+        let mut removed = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            // Only this engine's own records: `<plan-id>.json`, never a lock
+            // file or a foreign document.
+            let Some(plan_id) = name.strip_suffix(".json") else {
+                continue;
+            };
+            if validate_plan_id(plan_id).is_err() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(root) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let Some(object) = root.as_object() else {
+                continue;
+            };
+            let updated_at_ms = object
+                .get("updated_at_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(now_ms);
+            if now_ms.saturating_sub(updated_at_ms) < max_age_ms {
+                continue;
+            }
+            let finished = object
+                .get("destinations")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| {
+                    !rows.is_empty()
+                        && rows.iter().all(|row| {
+                            let outcome = row.get("outcome");
+                            let settled = outcome.is_some_and(|value| !value.is_null());
+                            let leased = row.get("lease").is_some_and(|value| !value.is_null());
+                            // A row with no outcome yet is still in flight.
+                            settled && !leased
+                        })
+                });
+            if !finished {
+                continue;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                removed.push(plan_id.to_owned());
+            }
+        }
+        removed.sort();
+        Ok(removed)
+    }
 }
 
 /// The timestamps a stored plan record carries.

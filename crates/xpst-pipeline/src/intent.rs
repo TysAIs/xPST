@@ -235,7 +235,13 @@ impl PlanId {
                 hash = fnv1a(intent.caption.as_bytes(), hash);
             }
         }
-        Self(format!("plan-{hash:016x}"))
+        // The shipped `PlanService` mints `plan_<hex>` and globs `plan_*.json`
+        // (`src/xpst/services/plan_service.py:299`, `:648`). A `plan-` prefix
+        // made the two engines' plan stores mutually invisible: Python's
+        // `_find_by_idempotency_key` never saw a Rust record and vice versa.
+        // The id is still content-derived (the same content and destinations
+        // are the same plan), so a resume works across processes.
+        Self(format!("plan_{hash:016x}"))
     }
 }
 

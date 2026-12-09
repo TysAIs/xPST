@@ -73,6 +73,21 @@ pub fn run(
         _ => xpst_core::preflight::connected_destinations(&host),
     };
 
+    // The live-publish guard: `backfill` re-posts on its own, so it is off by
+    // default like `run`. `--dry-run` is always allowed. The refusal sits after
+    // the destination set (a backfill with nothing connected is a diagnosis) and
+    // before the state read, so a refused backfill writes nothing.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if let Some(message) = guard.refusal() {
+        if json_mode {
+            let _ =
+                write_python_json_value(out, &guard.refusal_payload().unwrap_or_else(|| json!({})));
+        } else if !quiet {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
+
     let state = xpst_state::status::effective_state(&config_dir);
     let candidates = candidates(&state, &targets, limit);
 

@@ -150,6 +150,10 @@ fn run_binary(profile: &Profile) -> std::process::Output {
         .env("LC_ALL", "C")
         .env("LANG", "C")
         .env("XPST_NOW_MS", INSIDE_WINDOW_MS.to_string())
+        // The live-publish guard is off by default; this test is about the
+        // cycle stamp, so it opts in explicitly (the guard's own refusal is
+        // pinned by `tests/live_guard.rs`).
+        .env("XPST_ALLOW_LIVE_PUBLISH", "1")
         .env("XPST_YTDLP_PATH", profile.dir.join("bin/yt-dlp"))
         .env("XPST_FFPROBE_PATH", profile.dir.join("bin/ffprobe"))
         .env("XPST_FFMPEG_PATH", profile.dir.join("bin/ffmpeg"));
