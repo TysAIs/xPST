@@ -338,6 +338,52 @@ mod mcp_surface_note {
     }
 }
 
+/// The MCP note's fixture figures are the fixture's, not a memory of it.
+///
+/// The sentence said "140 byte-compared `tools/call` bodies across six
+/// scenarios" for four rounds after the fixture had grown to thirteen scenarios
+/// and 162 bodies: nothing read the numbers, so nothing could rot. This guard
+/// counts the checked-in fixture and holds both literals to it.
+#[test]
+fn the_mcp_note_states_the_fixtures_real_size() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/mcp_stdio.json"))
+        .expect("the MCP fixture is JSON");
+    let scenarios = fixture["scenarios"]
+        .as_array()
+        .expect("the fixture holds scenarios");
+    let bodies: usize = scenarios
+        .iter()
+        .flat_map(|scenario| {
+            scenario["steps"]
+                .as_array()
+                .map(|steps| steps.as_slice())
+                .unwrap_or_default()
+        })
+        .filter(|step| step["method"] == "tools/call")
+        .count();
+    let sentence = format!(
+        "{bodies} byte-compared `tools/call` bodies across {} scenarios",
+        scenarios.len()
+    );
+    let note = implemented::lookup("mcp start")
+        .expect("`mcp start` is implemented")
+        .note;
+    assert!(
+        note.contains(&sentence),
+        "the `mcp start` note no longer says `{sentence}` (the fixture has {} scenarios and {bodies} tools/call bodies)",
+        scenarios.len()
+    );
+    assert!(
+        ledger::render().contains(&sentence),
+        "the rendered ledger no longer says `{sentence}`"
+    );
+    assert!(
+        committed().contains(&sentence),
+        "{} no longer says `{sentence}`; regenerate with `cargo xtask ledger --write`",
+        ledger::LEDGER_PATH
+    );
+}
+
 #[test]
 fn dispatch_still_refuses_an_unimplemented_command() {
     // The other half of the contract: a stub must not silently print nothing

@@ -43,6 +43,13 @@ use crate::{exit, flag, leaf_string, GlobalOptions};
 /// The floor `get_jittered_interval` applies, in seconds.
 pub const MIN_JITTERED_INTERVAL_S: f64 = 60.0;
 
+/// How long a finished plan record is kept, in milliseconds (one day).
+///
+/// A `watch` loop journals one plan per cycle; a record whose every destination
+/// settled is not resumable, so keeping it forever is a leak. A day is long
+/// enough that a retry inside the window still finds its record.
+pub const PLAN_RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// `AntiBot.get_jittered_interval(base)`: `max(60, base + base * u(-0.3, 0.3))`.
 ///
 /// `sample` is the uniform draw in `[-1, 1]` scaled by 0.3, injected so the
@@ -94,6 +101,20 @@ pub fn run(
             return exit::CONFIG_ERROR;
         }
     };
+
+    // The live-publish guard: a watch loop publishes on its own, so it is off
+    // by default like `run`. `watch` has no `--dry-run` in either engine (a dry
+    // watch would be a loop that does nothing), so the switch is the only way
+    // in. The refusal sits after the destination refusal (a watch with nothing
+    // connected is a diagnosis) and before the banner, the pidfile and the
+    // loop, so a refused watch writes nothing.
+    let guard = xpst_publish::guard::live_guard(&env, false);
+    if let Some(message) = guard.refusal() {
+        if !quiet {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
 
     let service = SourceService::new(view.clone(), &config_dir);
     let check_interval = interval.unwrap_or_else(|| service.check_interval());
@@ -246,6 +267,14 @@ pub fn run(
 
         // `update_last_wake_check` + `save`: the catch-up heuristic's clock.
         let _ = record_wake_check(&config_dir);
+
+        // The journal is one record per cycle, so a loop that runs for months
+        // would grow `plans/` without limit (~8,600 files a month at a 5-minute
+        // interval). Prune the records that are finished and older than a day:
+        // a plan whose every destination settled is not resumable, and a day is
+        // long enough that a retry inside the window still finds its record.
+        let _ = xpst_pipeline::journal::PlanJournal::open(&config_dir)
+            .prune(xpst_publish::now(&env).as_millisecond(), PLAN_RETENTION_MS);
 
         let sleep_s = if bidirectional {
             jittered_interval(check_interval as f64, uniform_sample())

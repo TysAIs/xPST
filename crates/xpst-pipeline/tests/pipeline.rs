@@ -974,6 +974,24 @@ fn the_plan_id_is_derived_from_the_content_and_the_intents() {
     let verdicts = || vec![text_verdict("alpha"), text_verdict("beta")];
     let first = confirmed(verdicts());
     let again = confirmed(verdicts());
+    // The shipped `PlanService` mints `plan_<hex>` and globs `plan_*.json`
+    // (`src/xpst/services/plan_service.py:299`, `:648`). A `plan-` prefix made
+    // the two engines' plan stores mutually invisible, so the prefix is part of
+    // the contract, not a cosmetic choice.
+    assert!(
+        first.plan_id().starts_with("plan_"),
+        "the plan id must use the shipped `plan_` prefix: {}",
+        first.plan_id()
+    );
+    assert!(
+        first
+            .plan_id()
+            .trim_start_matches("plan_")
+            .chars()
+            .all(|item| item.is_ascii_hexdigit()),
+        "the plan id's suffix is the content-derived hex tag: {}",
+        first.plan_id()
+    );
     assert_eq!(
         first.plan_id(),
         again.plan_id(),

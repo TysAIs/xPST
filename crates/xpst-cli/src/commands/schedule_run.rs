@@ -76,6 +76,22 @@ pub fn run(
         return exit::GENERAL;
     }
 
+    // The live-publish guard: a cron-fired `schedule run` publishes on its own,
+    // so it is off by default like `run`. `--dry-run` is always allowed. The
+    // refusal sits after the pause marker (a paused queue is the operator's own
+    // answer) and before `get_due()`, so a refused tick claims nothing and
+    // leaves the queue untouched.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if let Some(message) = guard.refusal() {
+        if json_mode {
+            let _ =
+                write_python_json_value(out, &guard.refusal_payload().unwrap_or_else(|| json!({})));
+        } else if !quiet {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
+
     let now = xpst_publish::now(&env);
 
     // ── 2. Selection, then the claim ───────────────────────────────────────

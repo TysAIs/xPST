@@ -592,6 +592,10 @@ BATCH_RUN_STATE = json.dumps(
 #: attempts), then the dry run that must see the record the live run wrote under
 #: the RAW source id and select nothing.
 BATCH_RUN_CALLS = [
+    # The live cycle the rest of this scenario is about. The server runs with
+    # `XPST_ALLOW_LIVE_PUBLISH=1` (the scenario's env), because the guard is a
+    # per-process switch and the MCP server is one process — the refusal itself
+    # is pinned by the CLI rows and by `crates/xpst-cli/tests/live_guard.rs`.
     ("xpst_run", {}),
     ("xpst_run", {"dry_run": True}),
     # `xpst_backfill`'s `source` filter: the live run above wrote a record whose
@@ -1382,6 +1386,12 @@ SCENARIOS = [
         "name": "batch",
         "env": {
             "XPST_MCP_ALLOW_MUTATIONS": "1",
+            # The live-publish guard is a per-process switch and the MCP server
+            # is one process: the batch tools publish for real here (to a profile
+            # with no credential, so every upload fails with the uploader's own
+            # sentence). The refusal is pinned by the CLI rows and
+            # `crates/xpst-cli/tests/live_guard.rs`.
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
             "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
             "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
@@ -1409,6 +1419,12 @@ SCENARIOS = [
         "name": "batch_run",
         "env": {
             "XPST_MCP_ALLOW_MUTATIONS": "1",
+            # The live-publish guard is a per-process switch and the MCP server
+            # is one process, so the scenario sets it: the batch tools publish
+            # for real here (to a profile with no credential, so every upload
+            # fails with the uploader's own sentence). The refusal is pinned by
+            # the CLI rows and `crates/xpst-cli/tests/live_guard.rs`.
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
             "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
             "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",

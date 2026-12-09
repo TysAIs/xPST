@@ -64,6 +64,21 @@ pub fn run(
     let config_dir = view.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
 
+    // The live-publish guard: a retry re-posts on its own, so it is off by
+    // default like `run`. `failures retry` has no `--dry-run` in either engine,
+    // so the switch is the only way in. The refusal comes before the target is
+    // resolved, so a refused retry reads nothing and writes nothing.
+    let guard = xpst_publish::guard::live_guard(&env, false);
+    if let Some(message) = guard.refusal() {
+        if json_mode {
+            let _ =
+                write_python_json_value(out, &guard.refusal_payload().unwrap_or_else(|| json!({})));
+        } else {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
+
     // Resolve the target BEFORE constructing anything: a retry that is going to
     // be refused must not run crash recovery or rotate a state file.
     // The record as the shipped `StateManager.get_video` returns it: the RAW

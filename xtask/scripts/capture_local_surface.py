@@ -1342,6 +1342,7 @@ SCENARIOS = [
         "seed": {"bin/ffmpeg": "#!/bin/sh\n", "bin/ffprobe": "#!/bin/sh\n"},
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
         },
         "compare": "json",
@@ -1959,6 +1960,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
@@ -2011,6 +2013,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
@@ -2055,6 +2058,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
@@ -2117,6 +2121,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
@@ -3229,6 +3234,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3257,6 +3263,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3298,6 +3305,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3331,6 +3339,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3356,6 +3365,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3371,6 +3381,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "config_dir": ".xpst",
@@ -3391,6 +3402,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "config_dir": ".xpst",
@@ -3414,6 +3426,7 @@ SCENARIOS = [
         "env": {
             "HOME": "PROFILE",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "mask_checks": ["python"],
@@ -3432,6 +3445,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/yt-dlp"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "config_dir": ".xpst",
@@ -3652,6 +3666,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "compare": "stdout",
     },
@@ -3669,6 +3684,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "compare": "stdout",
     },
@@ -3960,6 +3976,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "compare": "stdout",
     },
@@ -4011,6 +4028,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "compare": "stdout",
     },
@@ -5304,6 +5322,7 @@ SCENARIOS = [
         "env": {
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "mask_stdout_keys": ["packages"],
         "mask_engine_version": True,
@@ -5346,6 +5365,7 @@ SCENARIOS = [
         "executable": ["bin/ffmpeg", "bin/ffprobe"],
         "env": {
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "COLUMNS": "200",
         },
@@ -5357,7 +5377,8 @@ SCENARIOS = [
         "argv": ["media", "fetch", "--binary", "ffmpeg", "--json"],
         "seed": {"bin/ffmpeg": FFMPEG_STUB},
         "executable": ["bin/ffmpeg"],
-        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg", "COLUMNS": "200"},
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1", "COLUMNS": "200"},
         "compare": "stdout",
     },
     # ── the batch commands (tranche 7) ────────────────────────────────────
@@ -5377,8 +5398,72 @@ SCENARIOS = [
         # A run with no destination is refused BEFORE the source is asked, with
         # the canonical `NO_CONNECTED_ACCOUNTS` error and exit 2. This is the
         # guard that stops an empty run looking like a completed one.
+        # The live-publish guard: a bare `run` (no `--dry-run`, no
+        # `XPST_ALLOW_LIVE_PUBLISH`) publishes to whatever profile it resolves,
+        # which is how a reviewer's probe posted to a real channel. It is off by
+        # default now, and the refusal names the switch.
+        #
+        # A recorded DIVERGENCE, and the reason is the point: the shipped engine
+        # has no such guard, so on this profile (one connected destination, no
+        # source configured) it reports `no_new_videos` and exits 0 while the
+        # Rust engine refuses and exits 1. The row pins the Rust exit code; the
+        # sentence and the "nothing was written" half are pinned by
+        # `crates/xpst-cli/tests/live_guard.rs`, which drives the real binary.
+        "name": "run_refused_live_publish_disabled",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "divergence",
+        "rust_exit_code": 1,
+        "why": (
+            "The Rust batch commands refuse a live publish unless "
+            "XPST_ALLOW_LIVE_PUBLISH=1 (or --dry-run); the shipped engine has no "
+            "such switch and runs the cycle. The guard exists because a bare "
+            "`xpst run` posted to a real channel during this tranche's review. "
+            "The Rust refusal's sentence and its 'nothing was written' half are "
+            "pinned by `crates/xpst-cli/tests/live_guard.rs`."
+        ),
+    },
+    {
+        # …and the same refusal in text mode: the sentence, Rich-wrapped, on
+        # stdout, exit 1.
+        "name": "run_refused_live_publish_disabled_text",
+        "batch_clock": True,
+        "tty": True,
+        "allow_nonzero": True,
+        "argv": ["run"],
+        "seed": {
+            "config.yaml": RUN_ONE_DESTINATION_CONFIG,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"NO_COLOR": "1", "TERM": "dumb", "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "network_probe": True,
+        "normalize_clock": True,
+        "compare": "divergence",
+        "rust_exit_code": 1,
+        "why": (
+            "The same guard in text mode: the Rust CLI prints the refusal sentence "
+            "and exits 1 where the shipped engine reports `No new videos to post` "
+            "and exits 0."
+        ),
+    },
+    {
+        # The destination refusal still wins: a run with nothing connected is a
+        # diagnosis, not a publish, so the guard sits after it.
         "name": "run_refused_no_destinations",
         "argv": ["run", "--json"],
+        # The live-publish guard sits AFTER the destination refusal, so this row
+        # still records the shipped `NO_CONNECTED_ACCOUNTS` document: a run with
+        # nothing connected is a diagnosis, not a publish.
         "seed": {"config.yaml": NO_DESTINATIONS_CONFIG},
         "network_probe": True,
         "mask": ["network.detail"],
@@ -5409,7 +5494,10 @@ SCENARIOS = [
             "bin/ffmpeg": FFMPEG_STUB,
         },
         "executable": ["bin/ffmpeg"],
-        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "env": {
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
         "network_probe": True,
         "mask": ["network.detail"],
         "compare": "stdout",
@@ -5451,6 +5539,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -5482,6 +5571,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "NO_COLOR": "1",
             "TERM": "dumb",
         },
@@ -5515,6 +5605,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -5550,6 +5641,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
     },
@@ -5568,7 +5660,10 @@ SCENARIOS = [
             "bin/ffmpeg": FFMPEG_STUB,
         },
         "executable": ["bin/ffmpeg"],
-        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "env": {
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
         "network_probe": True,
         "pidfile_held": True,
         "normalize_clock": True,
@@ -5600,7 +5695,10 @@ SCENARIOS = [
             "bin/ffmpeg": FFMPEG_STUB,
         },
         "executable": ["bin/ffmpeg"],
-        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "env": {
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
         "network_probe": True,
         "pidfile_held": True,
         "normalize_clock": True,
@@ -5626,6 +5724,7 @@ SCENARIOS = [
         "name": "schedule_run_nothing_due",
         "argv": ["schedule", "run", "--json"],
         "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG, "schedule.json": "[]"},
+        "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
         "compare": "stdout",
     },
     {
@@ -5715,6 +5814,7 @@ SCENARIOS = [
         "name": "failures_retry_video_not_found",
         "argv": ["failures", "retry", "tiktok:999", "--platform", "youtube", "--json"],
         "seed": {"config.yaml": RUN_ONE_DESTINATION_CONFIG},
+        "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
         "compare": "stdout",
     },
     {
@@ -5725,6 +5825,7 @@ SCENARIOS = [
             "config.yaml": RUN_ONE_DESTINATION_CONFIG,
             "state.json": RETRY_STATE,
         },
+        "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
         "compare": "stdout",
     },
     {
@@ -5738,6 +5839,7 @@ SCENARIOS = [
             "state.json": RETRY_STATE,
             "downloads/tiktok_333.txt": "not a video",
         },
+        "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
         "compare": "stdout",
     },
     {
@@ -5760,6 +5862,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "compare": "stdout",
     },
@@ -5785,6 +5888,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -5805,7 +5909,10 @@ SCENARIOS = [
             "bin/ffmpeg": FFMPEG_STUB,
         },
         "executable": ["bin/ffmpeg"],
-        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "env": {
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
         "network_probe": True,
         "mask": ["network.detail"],
         "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
@@ -5842,6 +5949,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "NO_COLOR": "1",
             "TERM": "dumb",
         },
@@ -5869,6 +5977,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
         "files": ["schedule.json"],
@@ -5903,6 +6012,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
         "files": ["schedule.json", "state.json"],
@@ -5929,6 +6039,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "mask_file_keys": [
             "last_check",
@@ -5996,6 +6107,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -6020,6 +6132,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -6046,6 +6159,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -6073,6 +6187,7 @@ SCENARIOS = [
             "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "network_probe": True,
         "mask": ["network.detail"],
@@ -6100,6 +6215,7 @@ SCENARIOS = [
         "env": {
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
             "NO_COLOR": "1",
             "TERM": "dumb",
         },

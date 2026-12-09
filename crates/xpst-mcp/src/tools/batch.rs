@@ -63,6 +63,15 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let env = |name: &str| std::env::var(name).ok();
     let host = Host::new(&view, &config_dir, &env);
 
+    // The live-publish guard: `xpst_run` publishes on its own, so it is off by
+    // default like the CLI `run`. `dry_run: true` is always allowed. The
+    // refusal comes before the destination set and before the source, so a
+    // refused tool call fetches nothing and writes nothing.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if guard.refusal().is_some() {
+        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+    }
+
     // No destination means no run: refuse before fetching anything, with the
     // route resolver's own error (it names the connect command).
     let connected = xpst_core::preflight::connected_destinations(&host);
@@ -276,6 +285,13 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     let env = |name: &str| std::env::var(name).ok();
     let host = Host::new(&view, &config_dir, &env);
 
+    // The live-publish guard: `xpst_backfill` re-posts on its own, so it is off
+    // by default like the CLI `backfill`. `dry_run: true` is always allowed.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if guard.refusal().is_some() {
+        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+    }
+
     let targets: Vec<String> = match &platforms {
         Some(names) if !names.is_empty() => names.clone(),
         _ => xpst_core::preflight::connected_destinations(&host),
@@ -402,6 +418,14 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
     let view = ctx.config()?.clone();
     let config_dir = ctx.paths.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
+
+    // The live-publish guard: `xpst_failures_retry` re-posts on its own, so it
+    // is off by default like the CLI `failures retry`. `dry_run: true` is
+    // always allowed. The refusal comes before the target is resolved.
+    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    if guard.refusal().is_some() {
+        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+    }
 
     // The record as the shipped `StateManager.get_video` returns it: the RAW
     // `posted_videos[video_id]` document, so the plan's `failure` block is

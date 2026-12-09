@@ -204,6 +204,25 @@ pub const DEVIATIONS: &[&str] = &[
      no `platforms` key. Python raises `KeyError: 'platforms'` and exits 1 with no JSON; \
      the Rust reader reports the default platform table. Recorded as a divergence in \
      `crates/xpst-cli/tests/fixtures/local_surface.json`.",
+    "The batch commands (`run`, `watch`, `schedule run`, `backfill`, `failures retry` \
+     and the MCP `xpst_run` / `xpst_backfill` / `xpst_failures_retry`) refuse a LIVE \
+     publish unless `XPST_ALLOW_LIVE_PUBLISH=1` is set; `--dry-run` (and the MCP \
+     `dry_run: true`) is always allowed. The shipped engine has no such switch, so a \
+     bare `xpst run` publishes. The guard exists because a bare `xpst run` posted to a \
+     real channel during this tranche's review: the card's state-safety clause was \
+     unenforced by the tree, and a reviewer doing what the card's own DONE-WHEN list \
+     asks had no way to know. The refusal is a sentence naming the switch, exit 1, and \
+     it comes before the source fetch, the pidfile and the journal, so a refused run \
+     writes nothing. Pinned by `crates/xpst-cli/tests/live_guard.rs` (the real binary, \
+     eight cases) and by six `*_refused_live_publish_disabled` divergence rows.",
+    "The plan journal is a Rust-only side document: `publish_live_with` writes \
+     `plans/<plan-id>.json` (the durable lease record the pipeline resumes from) and the \
+     shipped engine writes no such file. The ids are `plan_<hex>` — the shipped \
+     `PlanService`'s own prefix and glob — so the two engines' plan stores are visible to \
+     each other, but the RECORD FORMAT is this engine's. A `watch` loop journals one \
+     record per cycle, so `watch` prunes the records that are finished (every destination \
+     settled, no lease in flight) and older than a day; the shipped engine has no \
+     collector. Pinned by `crates/xpst-pipeline/tests/prune.rs`.",
     "`schedule list` is read-only: Python's manager creates `<profile>/.schedule.lock`, \
      creates the profile directory and quarantines a corrupt store file. The listing is \
      identical either way.",
