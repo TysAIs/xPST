@@ -6202,6 +6202,40 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The gate's `metadata.resume_after` is the shipped
+        # `AntiBotProtection.next_posting_time().isoformat()` — a LOCAL datetime,
+        # so the sentence carries the machine's own offset. The Rust engine
+        # rendered it in UTC (`2026-12-09T15:00:00+00:00` where the shipped
+        # engine says `2026-12-09T08:00:00-07:00`), which no row could see
+        # because every batch row ran under the pinned `TZ=UTC`, where the two
+        # renderings are the same string. This row pins a real zone.
+        "name": "run_outside_the_window_names_the_local_resume",
+        # 2026-12-09T09:00Z = 02:00 America/Denver, OUTSIDE the window. The
+        # shared `WINDOW_CLOCK` is 03:00Z, which is 20:00 the previous evening in
+        # Denver — inside the window, so a row pinned to it never reaches the gate.
+        "window_clock": "1796806800000",
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "TZ": "America/Denver",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
         # The bidirectional cycle INSIDE the posting window: the record key is
         # the composite `tiktok:111`, and the post goes to the OTHER platform
         # (youtube) only. The round-2 engine keyed on the raw id and published
@@ -6512,7 +6546,10 @@ def env_for(scenario: dict, profile: Path) -> dict[str, str]:
     # Applied after the scenario's own `env` so a row cannot accidentally
     # override the pin it is compared under.
     if scenario.get("window_clock"):
-        env["XPST_NOW_MS"] = window_clock()
+        # A row may pin its own instant (a real zone needs one that is outside
+        # the window in THAT zone, not just under the harness's `TZ=UTC`).
+        pinned = scenario["window_clock"]
+        env["XPST_NOW_MS"] = pinned if isinstance(pinned, str) else window_clock()
     if scenario.get("batch_clock"):
         env["XPST_NOW_MS"] = batch_clock()
     return env
@@ -7452,7 +7489,8 @@ def run_scenario(scenario: dict, python: str) -> dict:
             # stays in the recorded bytes: with the clock pinned it is
             # deterministic, so the byte comparison covers the note itself
             # (including the paused shape) rather than masking it away.
-            record["window_clock"] = window_clock()
+            pinned = scenario["window_clock"]
+            record["window_clock"] = pinned if isinstance(pinned, str) else window_clock()
         return record
     if scenario["compare"] == "text":
         # The config-error path is Rich text on stdout plus a RichHandler block

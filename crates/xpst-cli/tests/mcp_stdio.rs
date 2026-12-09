@@ -56,7 +56,7 @@ const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 13;
+const EXPECTED_SCENARIOS: usize = 14;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -381,6 +381,24 @@ fn profile(name: &str, scenario: &Value) -> PathBuf {
             std::fs::create_dir_all(path.parent().expect("file parent")).expect("seed dir");
             std::fs::write(&path, "parity").expect("seed file");
         }
+    }
+    // A scenario that seeds `state.json` REPLACES the shared document, exactly
+    // as the capture script does: the shared `STATE` is written above (every
+    // scenario needs *a* state), so a scenario-specific one has to win. Without
+    // this the `batch_run_outside_the_window` row's two backfill records were
+    // silently replaced by the shared two and `xpst_backfill` selected nothing.
+    if let Some(state) = scenario
+        .get("seed")
+        .and_then(|seed| seed.get("state.json"))
+        .and_then(Value::as_str)
+    {
+        std::fs::write(
+            dir.join("state.json"),
+            state
+                .replace("<PROFILE>", &dir.display().to_string())
+                .replace("<DEAD_ENDPOINT>", DEAD_ENDPOINT),
+        )
+        .expect("seed scenario state");
     }
 
     // The knowledge workspace (`~/.xpst/knowledge/default`, since HOME is the
