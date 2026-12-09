@@ -148,12 +148,22 @@ def _isolate_config_dir_env(monkeypatch, tmp_path):
     assert ``~/.xpst`` paths) delenv or setenv explicitly, and tests that
     inject their own temp HOME keep working because the temp dir sits under
     their own tmp_path.
+
+    ``USERPROFILE`` is pinned to the same directory: on Windows ``~`` expands
+    from it (not ``HOME``), so a test that builds a config in code and lets
+    ``Path.expanduser`` resolve the shipped ``~/.xpst/...`` defaults would
+    otherwise create the runner's real profile — measured on windows-latest
+    (2026-12-09): ``~/.xpst/analytics.db`` and ``~/.xpst/credentials``.
     """
     monkeypatch.delenv("XPST_CONFIG_DIR", raising=False)
     # Sibling of tmp_path, not inside it: fixtures that assert "no leftover
     # files in tmp_path" must not see the isolation dir as leakage.
     isolated = tmp_path.parent / f"{tmp_path.name}.xpstcfg"
     isolated.mkdir(parents=True, exist_ok=True)
+    # `~` must resolve inside the sandbox on every platform: POSIX reads HOME,
+    # Windows reads USERPROFILE. Both point at the same throwaway directory.
+    monkeypatch.setenv("HOME", str(isolated))
+    monkeypatch.setenv("USERPROFILE", str(isolated))
     # Seed the default config so first-run code paths do not emit the
     # "Created default config" INFO line through the rich handler onto
     # stdout, which corrupts CliRunner JSON-output assertions. Mirrors the
