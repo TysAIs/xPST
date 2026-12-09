@@ -1484,6 +1484,33 @@ class XPSTConfig:
             setattr(holder, field_name, str(active_root / rel))
         return config
 
+    def _rebase_paths_onto(self, target_dir: Path) -> None:
+        """Rebase this config's shipped ``~/.xpst`` paths onto ``target_dir``.
+
+        The instance counterpart of :meth:`_rebase_credential_paths`, used by
+        :meth:`save`: a config built in code carries the shipped defaults, and
+        writing them verbatim into a sandboxed profile makes the next ``load()``
+        of that file resolve the operator's real paths. Only values still under
+        the default root move — a deliberate path is never touched.
+        """
+        default_root = Path(os.path.expanduser("~/.xpst"))
+        active_root = Path(os.path.expanduser(str(target_dir)))
+        if active_root == default_root:
+            return
+        for section, field_name in _REBASABLE_PATH_FIELDS:
+            holder = getattr(self, section, None)
+            if holder is None:
+                continue
+            raw = getattr(holder, field_name, None)
+            if not raw or not isinstance(raw, str):
+                continue
+            candidate = Path(os.path.expanduser(raw))
+            try:
+                rel = candidate.relative_to(default_root)
+            except ValueError:
+                continue
+            setattr(holder, field_name, str(active_root / rel))
+
     @classmethod
     def _fix_legacy_paths(cls, config: "XPSTConfig") -> "XPSTConfig":
         """Auto-replace stale .crosspstr path references with .xpst.
@@ -1821,8 +1848,17 @@ class XPSTConfig:
         if config_path is None:
             config_path = os.path.join(self.config_dir, "config.yaml")
 
-        config_path = Path(config_path)
-        config_path.parent.mkdir(parents=True, exist_ok=True)
+        target = Path(config_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        # A config built in code (`XPSTConfig()`) carries the shipped `~/.xpst`
+        # defaults, and `save()` writes them verbatim. Rebase them onto the
+        # directory this file is going into, so a sandboxed profile's saved
+        # config points at itself — otherwise the next `load()` of that file
+        # resolves the operator's real log file, download directory and
+        # credentials (the D3 defect family; measured 2026-12-08: a full pytest
+        # run appended ~1.2 MB to the real `~/.xpst/logs/xpst.log`).
+        self._rebase_paths_onto(target.parent)
 
         # Convert to dict
         from xpst.config_migration import ConfigMigration
@@ -2077,12 +2113,12 @@ class XPSTConfig:
             return
 
         try:
-            _atomic_write_text(config_path, payload)
+            _atomic_write_text(target, payload)
         except OSError as e:
             logger.error(
                 "Failed to save config to %s: %s. The previous file was left "
                 "unchanged; check free disk space and write permission on %s.",
-                config_path,
+                target,
                 e,
-                config_path.parent,
+                target.parent,
             )

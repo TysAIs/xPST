@@ -27,35 +27,35 @@ TIKTOK_HANDLE = "sample.clips"
 BIO_WEBSITE = "https://example.com"
 
 
-def test_default_bind_host_is_loopback():
+def test_default_bind_host_is_loopback(tmp_path):
     """start_dashboard must default to 127.0.0.1, not 0.0.0.0."""
     with patch("xpst.dashboard.server.uvicorn.run") as mock_run:
-        start_dashboard()
+        start_dashboard(config_dir=str(tmp_path))
 
     mock_run.assert_called_once()
     assert mock_run.call_args.kwargs["host"] == "127.0.0.1"
 
 
-def test_explicit_host_is_passed_through():
+def test_explicit_host_is_passed_through(tmp_path):
     """An explicit host argument reaches uvicorn.run unchanged."""
     with patch("xpst.dashboard.server.uvicorn.run") as mock_run:
-        start_dashboard(host="0.0.0.0")
+        start_dashboard(host="0.0.0.0", config_dir=str(tmp_path))
 
     assert mock_run.call_args.kwargs["host"] == "0.0.0.0"
 
 
-def test_loopback_bind_does_not_warn(caplog):
+def test_loopback_bind_does_not_warn(caplog, tmp_path):
     """The default loopback bind must not emit the exposure warning."""
     with patch("xpst.dashboard.server.uvicorn.run"), \
             caplog.at_level(logging.WARNING, logger="xpst.dashboard.server"):
-        start_dashboard()
+        start_dashboard(config_dir=str(tmp_path))
 
     assert not any(
         "non-loopback" in rec.getMessage() for rec in caplog.records
     )
 
 
-def test_non_loopback_without_auth_warns(caplog):
+def test_non_loopback_without_auth_warns(caplog, tmp_path):
     """A non-loopback bind with no credentials configured must warn."""
     with patch("xpst.dashboard.server.uvicorn.run"), \
             patch(
@@ -63,7 +63,7 @@ def test_non_loopback_without_auth_warns(caplog):
                 return_value=("", ""),
             ), \
             caplog.at_level(logging.WARNING, logger="xpst.dashboard.server"):
-        start_dashboard(host="0.0.0.0")
+        start_dashboard(host="0.0.0.0", config_dir=str(tmp_path))
 
     warnings = [
         rec.getMessage()
@@ -74,7 +74,7 @@ def test_non_loopback_without_auth_warns(caplog):
     assert any("0.0.0.0" in msg for msg in warnings)
 
 
-def test_non_loopback_with_auth_does_not_warn(caplog):
+def test_non_loopback_with_auth_does_not_warn(caplog, tmp_path):
     """A non-loopback bind with credentials configured must not warn."""
     with patch("xpst.dashboard.server.uvicorn.run"), \
             patch(
@@ -82,7 +82,7 @@ def test_non_loopback_with_auth_does_not_warn(caplog):
                 return_value=("admin", "$2b$hash"),
             ), \
             caplog.at_level(logging.WARNING, logger="xpst.dashboard.server"):
-        start_dashboard(host="0.0.0.0")
+        start_dashboard(host="0.0.0.0", config_dir=str(tmp_path))
 
     assert not any(
         "non-loopback" in rec.getMessage() for rec in caplog.records
