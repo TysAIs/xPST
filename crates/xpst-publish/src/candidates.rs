@@ -494,7 +494,12 @@ mod tests {
             .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .strftime("%Y-%m-%dT%H:%M:%S%:z")
             .to_string();
-        if zone.iana_name() != Some("UTC") {
+        // A zero-offset zone renders the same string either way, so the
+        // comparison only means something where the offset is not zero. (The
+        // runner's zone is `Etc/UTC`, whose IANA name is not the literal "UTC",
+        // so asking the NAME skipped the assertion on exactly the runner this
+        // test has to hold.)
+        if local.offset().seconds() != 0 {
             assert_ne!(resume, utc, "the resume instant was rendered in UTC");
         }
         assert_eq!(
