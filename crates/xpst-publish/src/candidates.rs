@@ -126,6 +126,146 @@ pub fn request_for(video: &VideoMetadata, media: &str, targets: &[String]) -> Po
     }
 }
 
+/// The anti-bot gate's answer for a batch candidate, when the window is closed.
+///
+/// The shipped `upload_to_platform` asks `AntiBotProtection.should_post_now()`
+/// before it encodes or uploads, and returns
+/// `UploadResult(success=False, error="Outside posting hours (8am-11pm),
+/// deferred", metadata={"deferred": True, "resume_after": <iso>})`. The batch
+/// commands reach it with `ignore_window=False`, so outside 08:00–23:00 local
+/// every destination of every candidate fails with that sentence — nothing is
+/// queued, and the batch verdict reads the row as a non-attempt (the shipped
+/// `attempted()` drops a `metadata.deferred` row), so `run`/`backfill` exit 0.
+///
+/// `None` means "the window is open, publish".
+#[must_use]
+pub fn batch_window_refusal(
+    env: &dyn Fn(&str) -> Option<String>,
+    targets: &[String],
+) -> Option<LiveOutcome> {
+    let now = crate::now(env);
+    let window = crate::window::PostingWindow::local(now);
+    if window.is_open() {
+        return None;
+    }
+    let resume = window.next_opening(&now.to_zoned_datetime(crate::window::local_zone()));
+    let resume_after = resume
+        .timestamp()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .strftime("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string();
+    let mut report = xpst_pipeline::pipeline::PlanReport::from_entries("window", Vec::new());
+    for platform in targets {
+        report.push_entry(xpst_pipeline::pipeline::DestinationReport::from_outcome(
+            platform.clone(),
+            xpst_pipeline::outcome::DestinationOutcome::Failed(
+                xpst_pipeline::outcome::FailedOutcome {
+                    class: xpst_pipeline::outcome::FailureClass::Retryable,
+                    code: String::new(),
+                    detail: BATCH_WINDOW_SENTENCE.to_owned(),
+                    attempts: 0,
+                    metadata: serde_json::json!({
+                        "deferred": true,
+                        "resume_after": resume_after,
+                    }),
+                    declared_retryable: false,
+                },
+            ),
+        ));
+    }
+    let states: Vec<Value> = targets
+        .iter()
+        .map(|platform| {
+            serde_json::json!({
+                "platform": platform,
+                "state": "failed",
+                "reason": BATCH_WINDOW_SENTENCE,
+                "is_failure": true,
+                "resume_after": resume_after,
+                "connect_command": Value::Null,
+            })
+        })
+        .collect();
+    Some(LiveOutcome::Published {
+        composition: Box::new(crate::compose::Composition::window_refusal(targets)),
+        report: Box::new(report),
+        states,
+        status: "failed".to_owned(),
+        video_id: String::new(),
+        caption: String::new(),
+        captions: std::collections::BTreeMap::new(),
+        rate_limits: Vec::new(),
+        cooldown_write_error: None,
+        now_ms: now.as_millisecond(),
+    })
+}
+
+/// The resume instant a window refusal carries, when it is one.
+///
+/// `schedule run`'s fire path is the one batch surface that REQUEUES on a
+/// deferral (the shipped `cli.py:6839` G11 branch: every row deferred → back to
+/// `pending` with the window's own resume instant, never `failed`), so it needs
+/// the instant the gate named.
+#[must_use]
+pub fn window_resume_after(outcome: &LiveOutcome) -> Option<jiff::Timestamp> {
+    let LiveOutcome::Published { report, .. } = outcome else {
+        return None;
+    };
+    report.entries().iter().find_map(|entry| {
+        let Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) =
+            entry.outcome.as_ref()
+        else {
+            return None;
+        };
+        failed
+            .metadata
+            .get("resume_after")
+            .and_then(Value::as_str)
+            .and_then(xpst_state::status::parse_instant)
+    })
+}
+
+/// The shipped `upload_to_platform` anti-bot sentence.
+pub const BATCH_WINDOW_SENTENCE: &str = "Outside posting hours (8am-11pm), deferred";
+
+/// Stamp a candidate's own identity onto a window refusal.
+///
+/// The shipped `CrossPostResult` carries the source's `video_id` and the
+/// caption, and `_result_to_dict` serves both — so a batch row for a refused
+/// candidate names the video it was about, not an empty string.
+#[must_use]
+pub fn with_candidate_identity(
+    outcome: &LiveOutcome,
+    video_id: &str,
+    caption: &str,
+) -> LiveOutcome {
+    match outcome {
+        LiveOutcome::Published {
+            composition,
+            report,
+            states,
+            status,
+            captions,
+            rate_limits,
+            cooldown_write_error,
+            now_ms,
+            ..
+        } => LiveOutcome::Published {
+            composition: composition.clone(),
+            report: report.clone(),
+            states: states.clone(),
+            status: status.clone(),
+            video_id: video_id.to_owned(),
+            caption: caption.to_owned(),
+            captions: captions.clone(),
+            rate_limits: rate_limits.clone(),
+            cooldown_write_error: cooldown_write_error.clone(),
+            now_ms: *now_ms,
+        },
+        other => other.clone(),
+    }
+}
+
 /// Drive a publish from a synchronous caller, on the caller's runtime or a fresh
 /// one.
 ///
@@ -206,6 +346,14 @@ pub fn publish_candidate(
 /// The adapter factory is the one `post` and `xpst_post` build
 /// (`build_live_adapter`), so a missing credential is still the uploader's own
 /// per-destination failure rather than a preflight refusal.
+///
+/// **The batch surfaces never defer.** The shipped `check_and_post`,
+/// `engine.backfill` and `execute_failure_retry` all reach `upload_to_platform`
+/// with `ignore_window=False`, so outside 08:00–23:00 the anti-bot gate answers
+/// `Outside posting hours (8am-11pm), deferred` as a FAILED row and nothing is
+/// queued. Only the manual surfaces (`post`, `xpst_post`) queue. A batch command
+/// that deferred wrote a `schedule.json` the shipped engine never writes and
+/// reported `video_id: null` with no destination rows.
 pub fn publish_request(context: &BatchContext<'_>, request: &PostRequest) -> LiveOutcome {
     let now = crate::now(context.env);
     let account = |platform: &str| {
@@ -230,6 +378,7 @@ pub fn publish_request(context: &BatchContext<'_>, request: &PostRequest) -> Liv
         owner: context.owner,
         shape: context.shape,
         adapters: &adapters,
+        defer_outside_window: false,
     };
     drive(context.runtime, || publish_live_with(&live, request))
 }

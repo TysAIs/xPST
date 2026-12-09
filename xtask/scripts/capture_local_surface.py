@@ -6088,6 +6088,120 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The anti-bot gate on the BATCH path. The shipped `check_and_post` →
+        # `_process_video` reaches `upload_to_platform` with
+        # `ignore_window=False`, so outside 08:00–23:00 local the gate answers
+        # `Outside posting hours (8am-11pm), deferred` as a FAILED row and
+        # NOTHING is queued. The Rust engine used to DEFER (queue a
+        # `schedule.json` entry, the manual surfaces' behaviour), report
+        # `video_id: null` with no destination rows, and exit 10.
+        #
+        # `window_clock` pins 03:00 UTC (outside the window under the pinned
+        # `TZ=UTC`), and the row records `schedule.json` so "nothing was queued"
+        # is an assertion rather than a claim.
+        "name": "run_outside_the_window_fails_the_gate",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_SCRIPTED_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The same gate on `backfill`: the shipped `engine.backfill` →
+        # `post_manual` also reaches `upload_to_platform` with
+        # `ignore_window=False`, so the candidate FAILS with the gate's sentence
+        # (the file-derived id and the record's caption still name it) and
+        # nothing is queued.
+        "name": "backfill_outside_the_window_fails_the_gate",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": BACKFILL_LIVE_STATE,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The same gate on `failures retry`: the shipped
+        # `execute_failure_retry` → `post_manual` reaches `upload_to_platform`
+        # with `ignore_window=False`, so the retry reports `attempted: true`,
+        # `posted: false`, `RETRY_FAILED` and the gate's own sentence — and
+        # nothing is queued. The Rust engine used to defer and then report
+        # `retry failed` with no sentence at all.
+        "name": "failures_retry_outside_the_window_fails_the_gate",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["failures", "retry", "tiktok:111", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+            "downloads/tiktok_111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # `schedule run` is the ONE batch surface that requeues on the gate: the
+        # shipped `cli.py:6839` G11 branch asks `metadata.deferred` on every row
+        # and puts the entry back to `pending` with the window's own resume
+        # instant — never `failed`. The Rust engine asked the outcome WORD, so
+        # the gate's row was marked `failed` and the entry was lost.
+        "name": "schedule_run_outside_the_window_requeues",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_LIVE,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
         # The bidirectional cycle INSIDE the posting window: the record key is
         # the composite `tiktok:111`, and the post goes to the OTHER platform
         # (youtube) only. The round-2 engine keyed on the raw id and published
@@ -7278,6 +7392,17 @@ def run_scenario(scenario: dict, python: str) -> dict:
                 "a row that records a state store must not silently drop it"
             )
         record["files"] = observed["files"]
+    if scenario.get("files_absent"):
+        # The negative assertion: a batch command that DEFERS writes a
+        # `schedule.json` the shipped engine never writes. The row records the
+        # absence so the replay asserts it too.
+        written = [name for name in scenario["files_absent"] if name in observed["files"]]
+        if written:
+            raise SystemExit(
+                f"scenario {scenario['name']}: {written} were written but the row pins "
+                "their absence"
+            )
+        record["files_absent"] = scenario["files_absent"]
     if scenario.get("files_present"):
         missing = [name for name, value in observed["present"].items() if value is None]
         if missing:

@@ -136,6 +136,7 @@ fn context<'a>(
         // empty so a destination the caller did not supply is the
         // `DESTINATION_NOT_IMPLEMENTED` refusal.
         adapters: &no_adapters,
+        defer_outside_window: true,
     }
 }
 

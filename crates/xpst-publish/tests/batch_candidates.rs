@@ -553,6 +553,7 @@ fn a_failed_text_post_records_no_dead_letter_and_still_writes_the_document() {
         owner: "batch-test",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let outcome = runtime.block_on(xpst_publish::live::publish_live_with(&context, &request));
     let LiveOutcome::Published { report, .. } = &outcome else {

@@ -111,9 +111,29 @@ pub struct LiveContext<'a> {
     /// credential store; a test builds it from a scripted transport.
     pub adapters:
         &'a dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>>,
+    /// Whether the posting window may QUEUE this post instead of publishing it.
+    ///
+    /// The shipped engine has two window behaviours, and they are not the same
+    /// document:
+    ///
+    /// * the **manual** surfaces (`post`, `xpst_post`) call
+    ///   `defer_manual_post_to_schedule` first, so outside 08:00–23:00 the post
+    ///   is queued and reported `deferred` (exit 0);
+    /// * the **batch** surfaces (`run`, `watch`, `backfill`, `failures retry`,
+    ///   `schedule run`) never defer — `check_and_post` → `_process_video`,
+    ///   `engine.backfill` and `execute_failure_retry` all reach
+    ///   `upload_to_platform` with `ignore_window=False`, so the anti-bot gate
+    ///   answers `Outside posting hours (8am-11pm), deferred` as a FAILED row
+    ///   (exit 10) and nothing is queued.
+    ///
+    /// A batch command that queued instead published a `schedule.json` the
+    /// shipped engine never writes, reported `video_id: null` with no
+    /// destination rows, and exited 10 for a different reason.
+    pub defer_outside_window: bool,
 }
 
 /// What a live run did.
+#[derive(Clone)]
 pub enum LiveOutcome {
     /// The posting window queued the post (or refused it on a paused deployment).
     Window(WindowVerdict),
@@ -388,6 +408,7 @@ where
         owner: context.owner,
         shape: context.shape,
         adapters: &adapters,
+        defer_outside_window: context.defer_outside_window,
     };
     publish_live_with(&context, request).await
 }
@@ -474,15 +495,22 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     }
 
     // ── 4. The posting window, as a side effect ────────────────────────────
-    let defer_context = DeferContext {
-        config_dir: context.config_dir,
-        env: context.env,
-        posting_paused_in_config: context.host.posting_paused(),
-        now: context.now.clone(),
-        now_ms: context.now_ms,
-    };
-    if let Some(verdict) = defer_manual_post(&defer_context, request, &route) {
-        return LiveOutcome::Window(verdict);
+    //
+    // Only the MANUAL surfaces defer. A batch command reaches the shipped
+    // `upload_to_platform` with `ignore_window=False`, so the anti-bot gate
+    // answers `Outside posting hours (8am-11pm), deferred` as a FAILED row and
+    // nothing is queued — see `LiveContext::defer_outside_window`.
+    if context.defer_outside_window {
+        let defer_context = DeferContext {
+            config_dir: context.config_dir,
+            env: context.env,
+            posting_paused_in_config: context.host.posting_paused(),
+            now: context.now.clone(),
+            now_ms: context.now_ms,
+        };
+        if let Some(verdict) = defer_manual_post(&defer_context, request, &route) {
+            return LiveOutcome::Window(verdict);
+        }
     }
 
     // ── 5. The pipeline's plan and confirm ─────────────────────────────────

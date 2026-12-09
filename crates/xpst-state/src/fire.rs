@@ -120,13 +120,17 @@ pub fn requeue(
                 object.insert("status".to_string(), json!("pending"));
                 object.remove("claimed_at");
                 if let Some(instant) = next_time {
-                    object.insert(
-                        "scheduled_time".to_string(),
-                        json!(instant
-                            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-                            .strftime("%Y-%m-%dT%H:%M:%S%.6f%:z")
-                            .to_string()),
-                    );
+                    // `to_utc(next_time).isoformat()`: Python omits the
+                    // fractional part when it is zero, so a window opening at
+                    // 15:00:00 renders `2026-12-09T15:00:00+00:00` — not
+                    // `…:00.000000+00:00`.
+                    let utc = instant.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+                    let stamp = if utc.subsec_nanosecond() / 1_000 == 0 {
+                        utc.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+                    } else {
+                        utc.strftime("%Y-%m-%dT%H:%M:%S%.6f%:z").to_string()
+                    };
+                    object.insert("scheduled_time".to_string(), json!(stamp));
                 }
                 object.insert(
                     "error".to_string(),
@@ -556,10 +560,9 @@ mod tests {
             .find(|entry| entry.get("id").and_then(Value::as_str) == Some("due"))
             .expect("the entry survives");
         assert_eq!(stored["status"], json!("pending"));
-        assert_eq!(
-            stored["scheduled_time"],
-            json!("2026-12-02T08:00:00.000000+00:00")
-        );
+        // `to_utc(next_time).isoformat()`: Python omits a zero fractional part,
+        // so a whole-second instant renders without `.000000`.
+        assert_eq!(stored["scheduled_time"], json!("2026-12-02T08:00:00+00:00"));
         assert_eq!(stored["error"], json!("deferred"));
         assert!(stored.get("claimed_at").is_none(), "the lease is released");
         std::fs::remove_dir_all(&dir).ok();

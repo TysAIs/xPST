@@ -218,6 +218,16 @@ pub fn run(
         }
 
         let request = request_for(entry, &route);
+        // The anti-bot gate: the shipped fire path reaches `upload_to_platform`
+        // with `ignore_window=False`, so outside 08:00–23:00 local every
+        // destination fails with `Outside posting hours (8am-11pm), deferred`
+        // and the entry is marked FAILED — nothing is queued and nothing is
+        // requeued. (The Rust engine used to defer, which is the manual
+        // surfaces' behaviour, and then requeued the entry.)
+        let window_refusal = xpst_publish::candidates::batch_window_refusal(
+            &env,
+            &request.platforms.clone().unwrap_or_default(),
+        );
         let account = |platform: &str| {
             let handle = view.python_text(platform, "username");
             if handle.trim().is_empty() {
@@ -241,12 +251,28 @@ pub fn run(
             owner: &owner,
             shape: xpst_publish::compose::PlanShape::CLI,
             adapters: &adapters,
+            // `schedule run` is a BATCH surface: the shipped fire path reaches
+            // `upload_to_platform` with `ignore_window=False`, so outside the
+            // window the anti-bot gate answers a FAILED row and the entry is
+            // marked failed — nothing is queued.
+            defer_outside_window: false,
         };
-        let outcome = runtime.block_on(publish_live_with(&context, &request));
+        let outcome = match &window_refusal {
+            Some(refusal) => refusal.clone(),
+            None => runtime.block_on(publish_live_with(&context, &request)),
+        };
         let code = xpst_publish::report::live_exit_code(&outcome);
 
         // G11 on the fire path: all-deferred is a requeue, not a failure.
-        if let Some(resume) = all_deferred_resume(&outcome) {
+        //
+        // The shipped `cli.py:6839` branch asks `metadata.deferred` on every
+        // row — the anti-bot gate's answer is `success=False,
+        // outcome="failed"` carrying that marker — and requeues the entry with
+        // the window's own resume instant. The Rust engine asked the outcome
+        // WORD, so the gate's row was marked `failed` instead.
+        if let Some(resume) = all_deferred_resume(&outcome)
+            .or_else(|| xpst_publish::candidates::window_resume_after(&outcome).map(Some))
+        {
             let _ = xpst_state::fire::requeue(
                 &config_dir,
                 &entry_id,

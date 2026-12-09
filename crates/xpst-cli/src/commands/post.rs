@@ -218,6 +218,8 @@ fn run_live(
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        // `post` is a MANUAL surface: outside 08:00–23:00 it queues the post.
+        defer_outside_window: true,
     };
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()

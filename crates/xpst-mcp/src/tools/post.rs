@@ -99,6 +99,9 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
         adapters: &adapters,
+        // `xpst_post` is a MANUAL surface: outside 08:00–23:00 it queues the
+        // post (`defer_manual_post_to_schedule`), exactly as the CLI `post` does.
+        defer_outside_window: true,
     };
 
     // The adapters are built on first use — after the window and after the plan —

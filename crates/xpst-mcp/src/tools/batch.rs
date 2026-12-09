@@ -145,13 +145,31 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
     };
+    // The anti-bot gate, asked once: the shipped `check_and_post` →
+    // `_process_video` reaches `upload_to_platform` with `ignore_window=False`,
+    // so outside 08:00–23:00 local every destination fails with `Outside
+    // posting hours (8am-11pm), deferred` and nothing is queued.
+    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
     for video in &new_videos {
         // The download is the source's own step (a yt-dlp listing carries no
         // media path); a download that fails is a per-candidate failure, so the
         // tool reports it instead of publishing the item URL.
-        batch_runs.push(xpst_publish::candidates::publish_candidate(
-            &batch, &service, video, &targets, &downloads,
-        ));
+        batch_runs.push(match &window_refusal {
+            Some(refusal) => xpst_publish::candidates::CandidateRun {
+                video_id: video.video_id.clone(),
+                caption: video.caption.clone(),
+                media_path: None,
+                download_error: None,
+                outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                    refusal,
+                    &video.video_id,
+                    &video.caption,
+                )),
+            },
+            None => xpst_publish::candidates::publish_candidate(
+                &batch, &service, video, &targets, &downloads,
+            ),
+        });
     }
 
     let results: Vec<Value> = batch_runs
@@ -327,9 +345,44 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
     };
+    // The anti-bot gate, asked once: the shipped `engine.backfill` →
+    // `post_manual` reaches `upload_to_platform` with `ignore_window=False`, so
+    // outside 08:00–23:00 local every destination fails with `Outside posting
+    // hours (8am-11pm), deferred` and nothing is queued.
+    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
+            continue;
+        }
+        if let Some(refusal) = &window_refusal {
+            let published_id = xpst_publish::live::video_id_for(
+                &PostRequest {
+                    media_paths: vec![video_path.display().to_string()],
+                    body: candidate.caption.clone(),
+                    content_type: Some("video".to_string()),
+                    platforms: Some(candidate.missing.clone()),
+                    all_connected: false,
+                    visibility: None,
+                    video_mode: None,
+                    caption_for: std::collections::BTreeMap::new(),
+                    now: false,
+                    record_id: None,
+                    source_platform: None,
+                },
+                "video",
+            );
+            batch_runs.push(xpst_publish::candidates::CandidateRun {
+                video_id: published_id.clone(),
+                caption: candidate.caption.clone(),
+                media_path: Some(video_path.display().to_string()),
+                download_error: None,
+                outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                    refusal,
+                    &published_id,
+                    &candidate.caption,
+                )),
+            });
             continue;
         }
         let request = PostRequest {
@@ -477,7 +530,13 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         // `post_manual` passes `source_platform="local"`.
         source_platform: None,
     };
-    let outcome = publish(&view, &config_dir, &env, &host, &request);
+    let outcome = match xpst_publish::candidates::batch_window_refusal(
+        &env,
+        std::slice::from_ref(&plan.platform),
+    ) {
+        Some(refusal) => refusal,
+        None => publish(&view, &config_dir, &env, &host, &request),
+    };
     let document = xpst_publish::report::live_mcp(&outcome);
     let row = document
         .get("results")
@@ -545,6 +604,11 @@ fn publish(
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
         adapters: &adapters,
+        // `xpst_failures_retry` is a BATCH surface: the shipped
+        // `execute_failure_retry` → `post_manual` reaches `upload_to_platform`
+        // with `ignore_window=False`, so outside the window the anti-bot gate
+        // answers a FAILED row and nothing is queued.
+        defer_outside_window: false,
     };
     let run = || {
         let runtime = tokio::runtime::Builder::new_current_thread()

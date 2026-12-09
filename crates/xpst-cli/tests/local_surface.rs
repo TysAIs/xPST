@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 315;
+const EXPECTED_SCENARIOS: usize = 319;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -1195,6 +1195,16 @@ fn mask_file_keys(text: &str, keys: &[String]) -> String {
 }
 
 fn assert_files_match(row: &Value, profile: &Profile, scenario: &str) {
+    // The negative half: a row that pins a file's ABSENCE (a batch command that
+    // must not queue a `schedule.json` the shipped engine never writes).
+    if let Some(absent) = row.get("files_absent").and_then(Value::as_array) {
+        for relative in absent.iter().filter_map(Value::as_str) {
+            assert!(
+                !profile.path().join(relative).exists(),
+                "scenario `{scenario}`: {relative} was written but the row pins its absence"
+            );
+        }
+    }
     let Some(expected) = row.get("files").and_then(Value::as_object) else {
         return;
     };

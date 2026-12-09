@@ -143,6 +143,11 @@ pub fn run(
 
     let mut results: Vec<Value> = Vec::new();
     let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    // The anti-bot gate, asked once: the shipped `engine.backfill` →
+    // `post_manual` reaches `upload_to_platform` with `ignore_window=False`, so
+    // outside 08:00–23:00 local every destination fails with `Outside posting
+    // hours (8am-11pm), deferred` and nothing is queued.
+    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
@@ -158,6 +163,43 @@ pub fn run(
                     ),
                 );
             }
+            continue;
+        }
+        if let Some(refusal) = &window_refusal {
+            // The shipped `engine.backfill` appends `post_manual`'s own
+            // `CrossPostResult`, whose `video_id` is the FILE-derived key
+            // (`<stem>-<content_hash[:8]>`) — not the record it was selected
+            // from — and whose caption is the record's.
+            let published_id = xpst_publish::live::video_id_for(
+                &PostRequest {
+                    media_paths: vec![video_path.display().to_string()],
+                    body: candidate.caption.clone(),
+                    content_type: Some("video".to_string()),
+                    platforms: Some(candidate.missing.clone()),
+                    all_connected: false,
+                    visibility: None,
+                    video_mode: None,
+                    caption_for: std::collections::BTreeMap::new(),
+                    now: false,
+                    record_id: None,
+                    source_platform: None,
+                },
+                "video",
+            );
+            let code = xpst_publish::report::live_exit_code(refusal);
+            results.push(xpst_publish::report::batch_cli(
+                &xpst_publish::candidates::with_candidate_identity(
+                    refusal,
+                    &published_id,
+                    &candidate.caption,
+                ),
+                code,
+            ));
+            outcomes.push(xpst_publish::candidates::with_candidate_identity(
+                refusal,
+                &published_id,
+                &candidate.caption,
+            ));
             continue;
         }
         let request = PostRequest {
@@ -203,6 +245,11 @@ pub fn run(
             owner: &owner,
             shape: xpst_publish::compose::PlanShape::CLI,
             adapters: &adapters,
+            // `backfill` is a BATCH surface: the shipped `engine.backfill` →
+            // `post_manual` reaches `upload_to_platform` with
+            // `ignore_window=False`, so outside the window the anti-bot gate
+            // answers a FAILED row and nothing is queued.
+            defer_outside_window: false,
         };
         let outcome = runtime.block_on(publish_live_with(&context, &request));
         let code = xpst_publish::report::live_exit_code(&outcome);
