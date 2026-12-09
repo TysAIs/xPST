@@ -420,11 +420,35 @@ pub fn download_failure(run: &CandidateRun) -> Option<Value> {
 mod tests {
     use super::*;
 
-    /// 2026-12-09T09:00Z — 02:00 in `America/Denver`, outside 08:00–23:00.
-    const OUTSIDE_MS: &str = "1796806800000";
+    /// An instant that is 02:00 in the PROCESS's own zone, so the window is
+    /// closed whatever zone the runner is in.
+    ///
+    /// A hardcoded epoch is a zone-dependent test: `2026-12-09T09:00Z` is 02:00
+    /// in `America/Denver` (closed) but 09:00 in `UTC` (open), which is how these
+    /// three tests went red on a UTC CI runner while passing locally.
+    fn outside_instant() -> String {
+        let zone = crate::window::local_zone();
+        let date = jiff::civil::date(2026, 12, 9);
+        let local = date
+            .at(2, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .expect("02:00 exists on 2026-12-09 in every zone this test runs in");
+        local.timestamp().as_millisecond().to_string()
+    }
 
-    fn env_at(instant: &'static str) -> impl Fn(&str) -> Option<String> {
-        move |name: &str| (name == "XPST_NOW_MS").then(|| instant.to_owned())
+    /// An instant that is 16:00 in the PROCESS's own zone (inside 08:00–23:00).
+    fn inside_instant() -> String {
+        let zone = crate::window::local_zone();
+        let date = jiff::civil::date(2026, 12, 9);
+        let local = date
+            .at(16, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .expect("16:00 exists on 2026-12-09 in every zone this test runs in");
+        local.timestamp().as_millisecond().to_string()
+    }
+
+    fn env_at(instant: String) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| (name == "XPST_NOW_MS").then(|| instant.clone())
     }
 
     /// The gate's `resume_after` is the shipped `next_posting_time().isoformat()`
@@ -434,14 +458,10 @@ mod tests {
     /// shipped engine says `2026-12-09T08:00:00-07:00`). No row could see it
     /// while every batch row ran under the pinned `TZ=UTC`, where the two
     /// renderings are the same string.
-    ///
-    /// The zone is read from the process's own `TZ` (the crate forbids `unsafe`,
-    /// so a test cannot set it): run under `TZ=America/Denver`, which is what the
-    /// `run_outside_the_window_names_the_local_resume` row pins.
     #[test]
     fn the_gate_names_the_resume_instant_in_the_machines_own_zone() {
         let zone = crate::window::local_zone();
-        let refusal = batch_window_refusal(&env_at(OUTSIDE_MS), &["youtube".to_owned()])
+        let refusal = batch_window_refusal(&env_at(outside_instant()), &["youtube".to_owned()])
             .expect("the window is closed at 02:00 local");
         let LiveOutcome::Published { report, .. } = &refusal else {
             panic!("a gate refusal is a published outcome carrying failed rows");
@@ -487,7 +507,7 @@ mod tests {
     /// drops the row and the batch verdict reads it as a non-attempt.
     #[test]
     fn a_gate_refusal_is_not_an_attempt() {
-        let refusal = batch_window_refusal(&env_at(OUTSIDE_MS), &["youtube".to_owned()])
+        let refusal = batch_window_refusal(&env_at(outside_instant()), &["youtube".to_owned()])
             .expect("the window is closed");
         let result = crate::batch::result_from_live("111", &refusal);
         assert_eq!(result.rows.len(), 1);
@@ -509,8 +529,7 @@ mod tests {
     /// Inside the window the gate says nothing at all.
     #[test]
     fn an_open_window_has_no_refusal() {
-        // 2026-12-09T23:00Z — 16:00 in `America/Denver`, inside 08:00–23:00.
-        let refusal = batch_window_refusal(&env_at("1796857200000"), &["youtube".to_owned()]);
+        let refusal = batch_window_refusal(&env_at(inside_instant()), &["youtube".to_owned()]);
         assert!(refusal.is_none());
     }
 }
