@@ -819,6 +819,19 @@ pub const PATH_FIELDS: &[&str] = &[
     "path",
 ];
 
+/// The credential fields `_rebase_credential_paths` moves onto an explicit
+/// config directory, as `(section, field)` under `accounts`.
+///
+/// Python's `_REBASABLE_PATH_FIELDS` also carries `monitoring.log_file`; that
+/// one is a top-level section field, so callers add it themselves.
+pub const REBASABLE_CREDENTIAL_FIELDS: &[(&str, &str)] = &[
+    ("youtube", "client_secrets"),
+    ("youtube", "token_file"),
+    ("x", "cookies_file"),
+    ("instagram", "session_file"),
+    ("tiktok", "cookies_file"),
+];
+
 /// Expand every [`PATH_FIELDS`] value in a projected config model.
 ///
 /// The captured model is the *default* profile, so its path fields read

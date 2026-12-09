@@ -29,6 +29,22 @@ def _client(tmp_path) -> TestClient:
     return TestClient(app)
 
 
+def _profile_config(tmp_path):
+    """The config the server would load for this profile.
+
+    A bare ``XPSTConfig()`` carries the shipped ``~/.xpst`` defaults, so the
+    background warm-up's token refresh would resolve the operator's REAL
+    profile. Loading the profile's own file keeps the refresh inside the
+    sandbox (see ``tests/test_live_profile_isolation.py``).
+    """
+    from xpst.config import XPSTConfig
+
+    path = tmp_path / "config.yaml"
+    if not path.exists():
+        XPSTConfig().save(str(path))
+    return XPSTConfig.load(str(path))
+
+
 @pytest.fixture(autouse=True)
 def _clear_cache(monkeypatch):
     monkeypatch.setenv("XPST_DISABLE_AUTH_WARM", "1")  # tests stay offline
@@ -123,9 +139,11 @@ def test_warm_cache_primes_the_answer(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XPST_AUTH_STATUS_TTL", "60")
     monkeypatch.delenv("XPST_DISABLE_AUTH_WARM", raising=False)
 
-    from xpst.config import XPSTConfig
-
-    config = XPSTConfig()
+    # The config the server would load for this profile. A bare `XPSTConfig()`
+    # carries the shipped `~/.xpst` defaults, so the background warm-up's token
+    # refresh would resolve the operator's REAL profile (see
+    # tests/test_live_profile_isolation.py).
+    config = _profile_config(tmp_path)
     api_module.warm_auth_status_cache(str(tmp_path), config)
 
     for _ in range(50):
@@ -146,9 +164,8 @@ def test_warm_cache_is_disabled_with_zero_ttl(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XPST_AUTH_STATUS_TTL", "0")
     monkeypatch.delenv("XPST_DISABLE_AUTH_WARM", raising=False)
 
-    from xpst.config import XPSTConfig
 
-    api_module.warm_auth_status_cache(str(tmp_path), XPSTConfig())
+    api_module.warm_auth_status_cache(str(tmp_path), _profile_config(tmp_path))
     time.sleep(0.1)
     assert not calls.get("probe"), "TTL=0 must not warm the cache"
 
@@ -180,10 +197,9 @@ def test_cold_probe_answers_immediately_with_a_pending_state(tmp_path, monkeypat
     monkeypatch.setenv("XPST_AUTH_STATUS_TTL", "60")
     monkeypatch.delenv("XPST_DISABLE_AUTH_WARM", raising=False)
 
-    from xpst.config import XPSTConfig
 
     # Simulate the startup warm-up already running.
-    api_module.warm_auth_status_cache(str(tmp_path), XPSTConfig())
+    api_module.warm_auth_status_cache(str(tmp_path), _profile_config(tmp_path))
 
     client = _client(tmp_path)
     started = time.monotonic()

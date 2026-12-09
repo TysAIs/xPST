@@ -504,11 +504,22 @@ class TestLaunchAgentLive:
         assert out.returncode == 0, out.stderr
         assert "OK" in out.stdout
 
-    def test_install_uninstall_live(self):
+    def test_install_uninstall_live(self, monkeypatch):
         """Full live cycle: install -> plutil lint -> launchctl finds it ->
-        uninstall -> plist gone and service gone."""
+        uninstall -> plist gone and service gone.
+
+        This is the one test that must touch the REAL home: it installs a real
+        LaunchAgent and removes it again. ``tests/conftest.py`` pins ``HOME``
+        (and ``USERPROFILE``) into a per-test sandbox so no test can write the
+        operator's profile, so the real home is restored here for the duration —
+        ``PLIST`` was captured at import, before any fixture ran.
+        """
         if self.PLIST.exists() or self._service_loaded():
             pytest.skip("com.xpst.schedule already in use on this machine")
+
+        real_home = str(self.PLIST.parents[2])
+        monkeypatch.setenv("HOME", real_home)
+        monkeypatch.setenv("USERPROFILE", real_home)
 
         from xpst.cli import _install_os_scheduler, _uninstall_os_scheduler
 

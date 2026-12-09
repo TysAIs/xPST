@@ -136,13 +136,14 @@ fn repair_local_setup(
         }
     }
 
+    // `XPSTConfig.load()` rebases a shipped `~/.xpst/downloads` onto the active
+    // profile, so a sandboxed `readiness --fix` creates the profile's own
+    // directory instead of the operator's real one.
     let download_dir = PathBuf::from(config_view::expand_path(
         &legacy_fixed(
-            view.document()
-                .get("video")
-                .and_then(|section| section.get("download_dir"))
-                .and_then(YamlValue::as_str)
-                .unwrap_or("~/.xpst/downloads"),
+            &view
+                .rebased_section_path("video", "download_dir", env)
+                .unwrap_or_else(|| "~/.xpst/downloads".to_string()),
         ),
         env,
     ));
