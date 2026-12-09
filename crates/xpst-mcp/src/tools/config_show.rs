@@ -73,11 +73,9 @@ pub fn run(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
 /// `_rebase_credential_paths`, for the fields this projection carries.
 ///
 /// The five credential fields live under `accounts.<platform>.<field>`; the
-/// log file is a top-level `monitoring.log_file`. Both are shipped `~/.xpst`
-/// defaults, so both belong to the profile when `XPST_CONFIG_DIR` selects one
-/// (Python's `_REBASABLE_PATH_FIELDS`). `video.download_dir` is deliberately
-/// left under `~` — it is a media cache, and the shipped save document pins it
-/// there.
+/// log file and the download directory are top-level section fields. All are
+/// shipped `~/.xpst` defaults, so all belong to the profile when
+/// `XPST_CONFIG_DIR` selects one (Python's `_REBASABLE_PATH_FIELDS`).
 fn rebase_profile_paths(projection: &mut Value, config_dir: &std::path::Path) {
     let Some(home) = std::env::var_os("HOME") else {
         return;
@@ -91,6 +89,7 @@ fn rebase_profile_paths(projection: &mut Value, config_dir: &std::path::Path) {
         .map(|(section, field)| (*section, *field, true))
         .collect();
     fields.push(("monitoring", "log_file", false));
+    fields.push(("video", "download_dir", false));
     for (section, field, nested) in fields {
         let path: &[&str] = if nested {
             &["accounts", section, field]
@@ -373,9 +372,12 @@ mod tests {
     /// config directory, and `monitoring.log_file` is the file
     /// `setup_logging()` opens — so a sandboxed run that read the un-rebased
     /// default would be told to write the operator's real log. Measured
-    /// 2026-12-08: a full pytest run appended ~1.2 MB to it.
+    /// 2026-12-08: a full pytest run appended ~1.2 MB to it. The download
+    /// directory is the same defect one step further out: `repair_local_setup`
+    /// creates it, so a sandboxed first run created the operator's real
+    /// `~/.xpst/downloads`.
     #[test]
-    fn a_profile_rebases_the_log_file_and_the_credentials() {
+    fn a_profile_rebases_the_log_file_the_download_dir_and_the_credentials() {
         let mut value = serde_json::json!({
             "accounts": {
                 "youtube": {"token_file": "~/.xpst/credentials/youtube_token.json"},
@@ -393,10 +395,9 @@ mod tests {
             value["accounts"]["youtube"]["token_file"],
             "/tmp/profile/credentials/youtube_token.json"
         );
+        assert_eq!(value["video"]["download_dir"], "/tmp/profile/downloads");
         // A deliberate path is never moved.
         assert_eq!(value["accounts"]["x"]["cookies_file"], "/srv/creds/x.json");
-        // The media cache stays under `~` (the shipped save document pins it).
-        assert_eq!(value["video"]["download_dir"], "~/.xpst/downloads");
     }
 
     /// No `XPST_CONFIG_DIR` profile means no rebase: the default install keeps

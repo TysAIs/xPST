@@ -8,27 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **A sandboxed profile now owns its log file, so the test suite stops appending to the
-  operator's real `~/.xpst/logs/xpst.log`.** `XPST_CONFIG_DIR` already moved
+- **A sandboxed profile now owns every shipped `~/.xpst` path, so the test suite stops
+  writing the operator's real profile.** `XPST_CONFIG_DIR` already moved
   `config.config_dir` and the per-platform credential paths, but `monitoring.log_file`
-  kept its shipped `~/.xpst/logs/xpst.log` default — and that is the path
-  `setup_logging()` opens, so `xpst post` / `xpst run` under a throwaway profile wrote
-  into the real home. Measured 2026-12-08 on merged `main`: a full pytest run grew the
-  operator's log by ~1.2 MB of test-fixture content in one second-burst, and four TikTok
-  modules alone added 122 bytes on a pristine `5eed7dd` worktree. `monitoring.log_file`
-  is now in `XPSTConfig._REBASABLE_PATH_FIELDS` (renamed from
-  `_REBASABLE_CREDENTIAL_FIELDS`), so an explicit profile rebases it exactly like a
-  credential; a deliberate `XPST_LOG_FILE` or config-file value is still never moved, and
-  `video.download_dir` stays under `~` (it is a media cache, and the shipped save
-  document pins it). The Rust engine follows: `config_save`/`config_view` rebase the log
-  file, and `xpst_config_show` now rebases the paths it projects, so an agent reading a
-  sandboxed profile is told the profile's log path rather than the operator's. A new
-  autouse fixture (`tests/conftest.py::live_profile_untouched`) snapshots the real
-  `~/.xpst` before every test and fails the test if anything under it changed or if a
-  `RotatingFileHandler` was opened on a path inside it; `tests/test_live_profile_isolation.py`
-  pins the source fix and the guard's own negative controls. Three dashboard tests that
-  handed `warm_auth_status_cache()` a bare `XPSTConfig()` (whose background token refresh
-  then wrote `token_refresh.json` into the real profile) now load the profile's own config.
+  and `video.download_dir` kept their shipped `~/.xpst/...` defaults — and those are the
+  paths `setup_logging()` opens and `repair_local_setup()` creates, so `xpst post` /
+  `xpst run` / `xpst readiness --fix` under a throwaway profile wrote into the real home.
+  Measured 2026-12-08 on merged `main`: a full pytest run grew the operator's log by
+  ~1.2 MB of test-fixture content in one second-burst, and four TikTok modules alone
+  added 122 bytes on a pristine `5eed7dd` worktree. Both fields are now in
+  `XPSTConfig._REBASABLE_PATH_FIELDS` (renamed from `_REBASABLE_CREDENTIAL_FIELDS`), so
+  an explicit profile rebases them exactly like a credential; a deliberate
+  `XPST_LOG_FILE` or config-file value is still never moved. The Rust engine follows:
+  `config_save`/`config_view` rebase both, `readiness --fix` creates the profile's own
+  download directory, and `xpst_config_show` rebases the paths it projects, so an agent
+  reading a sandboxed profile is told the profile's paths rather than the operator's.
+  Two more leaks the new guard found are fixed at their source: `PluginManager`'s
+  default directory now resolves through `get_config_dir()` (it created the real
+  `~/.xpst/plugins`), and three dashboard tests that handed `warm_auth_status_cache()`
+  a bare `XPSTConfig()` (whose background token refresh wrote `token_refresh.json` into
+  the real profile) now load the profile's own config. A new autouse fixture
+  (`tests/conftest.py::live_profile_untouched`) snapshots the real `~/.xpst` before every
+  test and fails the test if anything under it changed or if a `RotatingFileHandler` was
+  opened on a path inside it; `tests/test_live_profile_isolation.py` pins the source fix
+  and the guard's own negative controls.
 
 ### Added
 - **The unified publish job model, and the plan it belongs to.** `docs/PUBLISHING-PLATFORM-PLAN.md`

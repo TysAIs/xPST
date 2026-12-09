@@ -430,9 +430,10 @@ const SECTION_ENV_RULES: &[SectionEnvRule] = &[
 /// The paths `_rebase_credential_paths` moves onto the profile.
 ///
 /// The five credential fields live under `accounts.<platform>.<field>`; the
-/// log file is a top-level `monitoring.log_file`. Python's
-/// `_REBASABLE_PATH_FIELDS` carries all six, because a sandboxed run that kept
-/// the shipped log path appended to the operator's real `~/.xpst/logs/xpst.log`.
+/// log file and the download directory are top-level section fields. Python's
+/// `_REBASABLE_PATH_FIELDS` carries all seven, because a sandboxed run that
+/// kept the shipped paths appended to the operator's real
+/// `~/.xpst/logs/xpst.log` and created the real `~/.xpst/downloads`.
 const REBASABLE: &[(&str, &str)] = &[
     ("youtube", "client_secrets"),
     ("youtube", "token_file"),
@@ -440,6 +441,7 @@ const REBASABLE: &[(&str, &str)] = &[
     ("instagram", "session_file"),
     ("tiktok", "cookies_file"),
     ("monitoring", "log_file"),
+    ("video", "download_dir"),
 ];
 
 /// The credential fields `_fix_legacy_paths` rewrites (`.crosspstr` → `.xpst`).
@@ -462,6 +464,29 @@ const EXPANDED: &[(&str, &str)] = &[
     ("instagram", "session_file"),
     ("tiktok", "cookies_file"),
 ];
+
+/// Rebase one shipped `~/.xpst/...` path onto `active_root`.
+///
+/// `None` when the value is not under the default root — a path the user chose
+/// deliberately is never moved.
+fn rebase_path(raw: &str, default_root: &Path, active_root: &Path, home: &str) -> Option<String> {
+    let candidate = PathBuf::from(expand_home(raw, home));
+    let relative = candidate.strip_prefix(default_root).ok()?;
+    Some(active_root.join(relative).display().to_string())
+}
+
+/// A top-level section field from the captured Python model (`video` is not a
+/// section this view carries, but its shipped defaults are still the model's).
+fn model_section_text(section: &str, field: &str) -> Option<String> {
+    let document: serde_json::Value =
+        serde_json::from_str(xpst_config::PYTHON_CONFIG_MODEL).ok()?;
+    document
+        .get("model")?
+        .get(section)?
+        .get(field)?
+        .as_str()
+        .map(str::to_string)
+}
 
 /// A resolved config, limited to the fields the provider surface reads.
 ///
@@ -735,7 +760,8 @@ impl ConfigView {
         for (platform, field) in REBASABLE {
             // The credential fields are account fields; `monitoring.log_file`
             // is a top-level section field. Both are shipped `~/.xpst` paths.
-            let raw = if *platform == "monitoring" {
+            let section_field = *platform == "monitoring";
+            let raw = if section_field {
                 self.section_text(platform, field)
             } else {
                 self.text(platform, field)
@@ -743,17 +769,54 @@ impl ConfigView {
             let Some(raw) = raw.filter(|value| !value.is_empty()) else {
                 continue;
             };
-            let candidate = PathBuf::from(expand_home(&raw, &home));
-            let Ok(relative) = candidate.strip_prefix(&default_root) else {
+            let Some(rebased) = rebase_path(&raw, &default_root, &active_root, &home) else {
                 continue;
             };
-            let rebased = Value::String(active_root.join(relative).display().to_string());
-            if *platform == "monitoring" {
-                self.set_section(platform, &[field], rebased);
+            if section_field {
+                self.set_section(platform, &[field], Value::String(rebased));
             } else {
-                self.set(platform, field, rebased);
+                self.set(platform, field, Value::String(rebased));
             }
         }
+    }
+
+    /// A shipped `~/.xpst/...` path rebased onto this profile, for a section
+    /// the view does not carry (`video.download_dir`).
+    ///
+    /// `video` is not one of the sections this view carries — neither ported
+    /// command reads it — but `readiness --fix` creates the download directory,
+    /// so a sandboxed run that kept the shipped default created the operator's
+    /// real `~/.xpst/downloads`. The rule is the same one
+    /// `_rebase_credential_paths` applies; only the storage differs.
+    pub fn rebased_section_path(
+        &self,
+        section: &str,
+        field: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<String> {
+        let raw = self
+            .document
+            .get(section)
+            .and_then(|block| block.get(field))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| model_section_text(section, field))?;
+        if raw.is_empty() {
+            return None;
+        }
+        if env("XPST_CONFIG_DIR")
+            .filter(|value| !value.trim().is_empty())
+            .is_none()
+        {
+            return Some(raw);
+        }
+        let home = env("HOME").unwrap_or_default();
+        let default_root = PathBuf::from(expand_home("~/.xpst", &home));
+        let active_root = PathBuf::from(expand_home(&self.config_dir.to_string_lossy(), &home));
+        if active_root == default_root {
+            return Some(raw);
+        }
+        Some(rebase_path(&raw, &default_root, &active_root, &home).unwrap_or(raw))
     }
 
     /// `_expand_paths`: `~` and `$VARS` in the path fields.
@@ -1280,12 +1343,13 @@ mod tests {
         );
     }
 
-    /// The log file is the sixth rebased path, and it is a top-level section
-    /// field rather than an account field — the shape that made it easy to
-    /// miss. A sandboxed run that kept the shipped `~/.xpst/logs/xpst.log`
-    /// appended to the operator's real log (measured 2026-12-08).
+    /// The log file and the download directory are top-level section fields
+    /// rather than account fields — the shape that made them easy to miss. A
+    /// sandboxed run that kept the shipped `~/.xpst/logs/xpst.log` appended to
+    /// the operator's real log (measured 2026-12-08), and one that kept the
+    /// shipped `~/.xpst/downloads` created it.
     #[test]
-    fn a_profile_rebases_the_shipped_log_file() {
+    fn a_profile_rebases_the_shipped_log_file_and_download_dir() {
         let env = |name: &str| match name {
             "XPST_CONFIG_DIR" => Some("/tmp/profile".to_string()),
             "HOME" => Some("/home/someone".to_string()),
@@ -1296,6 +1360,13 @@ mod tests {
         assert_eq!(
             view.section_text("monitoring", "log_file").as_deref(),
             Some("/tmp/profile/logs/xpst.log")
+        );
+        // `video` is not a section this view carries, so the download dir is
+        // read through the same rule from the document/model instead.
+        assert_eq!(
+            view.rebased_section_path("video", "download_dir", &env)
+                .as_deref(),
+            Some("/tmp/profile/downloads")
         );
     }
 

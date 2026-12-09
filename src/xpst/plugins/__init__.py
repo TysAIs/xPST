@@ -43,8 +43,19 @@ logger = logging.getLogger(__name__)
 # Builtins that are restricted in sandboxed plugins
 _RESTRICTED_MODULES = frozenset({"os", "sys", "subprocess", "shutil", "signal", "ctypes"})
 
-# Default plugin directory
-DEFAULT_PLUGIN_DIR = Path("~/.xpst/plugins").expanduser()
+# Default plugin directory.
+#
+# Resolved through ``get_config_dir()`` rather than a literal ``~/.xpst`` so an
+# explicit ``XPST_CONFIG_DIR`` profile owns its plugins too: a sandboxed run
+# (installer, CI, a test) that scanned the real home would load the operator's
+# plugins — and ``discover()`` creates the directory, so it also wrote there.
+def _default_plugin_dir() -> Path:
+    from xpst.utils.platform import get_config_dir
+
+    return get_config_dir() / "plugins"
+
+
+DEFAULT_PLUGIN_DIR = _default_plugin_dir()
 
 
 class RestrictedPlugin:
@@ -115,7 +126,9 @@ class PluginManager:
                 ``no_deps=False`` does NOT enable auto-install (the default is
                 still off); only ``install_deps=True`` enables it.
         """
-        self.plugin_dir = Path(plugin_dir).expanduser() if plugin_dir else DEFAULT_PLUGIN_DIR
+        self.plugin_dir = (
+            Path(plugin_dir).expanduser() if plugin_dir else _default_plugin_dir()
+        )
         self._plugins: dict[str, dict[str, Any]] = {}
         self._loaded: bool = False
         self._watch_thread: threading.Thread | None = None

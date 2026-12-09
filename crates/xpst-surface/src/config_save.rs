@@ -1087,14 +1087,15 @@ fn rebase_credential_paths(document: &mut Value, config_dir: &Path, home: &Path)
         return;
     }
     // The credential fields live under `accounts.<section>.<field>`; the log
-    // file is a top-level `monitoring.log_file`. Both are shipped `~/.xpst`
-    // defaults, so both belong to the profile (Python's
+    // file and the download directory are top-level section fields. All are
+    // shipped `~/.xpst` defaults, so all belong to the profile (Python's
     // `_REBASABLE_PATH_FIELDS`).
     let mut fields: Vec<(&str, &str, bool)> = LEGACY_PATH_FIELDS
         .iter()
         .map(|(section, field)| (*section, *field, true))
         .collect();
     fields.push(("monitoring", "log_file", false));
+    fields.push(("video", "download_dir", false));
     for (section, field, nested) in fields {
         let path: &[&str] = if nested {
             &["accounts", section, field]

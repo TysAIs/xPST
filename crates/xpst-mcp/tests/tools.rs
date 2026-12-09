@@ -126,10 +126,17 @@ fn config_show_answers_the_model_defaults_when_the_profile_is_fresh() {
     assert_eq!(payload["accounts"]["threads"]["enabled"], json!(false));
     assert_eq!(payload["monitoring"]["log_level"], json!("INFO"));
     assert_eq!(payload["schedule"]["check_interval"], json!(900));
-    assert!(payload["video"]["download_dir"]
-        .as_str()
-        .unwrap_or_default()
-        .ends_with("/.xpst/downloads"));
+    // The profile owns the shipped `~/.xpst` paths: `XPSTConfig.load()` rebases
+    // them onto the active config directory, so a sandboxed profile is told its
+    // own log file and download directory rather than the operator's.
+    assert_eq!(
+        payload["monitoring"]["log_file"],
+        json!(format!("{}/logs/xpst.log", dir.display()))
+    );
+    assert_eq!(
+        payload["video"]["download_dir"],
+        json!(format!("{}/downloads", dir.display()))
+    );
 }
 
 #[test]

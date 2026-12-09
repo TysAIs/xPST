@@ -34,7 +34,6 @@ and the guard is then vacuous.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from live_profile_guard import LIVE_PROFILE, changes, snapshot
@@ -72,12 +71,12 @@ def test_a_deliberate_log_file_is_never_rebased(tmp_path, monkeypatch):
     assert config.monitoring.log_file == "/var/log/xpst/xpst.log"
 
 
-def test_the_download_dir_stays_under_home(tmp_path, monkeypatch):
-    """The rebase is for state, not for the media cache.
+def test_the_download_dir_moves_with_the_profile(tmp_path, monkeypatch):
+    """The download dir is a shipped ``~/.xpst`` default, so the profile owns it.
 
-    ``video.download_dir`` is pinned under ``~`` by the shipped save document
-    (``crates/xpst-surface/tests/config_save.rs``), so moving it here would
-    break Rust/Python byte parity for no isolation benefit.
+    ``repair_local_setup`` (``xpst readiness --fix``, the dashboard's onboarding
+    save) creates it, so a sandboxed first run used to create the operator's
+    real ``~/.xpst/downloads``.
     """
     from xpst.config import XPSTConfig
 
@@ -86,7 +85,22 @@ def test_the_download_dir_stays_under_home(tmp_path, monkeypatch):
 
     config = XPSTConfig.load(None)
 
-    assert Path(config.video.download_dir) == Path(os.path.expanduser("~/.xpst/downloads"))
+    assert Path(config.video.download_dir) == tmp_path / "downloads"
+
+
+def test_a_deliberate_download_dir_is_never_rebased(tmp_path, monkeypatch):
+    """A download dir the user chose is a choice, not a shipped default."""
+    from xpst.config import XPSTConfig
+
+    monkeypatch.setenv("XPST_CONFIG_DIR", str(tmp_path))
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(
+        "version: 4\nvideo:\n  download_dir: /srv/media/xpst\n", encoding="utf-8"
+    )
+
+    config = XPSTConfig.load(str(config_file))
+
+    assert config.video.download_dir == "/srv/media/xpst"
 
 
 def test_the_reproducing_cli_path_opens_no_live_log_handler(

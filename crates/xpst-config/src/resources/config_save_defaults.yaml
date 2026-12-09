@@ -81,7 +81,7 @@ accounts:
   local:
     path: ''
 video:
-  download_dir: <HOME>/.xpst/downloads
+  download_dir: <PROFILE>/downloads
   cleanup_after_post: false
   encoding:
     youtube:

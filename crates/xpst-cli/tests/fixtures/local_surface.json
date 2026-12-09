@@ -10884,7 +10884,6 @@
           "created <PROFILE>/downloads",
           "created <PROFILE>/logs",
           "created <PROFILE>/backups",
-          "created <PROFILE>/.xpst/downloads",
           "saved <PROFILE>/alt.yaml"
         ],
         "readiness": {

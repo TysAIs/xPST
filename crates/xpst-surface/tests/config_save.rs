@@ -339,7 +339,7 @@ fn a_non_numeric_override_fails_the_load_with_pythons_sentence() {
 }
 
 #[test]
-fn the_credentials_are_rebased_but_the_download_dir_is_not() {
+fn the_credentials_are_rebased() {
     let document = xpst_config::save_defaults(PROFILE, HOME).expect("defaults");
     assert_eq!(
         get(&document, &["accounts", "youtube", "token_file"]),
@@ -347,21 +347,19 @@ fn the_credentials_are_rebased_but_the_download_dir_is_not() {
             "{PROFILE}/credentials/youtube_token.json"
         )))
     );
-    assert_eq!(
-        get(&document, &["video", "download_dir"]),
-        Some(&Value::String(format!("{HOME}/.xpst/downloads")))
-    );
 }
 
-/// `monitoring.log_file` is state, not a media cache: a profile owns it.
+/// Every shipped `~/.xpst/...` path belongs to the profile.
 ///
-/// The shipped default is `~/.xpst/logs/xpst.log`, which `setup_logging()`
-/// opens — so a sandboxed run that kept it appended to the operator's real log
-/// (measured 2026-12-08: a full pytest run grew it by ~1.2 MB). Python's
-/// `_REBASABLE_PATH_FIELDS` carries it; this pins the Rust writer to the same
-/// answer, and pins `video.download_dir` as the deliberate exception.
+/// `monitoring.log_file` is the file `setup_logging()` opens, so a sandboxed
+/// run that kept the shipped default appended to the operator's real log
+/// (measured 2026-12-08: a full pytest run grew it by ~1.2 MB).
+/// `video.download_dir` is created by `repair_local_setup`, so a sandboxed
+/// first run created the operator's real `~/.xpst/downloads`. Python's
+/// `_REBASABLE_PATH_FIELDS` carries both; this pins the Rust writer to the
+/// same answer.
 #[test]
-fn the_log_file_is_rebased_but_the_download_dir_is_not() {
+fn the_log_file_and_the_download_dir_are_rebased() {
     let document = xpst_config::save_defaults(PROFILE, HOME).expect("defaults");
     assert_eq!(
         get(&document, &["monitoring", "log_file"]),
@@ -369,7 +367,7 @@ fn the_log_file_is_rebased_but_the_download_dir_is_not() {
     );
     assert_eq!(
         get(&document, &["video", "download_dir"]),
-        Some(&Value::String(format!("{HOME}/.xpst/downloads")))
+        Some(&Value::String(format!("{PROFILE}/downloads")))
     );
 }
 

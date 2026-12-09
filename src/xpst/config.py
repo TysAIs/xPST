@@ -228,9 +228,13 @@ def _tighten_config_permissions(path: Path) -> None:
 #: run grew that file by ~1.2 MB of test-fixture content, because the CLI's
 #: ``post``/``run`` commands pass ``config.monitoring.log_file`` straight to
 #: ``setup_logging()`` and a test that builds a config without overriding it
-#: resolved the literal ``~`` path. ``video.download_dir`` is deliberately NOT
-#: here: it is a media cache, not state, and the shipped save document keeps it
-#: under ``~`` (pinned by ``crates/xpst-surface/tests/config_save.rs``).
+#: resolved the literal ``~`` path.
+#:
+#: ``video.download_dir`` is here for the same reason again: ``repair_local_setup``
+#: (``xpst readiness --fix``, the dashboard's onboarding save) creates it, so a
+#: sandboxed profile's first run created the operator's real
+#: ``~/.xpst/downloads``. Every shipped ``~/.xpst/...`` default belongs to the
+#: profile; a value the user set deliberately is still never moved.
 _REBASABLE_PATH_FIELDS: tuple[tuple[str, str], ...] = (
     ("youtube", "client_secrets"),
     ("youtube", "token_file"),
@@ -238,6 +242,7 @@ _REBASABLE_PATH_FIELDS: tuple[tuple[str, str], ...] = (
     ("instagram", "session_file"),
     ("tiktok", "cookies_file"),
     ("monitoring", "log_file"),
+    ("video", "download_dir"),
 )
 
 
