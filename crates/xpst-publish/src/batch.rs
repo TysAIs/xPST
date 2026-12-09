@@ -205,6 +205,16 @@ pub fn post_exit_code(result: &BatchResult, requested: Option<&[String]>) -> i32
         .collect();
     // A requested destination with no result row was never attempted at all
     // (its uploader is not available) — that failed the caller too.
+    //
+    // `requested` is the caller's own list, and the shipped `post_exit_code`
+    // reads it as a SET: `requested_norm - {rows}`. A batch command passes the
+    // destinations it resolved, so a row the plan settled as
+    // `skipped_unconnected`/`unsupported_format` IS present and contributes no
+    // extra code — the row's own sentence already decided the family. Asking
+    // per row instead (`.any(...)`) added `EXIT_PLATFORM_UNAVAILABLE` for every
+    // such row, which turned a single `Outside posting hours (8am-11pm),
+    // deferred` failure into a two-code mix and exited 1 where the shipped
+    // engine exits 10.
     if let Some(requested) = requested {
         let present: Vec<String> = result
             .rows
@@ -285,6 +295,11 @@ pub fn batch_outcome(results: &[BatchResult]) -> Value {
     let exit_code = if outcomes.is_empty() || outcomes.contains(&EXIT_SUCCESS) {
         EXIT_SUCCESS
     } else {
+        // The shipped `batch_outcome` reads the failed codes as a SET
+        // (`failed_codes.pop()`), so two results that failed for the SAME
+        // family exit that family — not `EXIT_GENERAL`. Sorting and taking the
+        // first was a different rule: two `Outside posting hours … deferred`
+        // results (both exit 10) exited 1.
         let mut failed: Vec<i32> = outcomes
             .iter()
             .copied()
@@ -352,6 +367,23 @@ pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
             let document = crate::report::cli_platform_entry(&entry.platform, destination);
             let mut row = Row::from_entry(&entry.platform, &document);
             row.deferred = document.get("outcome").and_then(Value::as_str) == Some("deferred");
+            // The shipped `attempted()` reads `metadata.deferred`, not the
+            // outcome word: the anti-bot gate's row is `success=False,
+            // outcome="failed"` carrying `metadata={"deferred": True,
+            // "resume_after": …}`, and a batch whose only rows are that gate's
+            // answer is "nothing was attempted" (exit 0), not a failure. The
+            // CLI entry does not carry `metadata`, so the outcome itself is
+            // asked.
+            if let xpst_pipeline::outcome::DestinationOutcome::Failed(failed) = destination {
+                if failed
+                    .metadata
+                    .get("deferred")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    row.deferred = true;
+                }
+            }
             // The shipped `_process_video` records an idempotent `already_posted`
             // no-op as `UploadResult(success=True, metadata={"already_posted":
             // True})`, and `attempted()` reads that metadata marker — not the

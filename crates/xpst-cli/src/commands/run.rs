@@ -248,14 +248,34 @@ pub fn run(
     };
     let mut results: Vec<Value> = Vec::new();
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
+    // The anti-bot gate, asked once per cycle: the shipped `_process_video`
+    // reaches `upload_to_platform` with `ignore_window=False`, so outside
+    // 08:00–23:00 local every destination of every candidate fails with
+    // `Outside posting hours (8am-11pm), deferred` and NOTHING is queued. The
+    // Rust engine used to defer (queue a schedule entry) here, which is the
+    // manual surfaces' behaviour, not the batch one.
+    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
     for video in &new_videos {
         // The download is the source's own step: a yt-dlp listing carries no
         // media path, so publishing the item URL would fail every destination
         // with `REMOTE_MEDIA_UNSUPPORTED`. A download that fails is a
         // per-candidate failure, reported and counted — never a silent skip.
-        let run = xpst_publish::candidates::publish_candidate(
-            &batch, &service, video, &targets, &downloads,
-        );
+        let run = match &window_refusal {
+            Some(refusal) => xpst_publish::candidates::CandidateRun {
+                video_id: video.video_id.clone(),
+                caption: video.caption.clone(),
+                media_path: None,
+                download_error: None,
+                outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                    refusal,
+                    &video.video_id,
+                    &video.caption,
+                )),
+            },
+            None => xpst_publish::candidates::publish_candidate(
+                &batch, &service, video, &targets, &downloads,
+            ),
+        };
         if let Some(failure) = xpst_publish::candidates::download_failure(&run) {
             failures.push(failure);
         }

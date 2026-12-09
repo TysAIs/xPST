@@ -234,14 +234,33 @@ pub fn run(
 
             let state = xpst_state::status::effective_state(&config_dir);
             let new_videos = SourceService::filter_new(fetched, &state, &targets);
+            // The anti-bot gate, asked once per cycle: the shipped
+            // `Scheduler._run_check` → `check_and_post` → `_process_video`
+            // reaches `upload_to_platform` with `ignore_window=False`, so
+            // outside 08:00–23:00 local every destination fails with `Outside
+            // posting hours (8am-11pm), deferred` and nothing is queued.
+            let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
             for video in &new_videos {
                 // The loop publishes through the SAME composition root `run`
                 // uses: download the candidate, compose the request, call
                 // `publish_live_with`. A download failure is reported and the
                 // loop continues to the next candidate rather than dying.
-                let run = xpst_publish::candidates::publish_candidate(
-                    &batch, &service, video, &targets, &downloads,
-                );
+                let run = match &window_refusal {
+                    Some(refusal) => xpst_publish::candidates::CandidateRun {
+                        video_id: video.video_id.clone(),
+                        caption: video.caption.clone(),
+                        media_path: None,
+                        download_error: None,
+                        outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                            refusal,
+                            &video.video_id,
+                            &video.caption,
+                        )),
+                    },
+                    None => xpst_publish::candidates::publish_candidate(
+                        &batch, &service, video, &targets, &downloads,
+                    ),
+                };
                 if !quiet {
                     if let Some(error) = &run.download_error {
                         let _ = write_text(

@@ -221,6 +221,7 @@ async fn youtube_publishes_a_video_and_writes_the_state_row() {
         owner: "t6-youtube",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let mut request = video_request("youtube", &clip, "a clip");
     request.video_mode = Some("shorts".to_owned());
@@ -283,6 +284,7 @@ async fn youtube_429_defers_and_records_both_ledgers() {
         owner: "t6-youtube",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let mut request = video_request("youtube", &clip, "a clip");
     request.video_mode = Some("shorts".to_owned());
@@ -348,6 +350,7 @@ async fn youtube_lost_finalise_is_unconfirmed_and_reconcile_is_unknown() {
         owner: "t6-youtube",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let mut request = video_request("youtube", &clip, "a clip");
     request.video_mode = Some("shorts".to_owned());
@@ -428,6 +431,7 @@ async fn youtube_quota_refusal_is_permanent_and_never_retried() {
         owner: "t6-youtube",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let mut request = video_request("youtube", &clip, "a clip");
     request.video_mode = Some("shorts".to_owned());
@@ -468,6 +472,7 @@ async fn youtube_text_post_is_refused_without_a_network_call() {
         owner: "t6-youtube",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     // A text post to YouTube: the route plan refuses it before the adapter, and
     // the adapter's own second check would refuse it too.
@@ -529,6 +534,7 @@ fn x_context<'a>(
         owner: "t6-x",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters,
+        defer_outside_window: true,
     }
 }
 

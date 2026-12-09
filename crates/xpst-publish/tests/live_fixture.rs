@@ -417,6 +417,7 @@ fn serve(scenario: &Value, dir: &Path, root: &Path) -> (Value, i32, bool) {
         owner: "fixture-replay",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

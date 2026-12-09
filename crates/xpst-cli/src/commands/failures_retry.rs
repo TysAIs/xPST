@@ -114,7 +114,40 @@ pub fn run(
                 ),
             );
         }
-        execute(&view, &config_dir, &env, &plan)
+        // The anti-bot gate: the shipped `execute_failure_retry` → `post_manual`
+        // reaches `upload_to_platform` with `ignore_window=False`, so outside
+        // 08:00–23:00 local the retry FAILS with `Outside posting hours
+        // (8am-11pm), deferred` (`attempted: true`, `posted: false`,
+        // `RETRY_FAILED`) and nothing is queued. The Rust engine used to defer
+        // (queue a schedule entry) and then report `retry failed` with no
+        // sentence at all.
+        match xpst_publish::candidates::batch_window_refusal(
+            &env,
+            std::slice::from_ref(&plan.platform),
+        ) {
+            Some(refusal) => {
+                let document = xpst_publish::report::live_cli(
+                    &refusal,
+                    xpst_publish::report::live_exit_code(&refusal),
+                );
+                let sentence = document
+                    .get("platforms")
+                    .and_then(|platforms| platforms.get(&plan.platform))
+                    .and_then(|row| row.get("error"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(xpst_publish::candidates::BATCH_WINDOW_SENTENCE)
+                    .to_string();
+                plan.to_payload(
+                    false,
+                    true,
+                    false,
+                    None,
+                    Some(RETRY_FAILED),
+                    Some(&sentence),
+                )
+            }
+            None => execute(&view, &config_dir, &env, &plan),
+        }
     } else {
         plan.to_payload(false, false, false, None, None, None)
     };
@@ -214,6 +247,11 @@ fn execute(
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        // `failures retry` is a BATCH surface: the shipped
+        // `execute_failure_retry` → `post_manual` reaches `upload_to_platform`
+        // with `ignore_window=False`, so outside the window the anti-bot gate
+        // answers a FAILED row and nothing is queued.
+        defer_outside_window: false,
     };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

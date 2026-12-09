@@ -367,6 +367,7 @@ fn serve(scenario: &Value, dir: &Path) -> (Value, i32, bool) {
         owner: "provider-fixture",
         shape: xpst_publish::compose::PlanShape::CLI,
         adapters: &adapters,
+        defer_outside_window: true,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

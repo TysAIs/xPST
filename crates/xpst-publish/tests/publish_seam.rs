@@ -110,6 +110,7 @@ fn context<'a>(
         // the caller did not supply is the `DESTINATION_NOT_IMPLEMENTED`
         // refusal, exactly as before.
         adapters: &no_adapters,
+        defer_outside_window: true,
     }
 }
 
@@ -930,6 +931,7 @@ async fn a_missing_credential_is_one_failed_row_and_exit_three() {
     // `BLUESKY_NOT_CONFIGURED` failure.
     let ctx = LiveContext {
         adapters: &no_adapters,
+        defer_outside_window: true,
         ..ctx
     };
     let outcome = xpst_publish::live::publish_live_with(&ctx, &text_request("hello")).await;

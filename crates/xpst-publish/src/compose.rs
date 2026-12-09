@@ -206,6 +206,7 @@ pub struct ConfirmedSummary {
 }
 
 /// Everything the dry run computed, before either surface renders it.
+#[derive(Clone)]
 pub struct Composition {
     /// `detect_content_type(media, content_type)`.
     pub detected_content_type: String,
@@ -265,6 +266,63 @@ impl Unavailable {
 }
 
 impl Composition {
+    /// The composition a batch candidate carries when the posting window is
+    /// closed: no content verdict, no plan, and the destination set the caller
+    /// resolved.
+    ///
+    /// The shipped engine's `_process_video` never reaches the plan in that
+    /// case — `upload_to_platform` answers the anti-bot gate first — so the
+    /// document a batch command serves is the engine's `CrossPostResult`, not a
+    /// composition. This value exists so the outcome can still carry the
+    /// destination set (the batch rule reads the rows, not the plan).
+    #[must_use]
+    pub fn window_refusal(targets: &[String]) -> Self {
+        Self {
+            detected_content_type: "video".to_owned(),
+            resolution: preflight::TargetResolution {
+                targets: targets.to_vec(),
+                source: "explicit".to_owned(),
+                content_type: Some("video".to_owned()),
+                errors: Vec::new(),
+            },
+            content_request: ContentRequest {
+                content_type: None,
+                media: Vec::new(),
+                text: String::new(),
+                platforms: targets.to_vec(),
+                overrides: std::collections::BTreeMap::new(),
+                raw_content_type: None,
+            },
+            content_verdict: serde_json::json!({}),
+            refusal_blockers: Vec::new(),
+            route_plan: RoutePlan {
+                content_type: Some("video".to_owned()),
+                source: "explicit".to_owned(),
+                destinations: Vec::new(),
+                errors: Vec::new(),
+                request_blockers: Vec::new(),
+            },
+            plan: Ok(PostPlanResult {
+                platforms: Vec::new(),
+                request_blockers: Vec::new(),
+            }),
+            visibility_advisories: Vec::new(),
+            pipeline_plan: route_plan::RoutePlan {
+                content_type: None,
+                accepted: Vec::new(),
+                destinations: Vec::new(),
+                request_blockers: Vec::new(),
+            },
+            confirmed: Ok(ConfirmedSummary {
+                plan_id: "window".to_owned(),
+                intents: Vec::new(),
+                refused: Vec::new(),
+            }),
+            gate: Vec::new(),
+            unavailable: Vec::new(),
+        }
+    }
+
     /// The merged blocker list the CLI's dry run reports.
     ///
     /// `verdict["blockers"]` first, then every plan hard blocker whose message
