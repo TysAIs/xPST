@@ -607,6 +607,65 @@ BATCH_RUN_CALLS = [
     ("xpst_backfill", {"source": "tiktok", "max_count": 10}),
 ]
 
+#: The `batch_run_outside_the_window` scenario's calls: the same three batch
+#: tools, on a profile whose clock is pinned OUTSIDE the posting window and whose
+#: `TZ` is a real zone. The shipped engine answers the anti-bot gate as a FAILED
+#: row (`Outside posting hours (8am-11pm), deferred`, `metadata.resume_after` a
+#: LOCAL instant) and queues nothing; the batch verdict reads the row as a
+#: non-attempt, so `xpst_run`/`xpst_backfill` report `exit_code: 0` and the retry
+#: reports `RETRY_FAILED` carrying the gate's own sentence.
+#: The `batch_run_outside_the_window` scenario's state: the shared batch records
+#: plus one that carries a RECORDED failure on YouTube and a file beside it, so
+#: `xpst_failures_retry` resolves a target and the anti-bot gate is what answers.
+BATCH_RUN_OUTSIDE_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "ttclip": {
+                "source_url": "",
+                "source_platform": "tiktok",
+                "caption": "tt",
+                "posted_to": {},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+            },
+            "ttfail": {
+                "source_url": "",
+                "source_platform": "tiktok",
+                "caption": "failed once",
+                "posted_to": {},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+                "errors": {"youtube": {"error": "boom"}},
+            },
+        },
+        "health": {
+            "total_processed": 2,
+            "last_check": None,
+            "last_wake_check": None,
+            "platforms": {},
+            "sources": {},
+        },
+    },
+    indent=2,
+)
+
+BATCH_RUN_OUTSIDE_CALLS = [
+    ("xpst_run", {}),
+    ("xpst_backfill", {"platforms": ["youtube"], "source": "tiktok"}),
+    # The retry's target is a record the SHIPPED engine's own `xpst_run` wrote
+    # (the first call above), so the id is the raw source id and the file is the
+    # one the source downloaded — not a seeded record the run would have to
+    # invent. `tiktok:111` is not a key in this profile's state.
+    ("xpst_failures_retry", {"video_id": "111", "platform": "youtube"}),
+    # …and the same target with a file beside it, so the plan resolves and the
+    # gate is the thing that answers: `attempted: true`, `posted: false`,
+    # `RETRY_FAILED` carrying the gate's own sentence.
+    ("xpst_failures_retry", {"video_id": "ttfail", "platform": "youtube"}),
+]
+
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
 # `~/.xpst`, and `HOME` is the scratch profile — so the workspace is
 # `<profile>/.xpst/knowledge/default`. Seeding it here is what makes `kb_areas`
@@ -1188,6 +1247,13 @@ WINDOW_CLOCK_MS = "1796353200000"
 #: any hour rather than only outside CI's working day.
 BATCH_CLOCK_MS = "1796400000000"
 
+#: 2026-12-09T09:00Z — OUTSIDE the 8:00-23:00 posting window under
+#: `TZ=America/Denver` (02:00 local), for the `batch_run_outside_the_window` row.
+#:
+#: `WINDOW_CLOCK_MS` is 03:00 UTC, which is 20:00 the PREVIOUS evening in Denver
+#: — inside the window, so a row pinned to it would never reach the gate.
+OUTSIDE_WINDOW_CLOCK_MS = "1796806800000"
+
 
 SCENARIOS = [
     # `XPST_MEDIA_ROOTS` is a fixed media root so the `xpst_suggest_caption`
@@ -1446,6 +1512,46 @@ SCENARIOS = [
         "executable": ["bin/ffprobe", "bin/yt-dlp"],
     },
     {
+        # The anti-bot gate on the MCP batch surface, OUTSIDE the window and in a
+        # real zone. The shipped `check_and_post` → `_process_video` reaches
+        # `upload_to_platform` with `ignore_window=False`, so every destination
+        # fails with `Outside posting hours (8am-11pm), deferred` and nothing is
+        # queued; `metadata.resume_after` is `next_posting_time().isoformat()`, a
+        # LOCAL datetime (`2026-12-09T08:00:00-07:00`). The Rust engine rendered
+        # it in UTC and reported `exit_code: 10` for a batch the shipped engine
+        # exits 0 on. Every other batch row runs under `TZ=UTC` inside the
+        # window, where both defects are invisible.
+        "name": "batch_run_outside_the_window",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": OUTSIDE_WINDOW_CLOCK_MS,
+            "TZ": "America/Denver",
+        },
+        "seed": {
+            "config.yaml": BATCH_RUN_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+            "state.json": BATCH_RUN_OUTSIDE_STATE,
+            "downloads/ttclip.mp4": "x" * 64,
+            "downloads/ttfail.mp4": "x" * 64,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "calls": [
+            # The live run: the gate answers, nothing is queued, exit 0.
+            ("xpst_run", {}),
+            # The same gate on `backfill`, whose candidate is selected from state.
+            ("xpst_backfill", {"platforms": ["youtube"], "source": "tiktok"}),
+            # …and on the retry, which reports `attempted: true`, `posted: false`
+            # and `RETRY_FAILED` carrying the gate's own sentence.
+            ("xpst_failures_retry", {"video_id": "tiktok:111", "platform": "youtube"}),
+        ],
+    },
+    {
         "name": "auth_status_x_oauth1_and_self_hosted_pds",
         "env": {},
         "dead_endpoints": True,
@@ -1676,6 +1782,18 @@ def requests_for(scenario: str) -> list[dict]:
             )
     elif scenario == "batch_run":
         for index, (tool, arguments) in enumerate(BATCH_RUN_CALLS, start=720):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_outside_the_window":
+        for index, (tool, arguments) in enumerate(
+            BATCH_RUN_OUTSIDE_CALLS, start=760
+        ):
             steps.append(
                 {
                     "jsonrpc": "2.0",

@@ -148,15 +148,16 @@ pub fn batch_window_refusal(
     if window.is_open() {
         return None;
     }
+    // `AntiBotProtection.next_posting_time()` is a LOCAL datetime — the same
+    // clock `_get_local_time` reads — and `upload_to_platform` renders it with
+    // `datetime.isoformat()`, so the sentence carries the machine's own offset
+    // (`2026-12-09T08:00:00-07:00`), not UTC. Rendering it in UTC made the
+    // `metadata.resume_after` a different document from the shipped one.
     let resume = window.next_opening(&now.to_zoned_datetime(crate::window::local_zone()));
-    let resume_after = resume
-        .timestamp()
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-        .strftime("%Y-%m-%dT%H:%M:%S%:z")
-        .to_string();
+    let resume_after = resume.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
     let mut report = xpst_pipeline::pipeline::PlanReport::from_entries("window", Vec::new());
     for platform in targets {
-        report.push_entry(xpst_pipeline::pipeline::DestinationReport::from_outcome(
+        let entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
             platform.clone(),
             xpst_pipeline::outcome::DestinationOutcome::Failed(
                 xpst_pipeline::outcome::FailedOutcome {
@@ -171,7 +172,8 @@ pub fn batch_window_refusal(
                     declared_retryable: false,
                 },
             ),
-        ));
+        );
+        report.push_entry(entry);
     }
     let states: Vec<Value> = targets
         .iter()
@@ -412,4 +414,127 @@ pub fn download_failure(run: &CandidateRun) -> Option<Value> {
             "error": error,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An instant that is 02:00 in the PROCESS's own zone, so the window is
+    /// closed whatever zone the runner is in.
+    ///
+    /// A hardcoded epoch is a zone-dependent test: `2026-12-09T09:00Z` is 02:00
+    /// in `America/Denver` (closed) but 09:00 in `UTC` (open), which is how these
+    /// three tests went red on a UTC CI runner while passing locally.
+    fn outside_instant() -> String {
+        let zone = crate::window::local_zone();
+        let date = jiff::civil::date(2026, 12, 9);
+        let local = date
+            .at(2, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .expect("02:00 exists on 2026-12-09 in every zone this test runs in");
+        local.timestamp().as_millisecond().to_string()
+    }
+
+    /// An instant that is 16:00 in the PROCESS's own zone (inside 08:00–23:00).
+    fn inside_instant() -> String {
+        let zone = crate::window::local_zone();
+        let date = jiff::civil::date(2026, 12, 9);
+        let local = date
+            .at(16, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .expect("16:00 exists on 2026-12-09 in every zone this test runs in");
+        local.timestamp().as_millisecond().to_string()
+    }
+
+    fn env_at(instant: String) -> impl Fn(&str) -> Option<String> {
+        move |name: &str| (name == "XPST_NOW_MS").then(|| instant.clone())
+    }
+
+    /// The gate's `resume_after` is the shipped `next_posting_time().isoformat()`
+    /// — a LOCAL datetime, so the sentence carries the machine's own offset.
+    ///
+    /// The Rust engine rendered it in UTC (`2026-12-09T15:00:00+00:00` where the
+    /// shipped engine says `2026-12-09T08:00:00-07:00`). No row could see it
+    /// while every batch row ran under the pinned `TZ=UTC`, where the two
+    /// renderings are the same string.
+    #[test]
+    fn the_gate_names_the_resume_instant_in_the_machines_own_zone() {
+        let zone = crate::window::local_zone();
+        let refusal = batch_window_refusal(&env_at(outside_instant()), &["youtube".to_owned()])
+            .expect("the window is closed at 02:00 local");
+        let LiveOutcome::Published { report, .. } = &refusal else {
+            panic!("a gate refusal is a published outcome carrying failed rows");
+        };
+        let entry = report.entries().first().expect("one row per destination");
+        let Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) = &entry.outcome
+        else {
+            panic!("the gate's row is a failure");
+        };
+        let resume = failed
+            .metadata
+            .get("resume_after")
+            .and_then(Value::as_str)
+            .expect("the row carries the resume instant");
+        // The instant is the next 08:00 in the LOCAL zone, rendered with that
+        // zone's own offset — never a UTC rendering of the same instant.
+        let parsed: jiff::Timestamp = resume.parse().expect("an ISO instant");
+        let local = parsed.to_zoned_datetime(zone.clone());
+        assert_eq!(local.hour(), 8, "the resume instant is the window opening");
+        assert_eq!(local.minute(), 0);
+        assert!(
+            resume.ends_with(&local.strftime("%:z").to_string()),
+            "`{resume}` does not carry the local offset {}",
+            local.strftime("%:z")
+        );
+        // The defect this pins: the same instant rendered in UTC. Under a zone
+        // whose offset is not zero the two strings differ, which is exactly what
+        // the `TZ=UTC` batch rows could not see.
+        let utc = parsed
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .strftime("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string();
+        // A zero-offset zone renders the same string either way, so the
+        // comparison only means something where the offset is not zero. (The
+        // runner's zone is `Etc/UTC`, whose IANA name is not the literal "UTC",
+        // so asking the NAME skipped the assertion on exactly the runner this
+        // test has to hold.)
+        if local.offset().seconds() != 0 {
+            assert_ne!(resume, utc, "the resume instant was rendered in UTC");
+        }
+        assert_eq!(
+            failed.metadata.get("deferred").and_then(Value::as_bool),
+            Some(true)
+        );
+    }
+
+    /// The gate answers before any provider call, so the shipped `attempted()`
+    /// drops the row and the batch verdict reads it as a non-attempt.
+    #[test]
+    fn a_gate_refusal_is_not_an_attempt() {
+        let refusal = batch_window_refusal(&env_at(outside_instant()), &["youtube".to_owned()])
+            .expect("the window is closed");
+        let result = crate::batch::result_from_live("111", &refusal);
+        assert_eq!(result.rows.len(), 1);
+        assert!(
+            result.rows[0].deferred,
+            "the row carries the deferred marker"
+        );
+        assert!(
+            result.attempts().is_empty(),
+            "a deferred row is not an attempt (the shipped `attempted()`)"
+        );
+        assert_eq!(
+            crate::batch::post_exit_code(&result, None),
+            crate::batch::EXIT_SUCCESS,
+            "an all-deferred batch exits 0, as the shipped `run`/`backfill` do"
+        );
+    }
+
+    /// Inside the window the gate says nothing at all.
+    #[test]
+    fn an_open_window_has_no_refusal() {
+        let refusal = batch_window_refusal(&env_at(inside_instant()), &["youtube".to_owned()]);
+        assert!(refusal.is_none());
+    }
 }

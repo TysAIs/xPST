@@ -261,6 +261,11 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
 /// The shipped handler has two `json.dumps` calls: the dry-run branch uses
 /// `indent=2` and the batch branch uses the compact default. A single
 /// `Render` cannot describe both, so the registry asks this function.
+///
+/// The batch branch is `json.dumps(payload, default=str)` — no `indent` — so
+/// its body is the COMPACT document, exactly like `xpst_backfill`'s. Serving it
+/// pretty-printed made `xpst_run`'s wire body a different document from the
+/// shipped server's for the same payload.
 #[must_use]
 pub fn run_render(payload: &Value) -> crate::registry::Render {
     if payload.get("dry_run").and_then(Value::as_bool) == Some(true) {
