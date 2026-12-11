@@ -59,18 +59,22 @@ impl Pidfile {
                     return Err(format!(
                         "Another xPST instance is running (lock file: {})",
                         path.display()
-                    ))
+                    ));
                 }
             }
         }
 
         // We hold the lock: write our pid and start time over any stale content.
+        //
+        // The document is `json.dumps({"pid": …, "started_at":
+        // datetime.now().isoformat()})`: LOCAL wall clock, no offset, and
+        // `isoformat()` emits the fractional part only when the microsecond
+        // field is non-zero. `%.6f` would always emit six digits, which is a
+        // different string for the same instant.
         let metadata = format!(
             "{{\"pid\": {}, \"started_at\": \"{}\"}}",
             std::process::id(),
-            jiff::Timestamp::now()
-                .to_zoned_datetime(jiff::tz::TimeZone::system())
-                .strftime("%Y-%m-%dT%H:%M:%S%.6f")
+            local_isoformat_now()
         );
         {
             use std::io::{Seek, SeekFrom, Write};
@@ -96,13 +100,47 @@ impl Pidfile {
 
 impl Drop for Pidfile {
     fn drop(&mut self) {
-        // The lock is released when the descriptor closes; the file is removed
-        // only while we still hold it, so a concurrently-acquired pidfile is
-        // never clobbered.
+        // `PidfileLock.release()`: unlock, close, then remove the file **only
+        // if the recorded pid is still ours**. A concurrently-acquired pidfile
+        // (another process that took the lock between our unlock and our
+        // unlink) must never be clobbered — removing its file would let a third
+        // instance take a fresh inode while the second still holds the old one.
         if let Some(file) = self.file.take() {
             drop(file);
-            let _ = std::fs::remove_file(&self.path);
+            if recorded_pid(&self.path) == Some(std::process::id()) {
+                let _ = std::fs::remove_file(&self.path);
+            }
         }
+    }
+}
+
+/// The `pid` the lock file records, or `None` when it is absent/unparseable.
+///
+/// `PidfileLock.get_running_info()`: a missing file, an empty file and a
+/// document without a numeric `pid` all answer `None` (Python's `except
+/// (json.JSONDecodeError, OSError)` swallows the same three).
+fn recorded_pid(path: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(path).ok()?;
+    if text.is_empty() {
+        return None;
+    }
+    let document: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let pid = document.get("pid")?;
+    // `info.get("pid") == os.getpid()` compares the JSON value to an int, so a
+    // string `"1234"` is NOT a match even when it names us.
+    pid.as_u64().and_then(|value| u32::try_from(value).ok())
+}
+
+/// `datetime.now().isoformat()`: local wall clock, no offset, microseconds only
+/// when non-zero.
+fn local_isoformat_now() -> String {
+    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+    let micros = now.subsec_nanosecond() / 1_000;
+    let base = now.strftime("%Y-%m-%dT%H:%M:%S").to_string();
+    if micros == 0 {
+        base
+    } else {
+        format!("{base}.{micros:06}")
     }
 }
 
@@ -136,6 +174,94 @@ mod tests {
         std::fs::write(dir.join(PIDFILE_NAME), "{\"pid\": 999999}").expect("stale file");
         let guard = Pidfile::acquire(&dir).expect("a stale file is not a lock");
         drop(guard);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `acquire` writes `{"pid": <ours>, "started_at": <local isoformat>}` and
+    /// `release` removes the file — the shipped `PidfileLock` pair.
+    #[test]
+    fn acquire_writes_our_pid_and_release_removes_the_file() {
+        let dir = std::env::temp_dir().join(format!("xpst-pidfile-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(PIDFILE_NAME);
+        {
+            let guard = Pidfile::acquire(&dir).expect("acquire");
+            assert_eq!(guard.path(), path.as_path());
+            let text = std::fs::read_to_string(&path).expect("the lock file is written");
+            let document: serde_json::Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(
+                document["pid"].as_u64(),
+                Some(u64::from(std::process::id())),
+                "the file records our pid: {text}"
+            );
+            // `datetime.now().isoformat()`: `YYYY-MM-DDTHH:MM:SS[.ffffff]`, no
+            // offset. A `Z` or a `+00:00` here would be a different document.
+            let stamp = document["started_at"].as_str().expect("started_at");
+            assert!(
+                stamp.len() == 19 || stamp.len() == 26,
+                "isoformat() emits microseconds only when non-zero, got {stamp:?}"
+            );
+            assert!(
+                !stamp.contains('+') && !stamp.ends_with('Z'),
+                "isoformat() of a naive datetime carries no offset, got {stamp:?}"
+            );
+        }
+        assert!(
+            !path.exists(),
+            "release removes the lock file it owns: {}",
+            path.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `release()` removes the file only when the recorded pid is still ours.
+    ///
+    /// A second instance that took the lock between our unlock and our unlink
+    /// rewrites the file with its own pid; removing it would let a third
+    /// instance lock a fresh inode while the second still holds the old one.
+    #[test]
+    fn release_leaves_a_pidfile_that_names_another_process() {
+        let dir = std::env::temp_dir().join(format!("xpst-pidfile-foreign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(PIDFILE_NAME);
+        let guard = Pidfile::acquire(&dir).expect("acquire");
+        // Simulate the concurrent acquire: the file now names someone else.
+        std::fs::write(
+            &path,
+            "{\"pid\": 1, \"started_at\": \"2026-01-01T00:00:00\"}",
+        )
+        .expect("rewrite");
+        drop(guard);
+        assert!(
+            path.exists(),
+            "a pidfile naming another process must survive our release"
+        );
+        assert_eq!(recorded_pid(&path), Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A corrupt or empty pidfile is not a lock either — `get_running_info()`
+    /// swallows the parse error and answers `None`, so `release` removes it.
+    #[test]
+    fn a_corrupt_pidfile_is_recovered() {
+        let dir = std::env::temp_dir().join(format!("xpst-pidfile-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(PIDFILE_NAME);
+        for body in [
+            "",
+            "not json",
+            "{\"started_at\": \"x\"}",
+            "{\"pid\": \"1234\"}",
+        ] {
+            std::fs::write(&path, body).expect("seed");
+            assert_eq!(recorded_pid(&path), None, "body {body:?}");
+            let guard = Pidfile::acquire(&dir).expect("a corrupt file is not a lock");
+            drop(guard);
+            assert!(!path.exists(), "body {body:?} is removed on release");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

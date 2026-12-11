@@ -21,6 +21,17 @@
 //! **The guard is the same pidfile `run` takes**, held for the whole loop: a
 //! watch that overlapped a cron `run` would double-post.
 //!
+//! **The failure policy.** The shipped loop's `try:` wraps the whole cycle and
+//! its `except Exception` logs, prints `Error: <e>` and sleeps a flat **60 s**
+//! — the loop continues, and the retry does not wait the interval. A cycle that
+//! raises therefore costs a minute, not fifteen. `run_cycle` is that block and
+//! `FAILED_CYCLE_RETRY_S` is the delay.
+//!
+//! **Ctrl+C.** The shipped `time.sleep` is interrupted by the signal and the
+//! loop's `except KeyboardInterrupt` prints `Stopped by user` and breaks. A
+//! Rust `thread::sleep` is not interrupted, so the sleep waits on a SIGINT
+//! channel instead — otherwise Ctrl+C would sit out the whole interval.
+//!
 //! **Divergence, recorded in the ledger note:** the shipped loop prints Rich
 //! progress and sleeps in-process; this one prints plain lines and sleeps the
 //! same computed interval. `--json` is not a watch surface in either engine (the
@@ -38,7 +49,7 @@ use xpst_surface::preflight::Host;
 use crate::commands::config_view;
 use crate::commands::pidfile::Pidfile;
 use crate::commands::run::{download_dir, resolve_run_targets};
-use crate::{exit, flag, leaf_string, GlobalOptions};
+use crate::{GlobalOptions, exit, flag, leaf_string};
 
 /// The floor `get_jittered_interval` applies, in seconds.
 pub const MIN_JITTERED_INTERVAL_S: f64 = 60.0;
@@ -70,8 +81,12 @@ pub fn run(
     let quiet = global.quiet;
     let source = leaf_string(leaf, "opt:source").unwrap_or_else(|| "tiktok".to_string());
     let bidirectional = leaf.is_some_and(|m| flag(m, "opt:bidirectional")) || source == "all";
-    let interval =
-        leaf.and_then(|matches| crate::clickargs::leaf_integer(Some(matches), "opt:interval"));
+    // `check_interval = interval or config.schedule.check_interval`: Python's
+    // `or` is TRUTHINESS, so `--interval 0` falls back to the configured 900
+    // rather than sleeping zero seconds. `unwrap_or_else` would keep the 0.
+    let interval = leaf
+        .and_then(|matches| crate::clickargs::leaf_integer(Some(matches), "opt:interval"))
+        .filter(|seconds| *seconds != 0);
 
     let view = match config_view::resolve(global) {
         Ok(view) => view,
@@ -167,6 +182,13 @@ pub fn run(
             return exit::GENERAL;
         }
     };
+    // The interrupt channel: the shipped loop's `except KeyboardInterrupt`
+    // prints `Stopped by user` and breaks, and its `time.sleep` is interrupted
+    // by the signal rather than run to completion. A Rust `thread::sleep` is
+    // NOT interrupted by a signal, so the handler is installed here and the
+    // sleep waits on the channel instead — otherwise Ctrl+C would sit out the
+    // whole interval (15 minutes by default) before the loop noticed.
+    let interrupts = Interrupts::install();
     let owner = format!("xpst-cli:{}", std::process::id());
     let batch = xpst_publish::candidates::BatchContext {
         runtime: Some(&runtime),
@@ -176,179 +198,43 @@ pub fn run(
         host: &host,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
     loop {
-        // The catch-up question is asked at the CYCLE's clock, not the wall
-        // clock: `XPST_NOW_MS` pins it (the shipped `_needs_catch_up` reads
-        // `datetime.now()`, which the harness pins the same way), so a row can
-        // pin the threshold instead of drifting with the runner's hour.
-        let catch_up = needs_catch_up(&config_dir, check_interval, xpst_publish::now(&env));
-        let max_count = if catch_up { 20 } else { 5 };
-
-        // The shipped `watch` prints this BEFORE the cycle it describes
-        // (`console.print("[yellow]Mac was asleep. Running catch-up...[/yellow]")`
-        // then `scheduler._run_check(catch_up=True)`), and only in the
-        // unidirectional branch — the bidirectional branch never asks.
-        if catch_up && !bidirectional && !quiet {
-            let _ = write_text(out, "Mac was asleep. Running catch-up...\n");
-        }
-
-        if bidirectional {
-            // The shipped bidirectional branch calls
-            // `engine.check_and_post_bidirectional()` directly — a different
-            // cycle from the unidirectional one (posting window first, composite
-            // `source:video_id` keys, cross-post to the OTHER platforms only).
-            let now = xpst_publish::now(&env);
-            let state = xpst_state::status::effective_state(&config_dir);
-            let posts =
-                xpst_publish::bidirectional::check_all_sources(&service, &state, &targets, 5, now);
-            for post in &posts {
-                let run =
-                    xpst_publish::bidirectional::publish_post(&batch, &service, post, &downloads);
+        // The shipped loop's `try:` block wraps the WHOLE cycle — the catch-up
+        // question, the fetch, every publish, the two stamps and the sleep —
+        // and its `except Exception` logs, prints `Error: <e>` and sleeps a
+        // flat 60 s before the next iteration. So a cycle that raises does not
+        // end the loop and does not sleep the interval: it retries a minute
+        // later. `cycle` is that block; `None` means it raised.
+        let cycle = run_cycle(
+            &env,
+            &config_dir,
+            &service,
+            &batch,
+            &downloads,
+            &targets,
+            &connected,
+            &source,
+            bidirectional,
+            check_interval,
+            quiet,
+            out,
+        );
+        let sleep_s = match cycle {
+            Ok(sleep_s) => sleep_s,
+            Err(error) => {
+                // `except Exception as e: logger.error(f"Error in watch loop:
+                // {e}"); console.print(f"[red]Error:[/red] {e}");
+                // _time.sleep(60)` — the loop CONTINUES, a minute later, and
+                // the interval is not used for the retry.
                 if !quiet {
-                    if let Some(error) = &run.download_error {
-                        let _ = write_text(
-                            out,
-                            &format!("  {}: download failed: {error}\n", run.video_id),
-                        );
-                    } else if let Some(outcome) = &run.outcome {
-                        let code = xpst_publish::report::live_exit_code(outcome);
-                        let document = xpst_publish::report::batch_cli(outcome, code);
-                        let _ = write_text(out, &render_result(&document));
-                    }
+                    let _ = write_text(out, &format!("Error: {error}\n"));
                 }
+                FAILED_CYCLE_RETRY_S
             }
-        } else {
-            let mut fetched = Vec::new();
-            match service.fetch(&source, max_count) {
-                FetchOutcome::Fetched(videos) => fetched.extend(videos),
-                FetchOutcome::Failed { source, error } => {
-                    if !quiet {
-                        let _ =
-                            write_text(out, &format!("Error: {source} source failed: {error}\n"));
-                    }
-                }
-                FetchOutcome::Unconfigured { source, reason } => {
-                    if !quiet {
-                        let _ = write_text(out, &format!("{source}: {reason}\n"));
-                    }
-                }
-            }
-
-            let state = xpst_state::status::effective_state(&config_dir);
-            let new_videos = SourceService::filter_new(fetched, &state, &targets);
-            for video in &new_videos {
-                // The anti-bot gate, asked PER CANDIDATE with the destinations
-                // that are still missing: the shipped `Scheduler._run_check` →
-                // `check_and_post` → `_process_video` settles
-                // `state.is_video_posted` per destination BEFORE it builds an
-                // uploader (`engine.py:726`), so an already-live destination is
-                // an `already_posted` no-op (`published`) and never reaches the
-                // gate. Asking it with an EMPTY already-posted set stamped the
-                // gate's deferral onto a destination the shipped engine reports
-                // as `OK` — B44's defect, fixed for `run`/`xpst_run` and left
-                // here.
-                let already_posted = already_posted_for(&state, &video.video_id, &targets);
-                // **`watch` has no content refusal either.** The shipped
-                // `_process_video` hands every destination to
-                // `upload_to_platform`, which asks the gate FIRST and only then
-                // encodes — so a text-only destination gets the gate's deferral
-                // outside the window and the encoder's own
-                // `Encoding failed: Unknown platform: <p>` inside it.
-                let unsupported: Vec<String> = Vec::new();
-                let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
-                    &env,
-                    &targets,
-                    &connected,
-                    &already_posted,
-                    &unsupported,
-                );
-                let window_refusal = window_refusal.map(|refusal| {
-                    if xpst_publish::window::PostingWindow::local(xpst_publish::now(&env)).is_open()
-                    {
-                        xpst_publish::candidates::with_encoding_failures(
-                            refusal,
-                            &targets,
-                            &connected,
-                            &already_posted,
-                        )
-                    } else {
-                        refusal
-                    }
-                });
-                // The loop publishes through the SAME composition root `run`
-                // uses: download the candidate, compose the request, call
-                // `publish_live_with`. A download failure is reported and the
-                // loop continues to the next candidate rather than dying.
-                let run = match &window_refusal {
-                    Some(refusal) => xpst_publish::candidates::CandidateRun {
-                        video_id: video.video_id.clone(),
-                        caption: video.caption.clone(),
-                        media_path: None,
-                        download_error: None,
-                        outcome: Some(xpst_publish::candidates::with_candidate_identity(
-                            refusal,
-                            &video.video_id,
-                            &video.caption,
-                        )),
-                    },
-                    None => {
-                        let run = xpst_publish::candidates::publish_candidate(
-                            &batch, &service, video, &targets, &downloads,
-                        );
-                        match run.outcome {
-                            Some(outcome) => xpst_publish::candidates::CandidateRun {
-                                outcome: Some(xpst_publish::candidates::with_encoding_failures(
-                                    outcome,
-                                    &targets,
-                                    &connected,
-                                    &already_posted,
-                                )),
-                                ..run
-                            },
-                            None => run,
-                        }
-                    }
-                };
-                if !quiet {
-                    if let Some(error) = &run.download_error {
-                        let _ = write_text(
-                            out,
-                            &format!("  {}: download failed: {error}\n", video.video_id),
-                        );
-                    } else if let Some(outcome) = &run.outcome {
-                        let code = xpst_publish::report::live_exit_code(outcome);
-                        let document = xpst_publish::report::batch_cli(outcome, code);
-                        let _ = write_text(out, &render_result(&document));
-                    }
-                }
-            }
-        }
-
-        // `update_last_check_time` + `save`: the shipped `Scheduler._run_check`
-        // stamps the cycle's clock after `check_and_post` returns, so a cycle
-        // that failed every upload still records that it ran. `xpst status`
-        // renders it as `last_check`.
-        if let Ok(mut manager) = xpst_state::StateManager::open(&config_dir) {
-            let _ = manager.update_last_check_time();
-        }
-
-        // `update_last_wake_check` + `save`: the catch-up heuristic's clock.
-        let _ = record_wake_check(&config_dir);
-
-        // The journal is one record per cycle, so a loop that runs for months
-        // would grow `plans/` without limit (~8,600 files a month at a 5-minute
-        // interval). Prune the records that are finished and older than a day:
-        // a plan whose every destination settled is not resumable, and a day is
-        // long enough that a retry inside the window still finds its record.
-        let _ = xpst_pipeline::journal::PlanJournal::open(&config_dir)
-            .prune(xpst_publish::now(&env).as_millisecond(), PLAN_RETENTION_MS);
-
-        let sleep_s = if bidirectional {
-            jittered_interval(check_interval as f64, uniform_sample())
-        } else {
-            check_interval as f64
         };
+
         if !quiet {
             // The shipped `console.print(f"[dim]Next check in {jittered:.0f}s...[/dim]")`
             // follows the cycle's own output, which ends with a blank line
@@ -356,7 +242,280 @@ pub fn run(
             // Rust CLI prints the same blank line so the two streams agree.
             let _ = write_text(out, &format!("\nNext check in {sleep_s:.0}s...\n"));
         }
-        std::thread::sleep(std::time::Duration::from_secs_f64(sleep_s.max(1.0)));
+        // `time.sleep(jittered)`, interrupted by Ctrl+C: the shipped loop's
+        // `except KeyboardInterrupt` prints `Stopped by user` and breaks.
+        if interrupts.wait(sleep_s) {
+            if !quiet {
+                let _ = write_text(out, "\nStopped by user\n");
+            }
+            break;
+        }
+    }
+    exit::SUCCESS
+}
+
+/// The flat retry delay after a failed cycle (`_time.sleep(60)`).
+pub const FAILED_CYCLE_RETRY_S: f64 = 60.0;
+
+/// One iteration of the shipped loop's `try:` block.
+///
+/// `Ok(interval)` is the interval to sleep before the next iteration;
+/// `Err(sentence)` is the exception the shipped `except Exception` would have
+/// caught, and the caller retries after [`FAILED_CYCLE_RETRY_S`]. Everything
+/// the shipped `try:` covers lives here, so the failure boundary is the same
+/// one Python has: a fetch that throws, a publish that throws, a state write
+/// that throws — all of them end the iteration, not the loop.
+#[allow(clippy::too_many_arguments)]
+fn run_cycle(
+    env: &dyn Fn(&str) -> Option<String>,
+    config_dir: &std::path::Path,
+    service: &SourceService,
+    batch: &xpst_publish::candidates::BatchContext<'_>,
+    downloads: &std::path::Path,
+    targets: &[String],
+    connected: &[String],
+    source: &str,
+    bidirectional: bool,
+    check_interval: i64,
+    quiet: bool,
+    out: &mut dyn Write,
+) -> Result<f64, String> {
+    // The catch-up question is asked at the CYCLE's clock, not the wall
+    // clock: `XPST_NOW_MS` pins it (the shipped `_needs_catch_up` reads
+    // `datetime.now()`, which the harness pins the same way), so a row can
+    // pin the threshold instead of drifting with the runner's hour.
+    let catch_up = needs_catch_up(config_dir, check_interval, xpst_publish::now(env));
+    let max_count = if catch_up { 20 } else { 5 };
+
+    // The shipped `watch` prints this BEFORE the cycle it describes
+    // (`console.print("[yellow]Mac was asleep. Running catch-up...[/yellow]")`
+    // then `scheduler._run_check(catch_up=True)`), and only in the
+    // unidirectional branch — the bidirectional branch never asks.
+    if catch_up && !bidirectional && !quiet {
+        let _ = write_text(out, "Mac was asleep. Running catch-up...\n");
+    }
+
+    if bidirectional {
+        // The shipped bidirectional branch calls
+        // `engine.check_and_post_bidirectional()` directly — a different
+        // cycle from the unidirectional one (posting window first, composite
+        // `source:video_id` keys, cross-post to the OTHER platforms only).
+        let now = xpst_publish::now(env);
+        let state = xpst_state::status::effective_state(config_dir);
+        let posts =
+            xpst_publish::bidirectional::check_all_sources(service, &state, targets, 5, now);
+        for post in &posts {
+            let run = xpst_publish::bidirectional::publish_post(batch, service, post, downloads);
+            if !quiet {
+                if let Some(error) = &run.download_error {
+                    let _ = write_text(
+                        out,
+                        &format!("  {}: download failed: {error}\n", run.video_id),
+                    );
+                } else if let Some(outcome) = &run.outcome {
+                    let code = xpst_publish::report::live_exit_code(outcome);
+                    let document = xpst_publish::report::batch_cli(outcome, code);
+                    let _ = write_text(out, &render_result(&document));
+                }
+            }
+        }
+    } else {
+        let mut fetched = Vec::new();
+        match service.fetch(source, max_count) {
+            FetchOutcome::Fetched(videos) => fetched.extend(videos),
+            FetchOutcome::Failed { source, error } => {
+                if !quiet {
+                    let _ = write_text(out, &format!("Error: {source} source failed: {error}\n"));
+                }
+            }
+            FetchOutcome::Unconfigured { source, reason } => {
+                if !quiet {
+                    let _ = write_text(out, &format!("{source}: {reason}\n"));
+                }
+            }
+        }
+
+        let state = xpst_state::status::effective_state(config_dir);
+        let new_videos = SourceService::filter_new(fetched, &state, targets);
+        for video in &new_videos {
+            // The anti-bot gate, asked PER CANDIDATE with the destinations
+            // that are still missing: the shipped `Scheduler._run_check` →
+            // `check_and_post` → `_process_video` settles
+            // `state.is_video_posted` per destination BEFORE it builds an
+            // uploader (`engine.py:726`), so an already-live destination is
+            // an `already_posted` no-op (`published`) and never reaches the
+            // gate. Asking it with an EMPTY already-posted set stamped the
+            // gate's deferral onto a destination the shipped engine reports
+            // as `OK` — B44's defect, fixed for `run`/`xpst_run` and left
+            // here.
+            let already_posted = already_posted_for(&state, &video.video_id, targets);
+            // **`watch` has no content refusal either.** The shipped
+            // `_process_video` hands every destination to
+            // `upload_to_platform`, which asks the gate FIRST and only then
+            // encodes — so a text-only destination gets the gate's deferral
+            // outside the window and the encoder's own
+            // `Encoding failed: Unknown platform: <p>` inside it.
+            let unsupported: Vec<String> = Vec::new();
+            let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+                env,
+                targets,
+                connected,
+                &already_posted,
+                &unsupported,
+            );
+            let window_refusal = window_refusal.map(|refusal| {
+                if xpst_publish::window::PostingWindow::local(xpst_publish::now(env)).is_open() {
+                    xpst_publish::candidates::with_encoding_failures(
+                        refusal,
+                        targets,
+                        connected,
+                        &already_posted,
+                    )
+                } else {
+                    refusal
+                }
+            });
+            // The loop publishes through the SAME composition root `run`
+            // uses: download the candidate, compose the request, call
+            // `publish_live_with`. A download failure is reported and the
+            // loop continues to the next candidate rather than dying.
+            let run = match &window_refusal {
+                Some(refusal) => xpst_publish::candidates::CandidateRun {
+                    video_id: video.video_id.clone(),
+                    caption: video.caption.clone(),
+                    media_path: None,
+                    download_error: None,
+                    outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                        refusal,
+                        &video.video_id,
+                        &video.caption,
+                    )),
+                },
+                None => {
+                    let run = xpst_publish::candidates::publish_candidate(
+                        batch, service, video, targets, downloads,
+                    );
+                    match run.outcome {
+                        Some(outcome) => xpst_publish::candidates::CandidateRun {
+                            outcome: Some(xpst_publish::candidates::with_encoding_failures(
+                                outcome,
+                                targets,
+                                connected,
+                                &already_posted,
+                            )),
+                            ..run
+                        },
+                        None => run,
+                    }
+                }
+            };
+            if !quiet {
+                if let Some(error) = &run.download_error {
+                    let _ = write_text(
+                        out,
+                        &format!("  {}: download failed: {error}\n", video.video_id),
+                    );
+                } else if let Some(outcome) = &run.outcome {
+                    let code = xpst_publish::report::live_exit_code(outcome);
+                    let document = xpst_publish::report::batch_cli(outcome, code);
+                    let _ = write_text(out, &render_result(&document));
+                }
+            }
+        }
+    }
+
+    // `update_last_check_time` + `save`: the shipped `Scheduler._run_check`
+    // stamps the cycle's clock after `check_and_post` returns, so a cycle
+    // that failed every upload still records that it ran. `xpst status`
+    // renders it as `last_check`. A write that fails IS an exception in the
+    // shipped `try:` block, so it fails the cycle (and the loop retries).
+    xpst_state::StateManager::open(config_dir)
+        .and_then(|mut manager| manager.update_last_check_time())
+        .map_err(|error| error.to_string())?;
+
+    // `update_last_wake_check` + `save`: the catch-up heuristic's clock.
+    record_wake_check(config_dir).map_err(|error| error.to_string())?;
+
+    // The journal is one record per cycle, so a loop that runs for months
+    // would grow `plans/` without limit (~8,600 files a month at a 5-minute
+    // interval). Prune the records that are finished and older than a day:
+    // a plan whose every destination settled is not resumable, and a day is
+    // long enough that a retry inside the window still finds its record.
+    // (The shipped engine has no journal; a prune failure is not a cycle
+    // failure, so it stays best-effort.)
+    let _ = xpst_pipeline::journal::PlanJournal::open(config_dir)
+        .prune(xpst_publish::now(env).as_millisecond(), PLAN_RETENTION_MS);
+
+    Ok(if bidirectional {
+        jittered_interval(check_interval as f64, uniform_sample())
+    } else {
+        check_interval as f64
+    })
+}
+
+/// The SIGINT channel the loop's sleep waits on.
+///
+/// The shipped `watch` sleeps with `time.sleep`, which a `KeyboardInterrupt`
+/// interrupts; the loop's `except KeyboardInterrupt` then prints
+/// `Stopped by user` and breaks. A Rust `thread::sleep` is not interrupted, so
+/// the handler is installed once and the sleep waits on a channel with a
+/// timeout — the same "wake early on Ctrl+C" behaviour.
+struct Interrupts {
+    #[cfg(unix)]
+    receiver: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Interrupts {
+    fn install() -> Self {
+        #[cfg(unix)]
+        {
+            use std::sync::mpsc;
+            let (sender, receiver) = mpsc::channel::<()>();
+            // `tokio::signal` needs a runtime; this one is tiny and lives for
+            // the process, so the handler outlives every cycle.
+            let installed = std::thread::Builder::new()
+                .name("xpst-watch-signals".to_string())
+                .spawn(move || {
+                    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    runtime.block_on(async move {
+                        let Ok(mut interrupt) = tokio::signal::unix::signal(
+                            tokio::signal::unix::SignalKind::interrupt(),
+                        ) else {
+                            return;
+                        };
+                        while interrupt.recv().await.is_some() {
+                            if sender.send(()).is_err() {
+                                return;
+                            }
+                        }
+                    });
+                });
+            Self {
+                receiver: installed.ok().map(|_| receiver),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    /// Sleep `seconds`, returning `true` when an interrupt arrived first.
+    fn wait(&self, seconds: f64) -> bool {
+        #[cfg(unix)]
+        {
+            if let Some(receiver) = &self.receiver {
+                let budget = std::time::Duration::from_secs_f64(seconds.max(0.0));
+                return receiver.recv_timeout(budget).is_ok();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(1.0)));
+        false
     }
 }
 
