@@ -165,11 +165,16 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
             .filter(|platform| !missing.contains(platform))
             .cloned()
             .collect();
-        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+        // The destinations `_content_refusal` settles before `upload_to_platform`
+        // (`engine.py:143`): a destination that cannot publish video is refused
+        // with its own sentence and never reaches the anti-bot gate.
+        let unsupported = xpst_publish::candidates::unsupported_video_destinations(&targets);
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
             &env,
             &targets,
             &connected,
             &already_posted,
+            &unsupported,
         );
         batch_runs.push(match &window_refusal {
             Some(refusal) => {
@@ -388,11 +393,12 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
         if !video_path.exists() {
             continue;
         }
-        if let Some(refusal) = xpst_publish::candidates::batch_window_refusal_for(
+        if let Some(refusal) = xpst_publish::candidates::batch_window_refusal_with(
             &env,
             &candidate.missing,
             &connected,
             &[],
+            &xpst_publish::candidates::unsupported_video_destinations(&candidate.missing),
         ) {
             // `post_manual` ends with `self.state.save()`, so a candidate the
             // gate refused still materialises `state.json` with the facts it
@@ -573,9 +579,14 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         // `post_manual` passes `source_platform="local"`.
         source_platform: None,
     };
-    let outcome = match xpst_publish::candidates::batch_window_refusal(
+    let outcome = match xpst_publish::candidates::batch_window_refusal_with(
         &env,
         std::slice::from_ref(&plan.platform),
+        &xpst_core::preflight::connected_destinations(&host),
+        &[],
+        &xpst_publish::candidates::unsupported_video_destinations(std::slice::from_ref(
+            &plan.platform,
+        )),
     ) {
         Some(refusal) => {
             // The shipped `execute_failure_retry` calls `post_manual`, whose last
@@ -667,9 +678,43 @@ fn publish(
             .expect("a current-thread runtime");
         runtime.block_on(publish_live_with(&context, request))
     };
-    match tokio::runtime::Handle::try_current() {
+    let outcome = match tokio::runtime::Handle::try_current() {
         Ok(_) => tokio::task::block_in_place(run),
         Err(_) => run(),
+    };
+    // `merge_plan_destinations`: a destination the plan refused on its own
+    // merits (`_content_refusal`) is a row in the shipped document, and the
+    // pipeline only reports the destinations it attempted. Without this the
+    // `xpst_failures_retry` / `xpst_post` document dropped a format refusal the
+    // shipped engine records.
+    match outcome {
+        LiveOutcome::Published {
+            composition,
+            mut report,
+            states,
+            status,
+            video_id,
+            caption,
+            captions,
+            rate_limits,
+            cooldown_write_error,
+            now_ms,
+        } => {
+            xpst_publish::candidates::merge_plan_destinations(&mut report, &composition);
+            LiveOutcome::Published {
+                composition,
+                report,
+                states,
+                status,
+                video_id,
+                caption,
+                captions,
+                rate_limits,
+                cooldown_write_error,
+                now_ms,
+            }
+        }
+        other => other,
     }
 }
 

@@ -76,8 +76,8 @@ pub fn run(
 
     let targets = match resolve_run_targets(&view, &config_dir, &env) {
         Ok(targets) => targets,
-        Err(reason) => {
-            return refuse_no_destinations(out, err, json_mode, quiet, &reason);
+        Err((code, reason)) => {
+            return refuse_no_destinations(out, err, json_mode, quiet, &code, &reason);
         }
     };
 
@@ -273,11 +273,16 @@ pub fn run(
             .filter(|platform| !missing.contains(platform))
             .cloned()
             .collect();
-        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+        // The destinations `_content_refusal` settles before `upload_to_platform`
+        // (`engine.py:143`): a destination that cannot publish this format is
+        // refused with its own sentence and never reaches the anti-bot gate.
+        let unsupported = xpst_publish::candidates::unsupported_video_destinations(&targets);
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
             &env,
             &targets,
             &connected,
             &already_posted,
+            &unsupported,
         );
         let run = match &window_refusal {
             Some(refusal) => xpst_publish::candidates::CandidateRun {
@@ -457,7 +462,9 @@ fn run_bidirectional(
 
     let targets = match resolve_run_targets(view, config_dir, env) {
         Ok(targets) => targets,
-        Err(reason) => return refuse_no_destinations(out, err, json_mode, quiet, &reason),
+        Err((code, reason)) => {
+            return refuse_no_destinations(out, err, json_mode, quiet, &code, &reason)
+        }
     };
     let state = xpst_state::status::effective_state(config_dir);
     let posts = xpst_publish::bidirectional::check_all_sources(service, &state, &targets, 5, now);
@@ -613,7 +620,7 @@ pub fn resolve_run_targets(
     view: &ConfigView,
     config_dir: &std::path::Path,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, (String, String)> {
     let host = Host::new(view, config_dir, env);
     let connected = xpst_core::preflight::connected_destinations(&host);
     let resolution = xpst_core::preflight::resolve_targets(&connected, None, false, Some("video"));
@@ -621,8 +628,13 @@ pub fn resolve_run_targets(
         return Err(resolution
             .errors
             .first()
-            .map(|reason| reason.message.clone())
-            .unwrap_or_else(|| "No destination was resolved for this run.".to_string()));
+            .map(|reason| (reason.code.clone(), reason.message.clone()))
+            .unwrap_or_else(|| {
+                (
+                    "NO_CONNECTED_ACCOUNTS".to_string(),
+                    "No destination was resolved for this run.".to_string(),
+                )
+            }));
     }
     Ok(resolution.targets)
 }
@@ -645,13 +657,14 @@ fn refuse_no_destinations(
     _err: &mut dyn Write,
     json_mode: bool,
     quiet: bool,
+    code: &str,
     message: &str,
 ) -> i32 {
     if json_mode {
         let payload = json!({
             "ok": false,
             "error": {
-                "code": "NO_CONNECTED_ACCOUNTS",
+                "code": code,
                 "message": message,
                 "hint": message,
             },

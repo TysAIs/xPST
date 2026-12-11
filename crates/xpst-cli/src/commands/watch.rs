@@ -84,7 +84,7 @@ pub fn run(
     // startup instead of looping forever on an empty run.
     let targets = match resolve_run_targets(&view, &config_dir, &env) {
         Ok(targets) => targets,
-        Err(reason) => {
+        Err((_code, reason)) => {
             // The shipped `watch` calls `_refuse_unless_routed` with
             // `as_json=False`, so the refusal is the three plain lines on
             // STDOUT (not stderr) and the exit is `EXIT_CONFIG_ERROR`.
@@ -239,7 +239,17 @@ pub fn run(
             // reaches `upload_to_platform` with `ignore_window=False`, so
             // outside 08:00–23:00 local every destination fails with `Outside
             // posting hours (8am-11pm), deferred` and nothing is queued.
-            let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+            //
+            // A destination `_content_refusal` settles first (`engine.py:143`)
+            // is refused with its own sentence and never reaches the gate.
+            let unsupported = xpst_publish::candidates::unsupported_video_destinations(&targets);
+            let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+                &env,
+                &targets,
+                &targets,
+                &[],
+                &unsupported,
+            );
             for video in &new_videos {
                 // The loop publishes through the SAME composition root `run`
                 // uses: download the candidate, compose the request, call

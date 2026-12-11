@@ -171,11 +171,21 @@ pub fn run(
         // missing_platforms)` shape (`engine.py:1370-1371`). Asking it once with
         // the REQUESTED target set stamped a gate failure onto a destination the
         // record was already posted to, where the shipped engine skips it.
-        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+        //
+        // A destination `_content_refusal` settles first (`engine.py:143`) is
+        // refused with its own sentence and never reaches the gate.
+        let unsupported =
+            xpst_publish::candidates::unsupported_video_destinations(&candidate.missing);
+        // The gate is asked with the candidate's own missing set; a destination
+        // `_content_refusal` settles is rendered as its format refusal instead
+        // of the gate's deferral, so a candidate whose every missing destination
+        // is a format refusal still produces its rows (and exits 10).
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
             &env,
             &candidate.missing,
             &connected,
             &[],
+            &unsupported,
         );
         if let Some(refusal) = &window_refusal {
             // The shipped `engine.backfill` appends `post_manual`'s own
@@ -270,7 +280,21 @@ pub fn run(
             // answers a FAILED row and nothing is queued.
             defer_outside_window: false,
         };
-        let outcome = runtime.block_on(publish_live_with(&context, &request));
+        let mut outcome = runtime.block_on(publish_live_with(&context, &request));
+        // A plan whose every destination the content profile refused never
+        // reaches the pipeline, so its report is empty and the batch document
+        // would carry no rows. The shipped `post_manual` records one row per
+        // requested platform, so the plan's own rows are merged in here.
+        if let xpst_publish::live::LiveOutcome::Published {
+            composition,
+            report,
+            ..
+        } = &mut outcome
+        {
+            if report.entries().is_empty() {
+                xpst_publish::candidates::merge_plan_destinations(report, composition);
+            }
+        }
         let code = xpst_publish::report::live_exit_code(&outcome);
         // `_result_to_dict`: the ENGINE's `CrossPostResult`, which is what the
         // shipped `backfill` serves — not the live `post` document.

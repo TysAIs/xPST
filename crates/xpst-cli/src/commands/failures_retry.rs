@@ -121,9 +121,22 @@ pub fn run(
         // `RETRY_FAILED`) and nothing is queued. The Rust engine used to defer
         // (queue a schedule entry) and then report `retry failed` with no
         // sentence at all.
-        match xpst_publish::candidates::batch_window_refusal(
+        //
+        // A destination `_content_refusal` settles first (`engine.py:143`) is
+        // refused with its own sentence and never reaches the gate; a
+        // requested-but-unconnected one is `skipped_unconnected_result` before
+        // either (`engine.py:832-836`), because `post_manual` asks the uploader
+        // map first.
+        let requested = std::slice::from_ref(&plan.platform);
+        let connected =
+            xpst_core::preflight::connected_destinations(&Host::new(&view, &config_dir, &env));
+        let unsupported = xpst_publish::candidates::unsupported_video_destinations(requested);
+        match xpst_publish::candidates::batch_window_refusal_with(
             &env,
-            std::slice::from_ref(&plan.platform),
+            requested,
+            &connected,
+            &[],
+            &unsupported,
         ) {
             Some(refusal) => {
                 // The shipped `execute_failure_retry` calls `post_manual`, whose

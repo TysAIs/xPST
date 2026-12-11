@@ -495,6 +495,20 @@ RUN_CATCHUP_STATE = json.dumps(
 #: initialises a TikTok source only when `accounts.tiktok.username` is set, so a
 #: row that wants a fetched candidate must seed it (a config without it makes
 #: Python record a source failure and return `no_new_videos`).
+#: A run profile whose only connected destination cannot publish video: the
+#: shipped `_content_refusal` refuses it before `upload_to_platform`, so the
+#: anti-bot gate is never asked about it.
+RUN_BLUESKY_ENABLED_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
+)
+
 RUN_TWO_DESTINATIONS_SOURCE_CONFIG = (
     "version: 4\n"
     "video:\n  download_dir: PROFILE/downloads\n"
@@ -6260,6 +6274,61 @@ SCENARIOS = [
         "seed_json": {"state.json": BACKFILL_UNCONNECTED_STATE},
         "executable": ["bin/ffprobe", "bin/ffmpeg"],
         "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # `_content_refusal` settles a destination whose content profile cannot
+        # publish the format BEFORE `upload_to_platform` (`engine.py:143`), so
+        # the anti-bot gate is never asked about it. The Rust engine asked the
+        # gate with the whole requested set, stamped `Outside posting hours
+        # (8am-11pm), deferred` onto bluesky, and — because the gate's row
+        # carries `metadata.deferred` — the batch verdict read it as a
+        # non-attempt and exited 0 where the shipped engine exits 10.
+        "name": "backfill_outside_the_window_refuses_an_unsupported_destination",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "bluesky"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": BACKFILL_UNCONNECTED_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # The same rule on `run`: a requested destination that cannot publish
+        # video is refused by `_content_refusal` and never reaches the gate, so
+        # the row is `UNSUPPORTED_FORMAT: …` and the batch exits 10 — not the
+        # gate's deferral, which the batch verdict reads as a non-attempt.
+        "name": "run_outside_the_window_refuses_an_unsupported_destination",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
             "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
             "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
             "XPST_ALLOW_LIVE_PUBLISH": "1",

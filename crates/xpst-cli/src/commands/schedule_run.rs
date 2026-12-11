@@ -224,9 +224,17 @@ pub fn run(
         // and the entry is marked FAILED — nothing is queued and nothing is
         // requeued. (The Rust engine used to defer, which is the manual
         // surfaces' behaviour, and then requeued the entry.)
-        let window_refusal = xpst_publish::candidates::batch_window_refusal(
+        //
+        // A destination `_content_refusal` settles first (`engine.py:143`) is
+        // refused with its own sentence and never reaches the gate.
+        let requested = request.platforms.clone().unwrap_or_default();
+        let unsupported = xpst_publish::candidates::unsupported_video_destinations(&requested);
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
             &env,
-            &request.platforms.clone().unwrap_or_default(),
+            &requested,
+            &requested,
+            &[],
+            &unsupported,
         );
         let account = |platform: &str| {
             let handle = view.python_text(platform, "username");
