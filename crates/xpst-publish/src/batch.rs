@@ -594,6 +594,50 @@ mod tests {
         // A source nothing came from selects nothing.
         assert!(candidates_for_source(&state, &targets, 10, Some("instagram")).is_empty());
     }
+
+    /// A candidate's `missing` set is its OWN, not the requested target set.
+    ///
+    /// The shipped `engine.backfill` → `post_manual(missing_platforms)` asks the
+    /// anti-bot gate per candidate with that candidate's own missing set
+    /// (`engine.py:1370-1371`), so a record already posted to one requested
+    /// destination is not stamped with a gate failure for it. The MCP
+    /// `xpst_backfill` asked the gate once with the REQUESTED set, which is the
+    /// defect this pins: the selection half must hand the gate the per-record
+    /// set, and a fully posted record must not be a candidate at all.
+    #[test]
+    fn a_candidate_carries_its_own_missing_set() {
+        let state = serde_json::json!({
+            "posted_videos": {
+                "half": {
+                    "caption": "half",
+                    "source_platform": "tiktok",
+                    "posted_to": {"youtube": {"id": "abc"}},
+                },
+                "none": {
+                    "caption": "none",
+                    "source_platform": "tiktok",
+                    "posted_to": {},
+                },
+                "full": {
+                    "caption": "full",
+                    "source_platform": "tiktok",
+                    "posted_to": {"youtube": {"id": "abc"}, "x": {"id": "1"}},
+                },
+            }
+        });
+        let targets = vec!["youtube".to_string(), "x".to_string()];
+        let selected = candidates_for_source(&state, &targets, 10, Some("tiktok"));
+        let by_id: std::collections::BTreeMap<&str, &Vec<String>> = selected
+            .iter()
+            .map(|candidate| (candidate.video_id.as_str(), &candidate.missing))
+            .collect();
+        // The record already posted to youtube is missing ONLY x.
+        assert_eq!(by_id["half"], &vec!["x".to_string()]);
+        // The record posted nowhere is missing both, in target order.
+        assert_eq!(by_id["none"], &vec!["youtube".to_string(), "x".to_string()]);
+        // The fully posted record is not a candidate at all.
+        assert!(!by_id.contains_key("full"));
+    }
 }
 
 // ── The batch commands' selection half ─────────────────────────────────────

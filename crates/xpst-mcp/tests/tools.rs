@@ -48,6 +48,26 @@ fn call_at(ctx: &ToolContext, tool: &str, args: &Value, now_ms: i64) -> Value {
     result.unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// Run `body` with `XPST_ALLOW_LIVE_PUBLISH=1` set, restoring the previous value.
+///
+/// The batch tools refuse a live publish unless the switch is on (a bare
+/// `xpst run` posted to a real channel during tranche 7's review). The variable
+/// is process-wide, so the guard serialises the tests that use it.
+fn with_live_publish_allowed<T>(body: impl FnOnce() -> T) -> T {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_ALLOW_LIVE_PUBLISH").ok();
+    std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", "1");
+    let result = body();
+    match previous {
+        Some(value) => std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", value),
+        None => std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH"),
+    }
+    result
+}
+
 #[test]
 fn config_show_masks_secrets_and_keeps_the_python_projection() {
     let dir = profile("config_show");
@@ -1035,4 +1055,87 @@ fn post_dry_run_serves_the_tool_document_and_writes_nothing() {
             "a dry run wrote {absent} into the profile"
         );
     }
+}
+
+/// `xpst_backfill` asks the anti-bot gate with each candidate's OWN `missing`
+/// set, not with the requested target set.
+///
+/// The shipped `engine.backfill` → `post_manual(missing_platforms)` asks the
+/// gate per candidate (`engine.py:1370-1371`), so a record already posted to one
+/// requested destination is not stamped with a gate failure for it. The tool
+/// asked the gate ONCE with the requested set, which turned a half-posted record
+/// into a failed row for a destination it already carried.
+///
+/// The clock is pinned OUTSIDE the posting window, so the gate answers for every
+/// candidate that reaches it: the half-posted record must report exactly ONE
+/// failed destination (`x`), never two.
+#[test]
+fn backfill_asks_the_gate_with_each_candidates_own_missing_set() {
+    let dir = profile("backfill_missing_set");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: true\n\
+         \x20 x:\n    enabled: true\n    auth_mode: cookies\n\
+         \x20   cookies_file: PROFILE/credentials/x_cookies.json\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         video:\n  download_dir: PROFILE/downloads\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+    // A record already posted to youtube and still missing x, with its file on
+    // disk so it is a candidate at all.
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::to_string(&json!({
+            "version": 2,
+            "posted_videos": {
+                "half": {
+                    "source_url": "",
+                    "source_platform": "tiktok",
+                    "caption": "half",
+                    "posted_to": {"youtube": {"id": "abc", "url": "https://example.invalid/abc"}},
+                    "downloaded_at": "2026-12-01T00:00:00.000000",
+                    "last_attempt": "2026-12-01T00:00:00.000000",
+                    "content_hash": null
+                }
+            },
+            "health": {"total_processed": 1, "platforms": {}, "sources": {}},
+            "content_hashes": {}
+        }))
+        .expect("serialize state"),
+    )
+    .expect("seed state");
+    std::fs::create_dir_all(dir.join("downloads")).expect("downloads dir");
+    std::fs::write(dir.join("downloads/half.mp4"), vec![0u8; 64]).expect("seed media");
+
+    // 02:00 local in a fixed zone: outside 08:00-23:00, so the gate answers.
+    // The live-publish guard is a per-process switch, so it is set for the
+    // duration of the call and restored afterwards.
+    let payload = with_live_publish_allowed(|| {
+        call_at(
+            &ctx(&dir),
+            "xpst_backfill",
+            &json!({"platforms": ["youtube", "x"]}),
+            1_796_808_000_000,
+        )
+    });
+    let results = payload["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the batch document carries results: {payload}"));
+    assert_eq!(results.len(), 1, "one candidate: {payload}");
+    let platforms = results[0]["results"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the row carries its destinations: {payload}"));
+    assert_eq!(
+        platforms.keys().collect::<Vec<_>>(),
+        vec!["x"],
+        "the gate was asked with the record's own missing set, not the requested one: {payload}"
+    );
+    assert!(
+        platforms["x"]["error"]
+            .as_str()
+            .is_some_and(|sentence| sentence.contains("Outside posting hours")),
+        "the gate's own sentence: {payload}"
+    );
 }
