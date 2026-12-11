@@ -49,7 +49,7 @@ use xpst_surface::preflight::Host;
 use crate::commands::config_view;
 use crate::commands::pidfile::Pidfile;
 use crate::commands::run::{download_dir, resolve_run_targets};
-use crate::{GlobalOptions, exit, flag, leaf_string};
+use crate::{exit, flag, leaf_string, GlobalOptions};
 
 /// The floor `get_jittered_interval` applies, in seconds.
 pub const MIN_JITTERED_INTERVAL_S: f64 = 60.0;
