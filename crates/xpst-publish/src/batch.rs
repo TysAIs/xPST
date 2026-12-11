@@ -858,6 +858,171 @@ mod tests {
             EXIT_PLATFORM_UNAVAILABLE
         );
     }
+
+    // ── The target-resolution rule ─────────────────────────────────────────
+    //
+    // `backfill` and `failures retry` resolve a record to a local file by two
+    // DIFFERENT shipped rules, and both surfaces must agree with the engine.
+    // These tests pin the rule itself; the CLI/MCP rows pin the documents.
+
+    /// A scratch directory, removed on drop.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "xpst-target-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch dir");
+            Self(dir)
+        }
+
+        fn write(&self, name: &str, body: &str) -> std::path::PathBuf {
+            let path = self.0.join(name);
+            std::fs::write(&path, body).expect("seed file");
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn backfill_resolves_the_records_own_mp4_and_nothing_else() {
+        let dir = Scratch::new("backfill-own");
+        let expected = dir.write("clip1.mp4", "x");
+        // A `.mov` beside it is NOT the backfill target: the shipped rule is
+        // `<video_id>.mp4`, one extension, no search.
+        dir.write("clip1.mov", "x");
+        assert_eq!(
+            resolve_backfill_target(&dir.0, "clip1").expect("the record's own file"),
+            expected
+        );
+    }
+
+    #[test]
+    fn backfill_reports_a_missing_file_as_a_typed_failure() {
+        let dir = Scratch::new("backfill-missing");
+        // The file exists under a different extension — still missing, because
+        // the shipped rule does not search.
+        dir.write("clip1.mov", "x");
+        let failure = resolve_backfill_target(&dir.0, "clip1").expect_err("no clip1.mp4");
+        assert_eq!(
+            failure,
+            TargetFailure::BackfillFileMissing {
+                video_id: "clip1".to_string(),
+                path: dir.0.join("clip1.mp4"),
+            }
+        );
+        assert_eq!(
+            failure.message(),
+            "Video file not found for backfill: clip1"
+        );
+        // The shipped `engine.backfill` only logs this, so there is no code.
+        assert_eq!(failure.code(), None);
+    }
+
+    #[test]
+    fn retry_searches_on_the_composite_ids_tail() {
+        let dir = Scratch::new("retry-tail");
+        let expected = dir.write("tiktok-123.mp4", "x");
+        assert_eq!(
+            resolve_retry_target(&dir.0, "tiktok:123").expect("the tail match"),
+            expected
+        );
+    }
+
+    #[test]
+    fn retry_takes_the_first_match_in_sorted_order() {
+        let dir = Scratch::new("retry-sorted");
+        // Two files contain the suffix; the sorted-first one wins, which is what
+        // `sorted(download_dir.glob(...))[0]` does.
+        dir.write("clip-b.mp4", "x");
+        let first = dir.write("clip-a.mp4", "x");
+        assert_eq!(
+            resolve_retry_target(&dir.0, "clip").expect("a match"),
+            first
+        );
+    }
+
+    #[test]
+    fn retry_accepts_every_video_suffix_and_refuses_the_rest() {
+        let dir = Scratch::new("retry-suffixes");
+        for suffix in VIDEO_SUFFIXES {
+            let scratch = Scratch::new(&format!("retry-suffix-{}", suffix.trim_start_matches('.')));
+            let expected = scratch.write(&format!("clip{suffix}"), "x");
+            assert_eq!(
+                resolve_retry_target(&scratch.0, "clip").expect("a video suffix"),
+                expected,
+                "{suffix} is a retry target"
+            );
+        }
+        // A text file beside the media is not a target.
+        dir.write("clip.txt", "x");
+        let failure = resolve_retry_target(&dir.0, "clip").expect_err("no video file");
+        assert_eq!(failure.code(), Some(RETRY_NO_LOCAL_FILE));
+        assert_eq!(
+            failure.message(),
+            format!(
+                "No local file for clip in {}. Re-run the source cycle (`xpst run`) or post \
+                 manually with `xpst post`.",
+                dir.0.display()
+            )
+        );
+    }
+
+    #[test]
+    fn retry_on_a_missing_directory_is_a_typed_failure_not_a_panic() {
+        let dir = Scratch::new("retry-absent");
+        let absent = dir.0.join("not-created");
+        let failure = resolve_retry_target(&absent, "clip").expect_err("no directory");
+        assert_eq!(failure.code(), Some(RETRY_NO_LOCAL_FILE));
+    }
+
+    #[test]
+    fn the_batch_destination_set_is_the_engines_insertion_order() {
+        // `engine.backfill` defaults to `list(self._platforms.keys())`, and
+        // `CrossPostEngine.__init__` inserts bluesky BEFORE facebook and rumble —
+        // not `PUBLISH_DESTINATIONS`' order (rumble before bluesky). The order is
+        // the order `missing_platforms` lists destinations in.
+        let all = batch_destinations(|_| true);
+        assert_eq!(
+            all,
+            vec![
+                "youtube",
+                "x",
+                "instagram",
+                "tiktok",
+                "threads",
+                "bluesky",
+                "facebook",
+                "rumble"
+            ]
+        );
+        // …and the connected filter keeps that order rather than the caller's.
+        let some = batch_destinations(|platform| platform == "rumble" || platform == "x");
+        assert_eq!(some, vec!["x", "rumble"]);
+    }
+
+    #[test]
+    fn a_candidate_carries_its_source_platform() {
+        let state = json!({
+            "posted_videos": {
+                "tiktok:1": {"caption": "one", "posted_to": {}, "source_platform": "tiktok"},
+                "clip2": {"caption": "two", "posted_to": {}},
+            }
+        });
+        let found = candidates(&state, &["youtube".to_string()], 10);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].source_platform.as_deref(), Some("tiktok"));
+        assert_eq!(found[1].source_platform, None);
+    }
 }
 
 // ── The batch commands' selection half ─────────────────────────────────────
@@ -890,6 +1055,14 @@ pub struct Candidate {
     pub missing: Vec<String>,
     /// The caption the record carries.
     pub caption: String,
+    /// The record's `source_platform`, when it has one.
+    ///
+    /// `engine.backfill` re-posts through `post_manual`, which passes
+    /// `source_platform="local"` and writes a NEW record — so the candidate's
+    /// own source is only ever read by the MCP tool's `source` filter, never
+    /// forwarded to the publish. It is carried here so a caller can report
+    /// which source a candidate came from without re-reading the state.
+    pub source_platform: Option<String>,
 }
 
 /// `engine.backfill`'s candidate selection.
@@ -959,6 +1132,10 @@ pub fn candidates_for_source(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            source_platform: record
+                .get("source_platform")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         });
     }
     out
@@ -1076,6 +1253,145 @@ pub fn plan_failure_retry(
         json!({"error": failure})
     };
 
+    let media_path = match resolve_retry_target(download_dir, video_id) {
+        Ok(path) => path,
+        Err(failure) => {
+            return RetryPlan {
+                video_id: video_id.to_string(),
+                platform: platform.to_string(),
+                failure: Some(failure_document),
+                media_path: None,
+                caption: String::new(),
+                error_code: failure.code().map(str::to_string),
+                error_message: Some(failure.message()),
+            }
+        }
+    };
+
+    RetryPlan {
+        video_id: video_id.to_string(),
+        platform: platform.to_string(),
+        failure: Some(failure_document),
+        media_path: Some(media_path),
+        caption: video
+            .get("caption")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        error_code: None,
+        error_message: None,
+    }
+}
+
+// ── The batch commands' target-resolution rule ─────────────────────────────
+//
+// `backfill` and `failures retry` both turn a `state.json` record into the local
+// file they will re-post, and both surfaces (the CLI command and the MCP tool)
+// must resolve it the same way. The two rules are DIFFERENT on purpose, and the
+// difference is the shipped engine's, not an accident:
+//
+// * `engine.backfill` builds `<download_dir>/<video_id>.mp4` — the record's own
+//   id, one extension, no search (`engine.py:1374`). A record whose file is gone
+//   is skipped with a warning.
+// * `recovery_service.plan_failure_retry` GLOBs `*<video_id.split(':')[-1]>*`
+//   and keeps the first match in sorted order whose suffix is one of
+//   `_VIDEO_SUFFIXES` (`recovery_service.py:226-227`), so a composite id
+//   (`tiktok:123`) searches on `123` and a `.mov` re-export is a valid target.
+//
+// Both are here, below both surfaces, so a CLI row and an MCP row cannot
+// disagree about which file a target resolves to.
+
+/// Why a target could not be resolved — the typed per-target failure.
+///
+/// Every variant carries the sentence the shipped engine prints, because the
+/// sentence is the wire contract: a caller that reports a bare "not found"
+/// instead of the engine's own wording is a different document for the same
+/// fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetFailure {
+    /// `engine.backfill`: the record's `<video_id>.mp4` is not on disk.
+    ///
+    /// The shipped engine only logs this (`logger.warning`) and moves on, so the
+    /// sentence is the log line, not a payload field.
+    BackfillFileMissing {
+        /// The record's id.
+        video_id: String,
+        /// The path that was looked for.
+        path: std::path::PathBuf,
+    },
+    /// `plan_failure_retry`: no `*<suffix>*` media file in the download dir.
+    ///
+    /// `RETRY_NO_LOCAL_FILE`, with the shipped sentence naming the directory and
+    /// the two ways out.
+    NoLocalFile {
+        /// The record's id.
+        video_id: String,
+        /// The directory that was searched.
+        download_dir: std::path::PathBuf,
+    },
+}
+
+impl TargetFailure {
+    /// The shipped sentence for this failure.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::BackfillFileMissing { video_id, .. } => {
+                format!("Video file not found for backfill: {video_id}")
+            }
+            Self::NoLocalFile {
+                video_id,
+                download_dir,
+            } => format!(
+                "No local file for {video_id} in {}. Re-run the source cycle (`xpst run`) or post \
+                 manually with `xpst post`.",
+                download_dir.display()
+            ),
+        }
+    }
+
+    /// The typed code, when the shipped surface carries one.
+    ///
+    /// `backfill`'s skip is a log line with no code (`None`); a retry's is
+    /// `RETRY_NO_LOCAL_FILE`.
+    #[must_use]
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::BackfillFileMissing { .. } => None,
+            Self::NoLocalFile { .. } => Some(RETRY_NO_LOCAL_FILE),
+        }
+    }
+}
+
+/// `engine.backfill`'s file rule: `<download_dir>/<video_id>.mp4`.
+///
+/// One extension, the record's own id, no search — a record whose file is gone
+/// is a [`TargetFailure::BackfillFileMissing`], never a guessed path.
+pub fn resolve_backfill_target(
+    download_dir: &std::path::Path,
+    video_id: &str,
+) -> Result<std::path::PathBuf, TargetFailure> {
+    let path = download_dir.join(format!("{video_id}.mp4"));
+    if path.exists() {
+        Ok(path)
+    } else {
+        Err(TargetFailure::BackfillFileMissing {
+            video_id: video_id.to_string(),
+            path,
+        })
+    }
+}
+
+/// `plan_failure_retry`'s file rule: the first `*<suffix>*` video file in sorted
+/// order.
+///
+/// `suffix` is `video_id.split(':').last()` — a composite id searches on its
+/// tail. The suffix list is [`VIDEO_SUFFIXES`], so a `.txt` beside the media is
+/// not a target.
+pub fn resolve_retry_target(
+    download_dir: &std::path::Path,
+    video_id: &str,
+) -> Result<std::path::PathBuf, TargetFailure> {
     let suffix = video_id.rsplit(':').next().unwrap_or(video_id);
     let mut matches: Vec<std::path::PathBuf> = std::fs::read_dir(download_dir)
         .map(|entries| {
@@ -1098,33 +1414,43 @@ pub fn plan_failure_retry(
         })
         .unwrap_or_default();
     matches.sort();
-    let Some(media_path) = matches.into_iter().next() else {
-        return RetryPlan {
+    matches
+        .into_iter()
+        .next()
+        .ok_or_else(|| TargetFailure::NoLocalFile {
             video_id: video_id.to_string(),
-            platform: platform.to_string(),
-            failure: Some(failure_document),
-            media_path: None,
-            caption: String::new(),
-            error_code: Some(RETRY_NO_LOCAL_FILE.to_string()),
-            error_message: Some(format!(
-                "No local file for {video_id} in {}. Re-run the source cycle (`xpst run`) or post \
-                 manually with `xpst post`.",
-                download_dir.display()
-            )),
-        };
-    };
-
-    RetryPlan {
-        video_id: video_id.to_string(),
-        platform: platform.to_string(),
-        failure: Some(failure_document),
-        media_path: Some(media_path),
-        caption: video
-            .get("caption")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        error_code: None,
-        error_message: None,
-    }
+            download_dir: download_dir.to_path_buf(),
+        })
 }
+
+/// The batch destination set: every destination the engine would initialise.
+///
+/// `engine.backfill` defaults to `list(self._platforms.keys())`, and
+/// `CrossPostEngine.__init__` inserts them in its own order — youtube, x,
+/// instagram, tiktok, threads, bluesky, facebook, rumble — which is NOT
+/// [`xpst_core::content::PUBLISH_DESTINATIONS`] (that one puts rumble before
+/// bluesky). The order is load-bearing: it is the order `missing_platforms`
+/// lists destinations in, so a capture card byte-compares it.
+///
+/// `enabled` is the caller's connected-account predicate (the CLI's
+/// `connected_destinations`, the MCP tool's own host).
+#[must_use]
+pub fn batch_destinations(enabled: impl Fn(&str) -> bool) -> Vec<String> {
+    BATCH_DESTINATION_ORDER
+        .iter()
+        .filter(|platform| enabled(platform))
+        .map(|platform| (*platform).to_owned())
+        .collect()
+}
+
+/// `CrossPostEngine.__init__`'s insertion order (`engine.py:473-540`).
+pub const BATCH_DESTINATION_ORDER: [&str; 8] = [
+    "youtube",
+    "x",
+    "instagram",
+    "tiktok",
+    "threads",
+    "bluesky",
+    "facebook",
+    "rumble",
+];

@@ -24,7 +24,9 @@
 //! **The file search is the shipped glob.** `sorted(download_dir.glob(
 //! f"*{video_id.split(':')[-1]}*"))` filtered to the four video suffixes — so a
 //! composite id (`tiktok:123`) searches on `123`, and the first match in sorted
-//! order wins.
+//! order wins. The rule lives in `xpst_publish::batch::resolve_retry_target` so
+//! the MCP tool resolves the same file; a target that cannot be resolved is a
+//! typed per-target failure (`TargetFailure::NoLocalFile`), never a silent skip.
 
 use std::io::Write;
 use std::path::Path;
@@ -42,8 +44,8 @@ use crate::commands::run::download_dir;
 use crate::{exit, flag, leaf_string, GlobalOptions};
 
 pub use xpst_publish::batch::{
-    plan_failure_retry, RetryPlan, FAILURE_RETRY_SCOPE, RETRY_FAILED, RETRY_NO_LOCAL_FILE,
-    RETRY_NO_RECORDED_FAILURE, RETRY_VIDEO_NOT_FOUND,
+    plan_failure_retry, resolve_retry_target, RetryPlan, TargetFailure, FAILURE_RETRY_SCOPE,
+    RETRY_FAILED, RETRY_NO_LOCAL_FILE, RETRY_NO_RECORDED_FAILURE, RETRY_VIDEO_NOT_FOUND,
 };
 
 /// Run `xpst failures retry`.
@@ -193,6 +195,12 @@ pub fn run(
         .unwrap_or("retry failed")
         .to_string();
     if json_mode {
+        // The shipped `cli.py:5800-5806` spreads `_error_payload(...)` over the
+        // plan's own payload: `ok` is false and `error` is `{code, message,
+        // video_id, platform}`, while the plan's `attempted`/`posted`/`failure`/
+        // `media_path` survive — `_error_payload` only sets `ok` and `error`.
+        // The document is therefore the plan's payload with those two replaced,
+        // never a rebuilt one.
         let mut document = payload.clone();
         document["ok"] = json!(false);
         document["error"] = json!({
@@ -403,6 +411,53 @@ mod tests {
             Some("tiktok-123.mp4")
         );
         assert_eq!(plan.caption, "the caption");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The typed per-target failure the CLI reports for an unresolvable target.
+    ///
+    /// `resolve_retry_target` is the shared rule; a caller that reported a bare
+    /// "not found" instead of the shipped sentence would be a different
+    /// document for the same fact.
+    #[test]
+    fn an_unresolvable_target_is_a_typed_failure_with_the_shipped_sentence() {
+        let dir = std::env::temp_dir().join(format!("xpst-retry-typed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("tiktok_333.txt"), b"not a video").expect("text");
+        let failure = resolve_retry_target(&dir, "tiktok:333").expect_err("no video file");
+        assert_eq!(failure.code(), Some(RETRY_NO_LOCAL_FILE));
+        assert_eq!(
+            failure.message(),
+            format!(
+                "No local file for tiktok:333 in {}. Re-run the source cycle (`xpst run`) or \
+                 post manually with `xpst post`.",
+                dir.display()
+            )
+        );
+        // …and the plan built from the same record carries it, so the CLI's
+        // payload and the shared rule cannot disagree.
+        let plan = plan_failure_retry(Some(&record_with("youtube")), &dir, "tiktok:333", "youtube");
+        assert_eq!(plan.error_code.as_deref(), Some(RETRY_NO_LOCAL_FILE));
+        assert_eq!(plan.error_message, Some(failure.message()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A resolvable target resolves to the file the shared rule names.
+    #[test]
+    fn a_known_target_resolves_to_its_local_file() {
+        let dir = std::env::temp_dir().join(format!("xpst-retry-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let media = dir.join("tiktok_111.mp4");
+        std::fs::write(&media, b"x").expect("media");
+        let plan = plan_failure_retry(Some(&record_with("youtube")), &dir, "tiktok:111", "youtube");
+        assert!(plan.ok(), "{:?}", plan.error_code);
+        assert_eq!(plan.media_path.as_deref(), Some(media.as_path()));
+        assert_eq!(
+            resolve_retry_target(&dir, "tiktok:111").expect("the same file"),
+            media
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

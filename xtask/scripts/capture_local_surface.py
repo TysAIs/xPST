@@ -254,6 +254,48 @@ BACKFILL_STATE = json.dumps(
     indent=2,
 )
 
+#: `backfill --dry-run` with NO `--platforms`: the destination set is
+#: `list(engine._platforms.keys())`, i.e. the engine's own insertion order. The
+#: record is missing every connected destination, so `missing_platforms` IS the
+#: destination set and the row byte-compares the order.
+BACKFILL_DEFAULT_ORDER_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:order": {"caption": "order", "posted_to": {}},
+        },
+        "health": {"total_processed": 1, "platforms": {}},
+    },
+    indent=2,
+)
+
+#: `backfill --dry-run`'s candidate rule, both halves: `tiktok:partial` is
+#: missing X only (YouTube is recorded), `tiktok:complete` is posted to every
+#: connected destination and must NOT be selected, and `tiktok:empty` carries an
+#: EMPTY object for YouTube — present, so not missing (the shipped engine creates
+#: the record for a failed attempt too).
+BACKFILL_SELECTION_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            "tiktok:partial": {
+                "caption": "partial",
+                "posted_to": {"youtube": {"id": "y1"}},
+            },
+            "tiktok:complete": {
+                "caption": "complete",
+                "posted_to": {"youtube": {"id": "y2"}, "x": {"id": "x2"}},
+            },
+            "tiktok:empty": {
+                "caption": "empty",
+                "posted_to": {"youtube": {}},
+            },
+        },
+        "health": {"total_processed": 3, "platforms": {}},
+    },
+    indent=2,
+)
+
 #: `backfill`/`run` OUTSIDE the posting window with a PARTIALLY posted record:
 #: `111` is already live on YouTube and still missing X. The shipped
 #: `engine.backfill` → `post_manual(missing_platforms)` asks the anti-bot gate
@@ -5974,6 +6016,43 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The DEFAULT destination set is `list(engine._platforms.keys())` — the
+        # engine's own insertion order (youtube, x, instagram, tiktok, threads,
+        # bluesky, facebook, rumble), NOT `PUBLISH_DESTINATIONS` (which puts
+        # rumble before bluesky). The order is the order `missing_platforms`
+        # lists destinations in, so it is byte-compared here.
+        #
+        # The record is missing every connected destination, so the row's
+        # `missing_platforms` IS the destination set.
+        "name": "backfill_dry_run_default_destination_order",
+        "argv": ["backfill", "--dry-run", "--json"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_DEFAULT_ORDER_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "compare": "stdout",
+    },
+    {
+        # The candidate rule, both halves in one row: a record missing only X is
+        # selected with exactly `["x"]`, and a record already posted to every
+        # connected destination is NOT selected at all. The empty-object
+        # destination is present-but-empty (the shipped engine creates the record
+        # for a failed attempt too), so it is not missing either.
+        "name": "backfill_dry_run_selects_only_missing_destinations",
+        "argv": ["backfill", "--dry-run", "--json"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_CONFIG,
+            "state.json": BACKFILL_SELECTION_STATE,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffmpeg"],
+        "env": {"XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"},
+        "compare": "stdout",
+    },
+    {
         # Failure-target resolution, refusal 1: no record with that id.
         "name": "failures_retry_video_not_found",
         "argv": ["failures", "retry", "tiktok:999", "--platform", "youtube", "--json"],
@@ -6004,6 +6083,45 @@ SCENARIOS = [
             "downloads/tiktok_333.txt": "not a video",
         },
         "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
+        "compare": "stdout",
+    },
+    {
+        # Refusal 3, the TYPED half: the same unresolvable target, but the
+        # download directory does not exist at all. The shipped `glob` on a
+        # missing directory answers an empty list (never an exception), so the
+        # verdict is the same `NO_LOCAL_FILE` document — a per-target failure,
+        # never a silent skip and never a crash.
+        "name": "failures_retry_no_local_file_absent_directory",
+        "argv": ["failures", "retry", "tiktok:333", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+        },
+        "env": {"XPST_ALLOW_LIVE_PUBLISH": "1"},
+        "compare": "stdout",
+    },
+    {
+        # The target RESOLVES: a composite id (`tiktok:111`) searches on its tail
+        # (`111`), the file is found, and the plan carries it. The destination has
+        # no credential, so the retry reports the uploader's own sentence with
+        # `attempted: true` and `posted: false` — the resolved half of the rule,
+        # byte-compared.
+        "name": "failures_retry_resolves_a_known_target",
+        "batch_clock": True,
+        "argv": ["failures", "retry", "tiktok:111", "--platform", "youtube", "--json"],
+        "seed": {
+            "config.yaml": RETRY_CONFIG,
+            "state.json": RETRY_STATE,
+            "downloads/tiktok_111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
         "compare": "stdout",
     },
     {
