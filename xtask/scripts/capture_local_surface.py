@@ -4782,6 +4782,26 @@ SCENARIOS = [
                 "2026-11-24 01:00:01 INFO wrote /home/alice/.xpst/state.json\n"
                 "2026-11-24 01:00:02 WARNING session: 'xyz' expired\n"
             ),
+            # The bundle's `readiness` section carries the two helper probes,
+            # and both are properties of the MACHINE, not of the engine:
+            # `yt-dlp` is unpinned in `pyproject.toml` (`>=2025.1.1`) and
+            # resolved from `XPST_YTDLP_PATH` → `PATH` → the venv → the
+            # installer dirs, and `ffmpeg`'s version is whatever the distro
+            # ships. Without a stub the fixture recorded the capture box's
+            # `2026.12.06` / `n9.0.1-…` and every other machine (and every CI
+            # runner) diverged on the `yt_dlp` and `helper_tools` rows. The
+            # stubs pin both to a fixed version on BOTH engines — the same
+            # block the `health` rows already carry.
+            "bin/ffmpeg": "#!/bin/sh\necho 'ffmpeg version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+            "bin/ffprobe": "#!/bin/sh\necho 'ffprobe version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "config_dir": ".xpst",
         "mask": ["generated_at"],
@@ -4802,6 +4822,17 @@ SCENARIOS = [
                 "2026-11-24 01:00:00 INFO first\n"
                 "2026-11-24 01:00:01 INFO second\n"
             ),
+            # Same machine-dependent helper probes as `diagnostics_basic`.
+            "bin/ffmpeg": "#!/bin/sh\necho 'ffmpeg version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+            "bin/ffprobe": "#!/bin/sh\necho 'ffprobe version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+            "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n",
+        },
+        "executable": ["bin/ffmpeg", "bin/ffprobe", "bin/yt-dlp"],
+        "env": {
+            "HOME": "PROFILE",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
         },
         "config_dir": ".xpst",
         "mask": ["generated_at"],

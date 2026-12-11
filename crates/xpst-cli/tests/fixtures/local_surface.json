@@ -13676,16 +13676,30 @@
       ],
       "seed": {
         ".xpst/state.json": "{\"version\": 2, \"posted_videos\": {\"vid-1\": {\"posted_to\": {\"youtube\": {\"id\": \"yt-1\"}}}}, \"failed_posts\": {}, \"dead_letter_queue\": [], \"health\": {\"total_processed\": 1, \"platforms\": {}}}",
-        ".xpst/logs/xpst.log": "2026-11-24 01:00:00 INFO starting with token=abc123\n2026-11-24 01:00:01 INFO wrote /home/alice/.xpst/state.json\n2026-11-24 01:00:02 WARNING session: 'xyz' expired\n"
+        ".xpst/logs/xpst.log": "2026-11-24 01:00:00 INFO starting with token=abc123\n2026-11-24 01:00:01 INFO wrote /home/alice/.xpst/state.json\n2026-11-24 01:00:02 WARNING session: 'xyz' expired\n",
+        "bin/ffmpeg": "#!/bin/sh\necho 'ffmpeg version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+        "bin/ffprobe": "#!/bin/sh\necho 'ffprobe version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+        "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n"
       },
       "compare": "json",
       "exit_code": 0,
+      "env": {
+        "HOME": "PROFILE",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
+      },
       "config_dir": ".xpst",
       "mask": [
         "generated_at"
       ],
       "mask_checks": [
         "python"
+      ],
+      "executable": [
+        "bin/ffmpeg",
+        "bin/ffprobe",
+        "bin/yt-dlp"
       ],
       "files_zip": {
         "bundle.zip": {
@@ -16584,11 +16598,11 @@
                 {
                   "action": "",
                   "details": {
-                    "version": "2026.10.26"
+                    "version": "2026.01.01"
                   },
                   "id": "yt_dlp",
                   "label": "yt-dlp",
-                  "message": "yt-dlp 2026.10.26 is available.",
+                  "message": "yt-dlp 2026.01.01 is available.",
                   "ok": true,
                   "severity": "error"
                 },
@@ -16794,7 +16808,7 @@
                       {
                         "action": "Run xpst update --components --check to check latest versions.",
                         "component_type": "helper",
-                        "current_version": "2026.10.26",
+                        "current_version": "2026.01.01",
                         "error": null,
                         "installed": true,
                         "latest_version": null,
@@ -16808,7 +16822,7 @@
                       {
                         "action": "FFmpeg is installed; update it with your operating system package manager when needed.",
                         "component_type": "helper",
-                        "current_version": "n9.0.1-11-ge47273f4d9-20260831",
+                        "current_version": "9.9.9-static",
                         "error": null,
                         "installed": true,
                         "latest_version": null,
@@ -17075,16 +17089,30 @@
       ],
       "seed": {
         ".xpst/state.json": "{\"version\": 2, \"posted_videos\": {}}",
-        ".xpst/logs/xpst.log": "2026-11-24 01:00:00 INFO first\n2026-11-24 01:00:01 INFO second\n"
+        ".xpst/logs/xpst.log": "2026-11-24 01:00:00 INFO first\n2026-11-24 01:00:01 INFO second\n",
+        "bin/ffmpeg": "#!/bin/sh\necho 'ffmpeg version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+        "bin/ffprobe": "#!/bin/sh\necho 'ffprobe version 9.9.9-static Copyright (c) the FFmpeg developers'\n",
+        "bin/yt-dlp": "#!/bin/sh\necho 2026.01.01\n"
       },
       "compare": "json",
       "exit_code": 0,
+      "env": {
+        "HOME": "PROFILE",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp"
+      },
       "config_dir": ".xpst",
       "mask": [
         "generated_at"
       ],
       "mask_checks": [
         "python"
+      ],
+      "executable": [
+        "bin/ffmpeg",
+        "bin/ffprobe",
+        "bin/yt-dlp"
       ],
       "files_zip": {
         "bundle.zip": {
@@ -19981,11 +20009,11 @@
                 {
                   "action": "",
                   "details": {
-                    "version": "2026.10.26"
+                    "version": "2026.01.01"
                   },
                   "id": "yt_dlp",
                   "label": "yt-dlp",
-                  "message": "yt-dlp 2026.10.26 is available.",
+                  "message": "yt-dlp 2026.01.01 is available.",
                   "ok": true,
                   "severity": "error"
                 },
@@ -20191,7 +20219,7 @@
                       {
                         "action": "Run xpst update --components --check to check latest versions.",
                         "component_type": "helper",
-                        "current_version": "2026.10.26",
+                        "current_version": "2026.01.01",
                         "error": null,
                         "installed": true,
                         "latest_version": null,
@@ -20205,7 +20233,7 @@
                       {
                         "action": "FFmpeg is installed; update it with your operating system package manager when needed.",
                         "component_type": "helper",
-                        "current_version": "n9.0.1-11-ge47273f4d9-20260831",
+                        "current_version": "9.9.9-static",
                         "error": null,
                         "installed": true,
                         "latest_version": null,
