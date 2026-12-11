@@ -184,6 +184,14 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
             entry.insert("post_id".to_owned(), Value::Null);
             entry.insert("error".to_owned(), json!(failed.detail));
             entry.insert("platform".to_owned(), json!(platform));
+            // `_result_to_dict` builds its own dict and does NOT carry
+            // `metadata` — the shipped `run`/`backfill` payload has no
+            // `platforms.<p>.metadata` key at all. The gate's
+            // `{deferred: true, resume_after: <iso>}` is therefore invisible in
+            // the batch document (the shipped engine's own `run --json` shows
+            // only the sentence), and `schedule run` reads it from the ENGINE's
+            // result, not from this document. Serving it here made every batch
+            // row a different document from the shipped one.
             // `_result_to_dict` emits `retryable`/`terminal` only when
             // `UploadResult.retryable is not None`. The shipped uploaders leave
             // it `None` for most failures (a quota 403, a missing credential, a

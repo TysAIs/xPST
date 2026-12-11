@@ -385,6 +385,13 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
         parsed.key_order = health_order;
         state.health = parsed;
     }
+    // `StateStore._load` ends with `_ensure_state_keys(state)`, so the in-memory
+    // document always carries `version`/`posted_videos`/`content_hashes` and a
+    // `health` section always carries `sources` — appended LAST, because
+    // `setdefault` only appends. `save()` writes that document, which is how a
+    // batch attempt that publishes nothing still materialises a `state.json`
+    // whose legacy `health` section has gained `sources` at the END.
+    state.ensure_state_keys();
     Ok(state)
 }
 
@@ -544,6 +551,63 @@ mod tests {
         let state = read_state_file(&dir.join(STATE_FILE_NAME)).unwrap();
         assert_eq!(state.version, SCHEMA_VERSION);
         assert!(state.posted_videos.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `StateStore._ensure_state_keys` is a LOAD-time `setdefault`: a legacy
+    /// `health` section gains `sources` at the END, and a root document that
+    /// predates `content_hashes` gains it last too.
+    ///
+    /// The shipped `save()` writes the in-memory document `_load()` produced, so
+    /// a batch attempt that publishes nothing still materialises a `state.json`
+    /// whose legacy `health` section has gained `sources` — and the key is
+    /// APPENDED, never inserted at the schema's position.
+    #[test]
+    fn a_legacy_health_section_gains_sources_at_the_end() {
+        let dir = temp_dir("legacy-health");
+        let path = dir.join(STATE_FILE_NAME);
+        // A pre-`sources` document: `health` has no `sources`, and the root has
+        // no `content_hashes`.
+        fs::write(
+            &path,
+            r#"{"version": 2, "posted_videos": {}, "health": {"total_processed": 0, "platforms": {}}}"#,
+        )
+        .unwrap();
+        let state = read_state_file(&path).unwrap();
+        assert_eq!(
+            state.health.key_order,
+            vec![
+                "total_processed".to_string(),
+                "platforms".to_string(),
+                "sources".to_string()
+            ],
+            "`sources` is appended, never inserted at the schema's position"
+        );
+        assert_eq!(
+            state.key_order,
+            vec![
+                "version".to_string(),
+                "posted_videos".to_string(),
+                "health".to_string(),
+                "content_hashes".to_string()
+            ],
+            "`content_hashes` is appended after the keys the file carried"
+        );
+        // A document that already carries both keeps its own order.
+        fs::write(
+            &path,
+            r#"{"version": 2, "posted_videos": {}, "content_hashes": {}, "health": {"platforms": {}, "sources": {}, "total_processed": 0}}"#,
+        )
+        .unwrap();
+        let state = read_state_file(&path).unwrap();
+        assert_eq!(
+            state.health.key_order,
+            vec![
+                "platforms".to_string(),
+                "sources".to_string(),
+                "total_processed".to_string()
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

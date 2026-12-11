@@ -258,7 +258,17 @@ pub fn run(
             defer_outside_window: false,
         };
         let outcome = match &window_refusal {
-            Some(refusal) => refusal.clone(),
+            Some(refusal) => {
+                // The shipped fire path calls `engine.post_manual` /
+                // `engine.post_text`, both of which end with
+                // `self.state.save()` — so an entry the gate refused still
+                // materialises `state.json` with the facts it already had (and a
+                // legacy `health` section gains `sources` at the END). Writing
+                // nothing left the file ABSENT where the shipped engine left a
+                // 491-byte document.
+                materialise_state(&config_dir);
+                refusal.clone()
+            }
             None => runtime.block_on(publish_live_with(&context, &request)),
         };
         let code = xpst_publish::report::live_exit_code(&outcome);
@@ -385,6 +395,19 @@ pub fn run(
         }
     }
     exit_code
+}
+
+/// `self.state.save()` — materialise `state.json` with the facts it already has.
+///
+/// The shipped fire path calls `engine.post_manual` / `engine.post_text`, both of
+/// which end with `self.state.save()`, and `StateStore.save()` writes the
+/// in-memory document `_load()` already ran `_ensure_state_keys` over. An entry
+/// the gate refused therefore still leaves a `state.json`, and a legacy `health`
+/// section gains `sources` at the END.
+fn materialise_state(config_dir: &Path) {
+    if let Ok(mut manager) = xpst_state::StateManager::open(config_dir) {
+        let _ = manager.save();
+    }
 }
 
 /// `entry_fire_route(entry)`: `video`, `image`, `carousel` or `text`.

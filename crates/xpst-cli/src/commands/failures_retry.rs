@@ -126,6 +126,11 @@ pub fn run(
             std::slice::from_ref(&plan.platform),
         ) {
             Some(refusal) => {
+                // The shipped `execute_failure_retry` calls `post_manual`, whose
+                // last act is `self.state.save()` — so a refused retry still
+                // materialises `state.json` with the facts it already had (and a
+                // legacy `health` section gains `sources` at the END).
+                materialise_state(&config_dir);
                 let document = xpst_publish::report::live_cli(
                     &refusal,
                     xpst_publish::report::live_exit_code(&refusal),
@@ -304,6 +309,20 @@ fn execute(
 fn clear_dead_letter(config_dir: &Path, video_id: &str) -> Result<(), xpst_state::StateError> {
     let mut manager = xpst_state::StateManager::open(config_dir)?;
     manager.clear_dead_letter_queue(video_id).map(|_| ())
+}
+
+/// `self.state.save()` — materialise `state.json` with the facts it already has.
+///
+/// The shipped `post_manual` ends with it whether or not anything published, and
+/// `StateStore.save()` writes the in-memory document `_load()` already ran
+/// `_ensure_state_keys` over. A batch attempt that published nothing therefore
+/// still leaves a `state.json`, and a legacy `health` section gains `sources` at
+/// the END. Writing only on a mutation left the file absent where the shipped
+/// engine left a document.
+fn materialise_state(config_dir: &Path) {
+    if let Ok(mut manager) = xpst_state::StateManager::open(config_dir) {
+        let _ = manager.save();
+    }
 }
 
 #[cfg(test)]

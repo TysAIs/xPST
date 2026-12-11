@@ -150,11 +150,14 @@ pub fn batch_window_refusal(
     }
     // `AntiBotProtection.next_posting_time()` is a LOCAL datetime — the same
     // clock `_get_local_time` reads — and `upload_to_platform` renders it with
-    // `datetime.isoformat()`, so the sentence carries the machine's own offset
-    // (`2026-12-09T08:00:00-07:00`), not UTC. Rendering it in UTC made the
-    // `metadata.resume_after` a different document from the shipped one.
+    // `datetime.isoformat()`. That value is NAIVE in production (`datetime.now()`
+    // with no `XPST_NOW_MS`) and AWARE under a pinned clock
+    // (`pinned.astimezone()`), so the sentence carries the machine's own offset
+    // only when the clock is pinned. Rendering the offset unconditionally made
+    // the Rust document a different one from the shipped engine's for the same
+    // instant, and no row could see it because every batch row pins the clock.
     let resume = window.next_opening(&now.to_zoned_datetime(crate::window::local_zone()));
-    let resume_after = resume.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+    let resume_after = crate::window::resume_after_isoformat(&resume, clock_is_pinned(env));
     let mut report = xpst_pipeline::pipeline::PlanReport::from_entries("window", Vec::new());
     for platform in targets {
         let entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
@@ -208,6 +211,12 @@ pub fn batch_window_refusal(
 /// deferral (the shipped `cli.py:6839` G11 branch: every row deferred → back to
 /// `pending` with the window's own resume instant, never `failed`), so it needs
 /// the instant the gate named.
+///
+/// The shipped branch parses the gate's string with `datetime.fromisoformat`,
+/// which yields a NAIVE value in production (the gate's own value is naive
+/// there) and an AWARE one under a pinned clock. `ScheduleManager.requeue` then
+/// runs it through `to_utc`, which reads a naive value as LOCAL wall clock — so
+/// the naive case must be resolved in the machine's zone, not in UTC.
 #[must_use]
 pub fn window_resume_after(outcome: &LiveOutcome) -> Option<jiff::Timestamp> {
     let LiveOutcome::Published { report, .. } = outcome else {
@@ -223,12 +232,43 @@ pub fn window_resume_after(outcome: &LiveOutcome) -> Option<jiff::Timestamp> {
             .metadata
             .get("resume_after")
             .and_then(Value::as_str)
-            .and_then(xpst_state::status::parse_instant)
+            .and_then(parse_resume_instant)
     })
+}
+
+/// `datetime.fromisoformat(...)` + `to_utc(...)`: an offset-bearing string is an
+/// instant, a naive one is LOCAL wall clock.
+#[must_use]
+pub fn parse_resume_instant(raw: &str) -> Option<jiff::Timestamp> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(instant) = text.parse::<jiff::Timestamp>() {
+        return Some(instant);
+    }
+    let civil: jiff::civil::DateTime = text.parse().ok()?;
+    civil
+        .to_zoned_datetime(crate::window::local_zone())
+        .ok()
+        .map(|zoned| zoned.timestamp())
 }
 
 /// The shipped `upload_to_platform` anti-bot sentence.
 pub const BATCH_WINDOW_SENTENCE: &str = "Outside posting hours (8am-11pm), deferred";
+
+/// Whether the caller's clock came from `XPST_NOW_MS`.
+///
+/// `anti_bot._get_local_time` returns an AWARE local datetime when the variable
+/// is set and parses, and a NAIVE `datetime.now()` when it is unset (or
+/// unparseable). The gate's `resume_after` is that value's `.isoformat()`, so
+/// the awareness is part of the document.
+#[must_use]
+pub fn clock_is_pinned(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env("XPST_NOW_MS")
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .is_some()
+}
 
 /// Stamp a candidate's own identity onto a window refusal.
 ///
@@ -536,5 +576,112 @@ mod tests {
     fn an_open_window_has_no_refusal() {
         let refusal = batch_window_refusal(&env_at(inside_instant()), &["youtube".to_owned()]);
         assert!(refusal.is_none());
+    }
+
+    /// The gate's `resume_after` is NAIVE in production and AWARE under a pinned
+    /// clock, because `anti_bot._get_local_time` returns `datetime.now()` when
+    /// `XPST_NOW_MS` is unset and `pinned.astimezone()` when it is.
+    ///
+    /// Rendering the offset unconditionally made the Rust document a different
+    /// one from the shipped engine's for the same instant, and no row could see
+    /// it: every batch row pins the clock, which is exactly the condition that
+    /// makes Python's value aware.
+    #[test]
+    fn the_resume_instant_is_naive_unless_the_clock_is_pinned() {
+        let targets = ["youtube".to_owned()];
+        // Pinned: the offset is part of the document.
+        let pinned = batch_window_refusal(&env_at(outside_instant()), &targets)
+            .expect("the window is closed at 02:00 local");
+        let pinned_resume = resume_of(&pinned);
+        assert!(
+            pinned_resume.contains('+') || pinned_resume[10..].contains('-'),
+            "a pinned clock renders the local offset: `{pinned_resume}`"
+        );
+        // Unpinned: `datetime.now()` is naive, so `.isoformat()` carries none.
+        let unpinned = batch_window_refusal(&|_: &str| None, &targets);
+        let Some(unpinned) = unpinned else {
+            // The real clock is inside the window on this runner; the branch is
+            // still pinned by the unit test below, which does not need a clock.
+            return;
+        };
+        let unpinned_resume = resume_of(&unpinned);
+        assert!(
+            !unpinned_resume.contains('+') && !unpinned_resume[10..].contains('-'),
+            "an unpinned clock renders a NAIVE local datetime: `{unpinned_resume}`"
+        );
+        assert_eq!(
+            unpinned_resume.len(),
+            "2026-12-11T08:00:00".len(),
+            "`{unpinned_resume}` is `datetime.isoformat()` with no offset"
+        );
+    }
+
+    /// The two renderings of one instant, without needing a clock at all.
+    #[test]
+    fn the_resume_renderer_follows_the_clock_pin() {
+        let zone = crate::window::local_zone();
+        let opening = jiff::civil::date(2026, 12, 11)
+            .at(8, 0, 0, 0)
+            .to_zoned_datetime(zone.clone())
+            .expect("08:00 exists");
+        let naive = crate::window::resume_after_isoformat(&opening, false);
+        let aware = crate::window::resume_after_isoformat(&opening, true);
+        assert_eq!(naive, "2026-12-11T08:00:00");
+        assert!(
+            aware.starts_with("2026-12-11T08:00:00"),
+            "`{aware}` keeps the wall clock"
+        );
+        assert_eq!(
+            aware.len(),
+            "2026-12-11T08:00:00".len() + 6,
+            "`{aware}` carries `±HH:MM`"
+        );
+        // A zero-offset zone renders the same wall clock either way; the offset
+        // is the only difference.
+        assert_eq!(&aware[..19], &naive[..19]);
+    }
+
+    /// The gate's `metadata.resume_after` as a string.
+    fn resume_of(outcome: &LiveOutcome) -> String {
+        let LiveOutcome::Published { report, .. } = outcome else {
+            panic!("a gate refusal is a published outcome carrying failed rows");
+        };
+        let entry = report.entries().first().expect("one row per destination");
+        let Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) = &entry.outcome
+        else {
+            panic!("the gate's row is a failure");
+        };
+        failed
+            .metadata
+            .get("resume_after")
+            .and_then(Value::as_str)
+            .expect("the row carries the resume instant")
+            .to_owned()
+    }
+
+    /// `datetime.fromisoformat` + `to_utc`: an offset-bearing string is an
+    /// instant, a naive one is LOCAL wall clock.
+    ///
+    /// `ScheduleManager.requeue` runs the gate's string through exactly that
+    /// pair, so a naive `2026-12-11T08:00:00` must land on 08:00 in the machine's
+    /// zone — not 08:00 UTC, which is a different instant everywhere else.
+    #[test]
+    fn a_naive_resume_instant_is_local_wall_clock() {
+        let zone = crate::window::local_zone();
+        let naive = parse_resume_instant("2026-12-11T08:00:00").expect("a naive stamp");
+        let local = naive.to_zoned_datetime(zone.clone());
+        assert_eq!(local.hour(), 8);
+        assert_eq!(local.minute(), 0);
+        // The aware form of the same wall clock is the same instant.
+        let aware = parse_resume_instant(&crate::window::resume_after_isoformat(&local, true))
+            .expect("an aware stamp");
+        assert_eq!(aware, naive);
+        // …and an explicit UTC stamp is NOT reinterpreted as local: the same
+        // wall clock in UTC is `offset` seconds EARLIER as an instant.
+        let utc = parse_resume_instant("2026-12-11T08:00:00+00:00").expect("a UTC stamp");
+        assert_eq!(
+            utc.as_millisecond(),
+            naive.as_millisecond() + i64::from(local.offset().seconds()) * 1000
+        );
     }
 }

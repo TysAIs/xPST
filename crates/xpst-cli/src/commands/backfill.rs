@@ -170,6 +170,13 @@ pub fn run(
             // `CrossPostResult`, whose `video_id` is the FILE-derived key
             // (`<stem>-<content_hash[:8]>`) — not the record it was selected
             // from — and whose caption is the record's.
+            //
+            // `post_manual` also ends with `self.state.save()`, so a candidate
+            // the gate refused still materialises `state.json` with the facts it
+            // already had (and a legacy `health` section gains `sources` at the
+            // END). Leaving the seed untouched was a different document for the
+            // same act.
+            materialise_state(&config_dir);
             let published_id = xpst_publish::live::video_id_for(
                 &PostRequest {
                     media_paths: vec![video_path.display().to_string()],
@@ -283,6 +290,19 @@ pub fn run(
         }
     }
     exit_code
+}
+
+/// `self.state.save()` — materialise `state.json` with the facts it already has.
+///
+/// The shipped `post_manual` ends with it whether or not anything published, and
+/// `StateStore.save()` writes the in-memory document `_load()` already ran
+/// `_ensure_state_keys` over. A candidate the gate refused therefore still
+/// leaves a `state.json`, and a legacy `health` section gains `sources` at the
+/// END.
+fn materialise_state(config_dir: &Path) {
+    if let Ok(mut manager) = xpst_state::StateManager::open(config_dir) {
+        let _ = manager.save();
+    }
 }
 
 /// The plain-text rendering of one `_result_to_dict` row.

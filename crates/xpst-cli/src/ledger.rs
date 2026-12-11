@@ -222,7 +222,7 @@ pub const DEVIATIONS: &[&str] = &[
      each other, but the RECORD FORMAT is this engine's. A `watch` loop journals one \
      record per cycle, so `watch` prunes the records that are finished (every destination \
      settled, no lease in flight) and older than a day; the shipped engine has no \
-     collector. Pinned by `crates/xpst-pipeline/tests/prune.rs`.",
+     collector. Pinned by `crates/xpst-pipeline/tests/prune.rs`. **Every batch command that reaches the composition root journals one** — `run`, `watch`, `schedule run`, `backfill` and `failures retry` — so a scratch profile that ran any of them carries a `plans/` directory the shipped engine never creates; the rows that pin a batch command's files therefore record `state.json`/`schedule.json` only, and `plans/` is this divergence rather than a row.",
     "`schedule list` is read-only: Python's manager creates `<profile>/.schedule.lock`, \
      creates the profile directory and quarantines a corrupt store file. The listing is \
      identical either way.",

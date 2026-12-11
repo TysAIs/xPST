@@ -155,17 +155,25 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         // media path); a download that fails is a per-candidate failure, so the
         // tool reports it instead of publishing the item URL.
         batch_runs.push(match &window_refusal {
-            Some(refusal) => xpst_publish::candidates::CandidateRun {
-                video_id: video.video_id.clone(),
-                caption: video.caption.clone(),
-                media_path: None,
-                download_error: None,
-                outcome: Some(xpst_publish::candidates::with_candidate_identity(
-                    refusal,
-                    &video.video_id,
-                    &video.caption,
-                )),
-            },
+            Some(refusal) => {
+                // The shipped `check_and_post` → `_process_video` → the engine's
+                // `self.state.save()` after each video, so a candidate the gate
+                // refused still materialises `state.json` with the facts it
+                // already had (and a legacy `health` section gains `sources` at
+                // the END).
+                materialise_state(&config_dir);
+                xpst_publish::candidates::CandidateRun {
+                    video_id: video.video_id.clone(),
+                    caption: video.caption.clone(),
+                    media_path: None,
+                    download_error: None,
+                    outcome: Some(xpst_publish::candidates::with_candidate_identity(
+                        refusal,
+                        &video.video_id,
+                        &video.caption,
+                    )),
+                }
+            }
             None => xpst_publish::candidates::publish_candidate(
                 &batch, &service, video, &targets, &downloads,
             ),
@@ -350,17 +358,24 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
     };
-    // The anti-bot gate, asked once: the shipped `engine.backfill` →
-    // `post_manual` reaches `upload_to_platform` with `ignore_window=False`, so
-    // outside 08:00–23:00 local every destination fails with `Outside posting
-    // hours (8am-11pm), deferred` and nothing is queued.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The anti-bot gate, asked PER CANDIDATE with that candidate's own `missing`
+    // set — the shipped `engine.backfill` → `post_manual(missing_platforms)`
+    // shape. Asking it once with the REQUESTED target set stamped a gate failure
+    // onto a candidate that was already posted to every requested destination,
+    // where the shipped engine skips it (`engine.py:1370-1371`).
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
             continue;
         }
-        if let Some(refusal) = &window_refusal {
+        if let Some(refusal) =
+            xpst_publish::candidates::batch_window_refusal(&env, &candidate.missing)
+        {
+            // `post_manual` ends with `self.state.save()`, so a candidate the
+            // gate refused still materialises `state.json` with the facts it
+            // already had (and a legacy `health` section gains `sources` at the
+            // END).
+            materialise_state(&config_dir);
             let published_id = xpst_publish::live::video_id_for(
                 &PostRequest {
                     media_paths: vec![video_path.display().to_string()],
@@ -383,7 +398,7 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
                 media_path: Some(video_path.display().to_string()),
                 download_error: None,
                 outcome: Some(xpst_publish::candidates::with_candidate_identity(
-                    refusal,
+                    &refusal,
                     &published_id,
                     &candidate.caption,
                 )),
@@ -539,7 +554,14 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         &env,
         std::slice::from_ref(&plan.platform),
     ) {
-        Some(refusal) => refusal,
+        Some(refusal) => {
+            // The shipped `execute_failure_retry` calls `post_manual`, whose last
+            // act is `self.state.save()` — so a refused retry still materialises
+            // `state.json` with the facts it already had (and a legacy `health`
+            // section gains `sources` at the END).
+            materialise_state(&config_dir);
+            refusal
+        }
         None => publish(&view, &config_dir, &env, &host, &request),
     };
     let document = xpst_publish::report::live_mcp(&outcome);
@@ -638,6 +660,19 @@ fn batch_results(outcomes: &[LiveOutcome]) -> Vec<BatchResult> {
             xpst_publish::batch::result_from_live(&format!("result-{index}"), outcome)
         })
         .collect()
+}
+
+/// `self.state.save()` — materialise `state.json` with the facts it already has.
+///
+/// The shipped `post_manual` / `post_text` end with it whether or not anything
+/// published, and `StateStore.save()` writes the in-memory document `_load()`
+/// already ran `_ensure_state_keys` over. A batch attempt that published nothing
+/// therefore still leaves a `state.json`, and a legacy `health` section gains
+/// `sources` at the END.
+fn materialise_state(config_dir: &std::path::Path) {
+    if let Ok(mut manager) = xpst_state::StateManager::open(config_dir) {
+        let _ = manager.save();
+    }
 }
 
 /// `video.download_dir`, expanded, with the shipped default.

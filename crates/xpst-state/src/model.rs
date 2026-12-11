@@ -186,6 +186,50 @@ impl State {
     pub fn video_mut(&mut self, video_id: &str) -> Option<&mut Value> {
         self.posted_videos.get_mut(video_id)
     }
+
+    /// `StateStore._ensure_state_keys(state)` — the LOAD-time `setdefault`s.
+    ///
+    /// The shipped `StateStore._load` runs this on every read, so the in-memory
+    /// document always carries `version`, `posted_videos`, `content_hashes` and
+    /// — when the file has a `health` section — `health.sources`. `save()`
+    /// writes that in-memory document, which is why a batch attempt that
+    /// publishes nothing still materialises a `state.json` whose legacy
+    /// `health` section has gained `sources` at the END.
+    ///
+    /// Two rules are contract:
+    ///
+    /// * a key the file already carried keeps its POSITION — `setdefault` only
+    ///   appends, so a legacy `health` section that predates `sources` gains it
+    ///   last, and a root document that predates `content_hashes` gains that
+    ///   last;
+    /// * a key the file did not carry is added with the shipped default, so a
+    ///   document this engine merely READ is the document Python would have
+    ///   written after reading it.
+    ///
+    /// `health` itself is only defaulted when the file has NO `health` section
+    /// (Python's `state.setdefault("health", {...})`), and the default is
+    /// `_empty_state`'s full block.
+    pub fn ensure_state_keys(&mut self) {
+        if !self.key_order.iter().any(|key| key == "version") {
+            self.key_order.push("version".to_string());
+        }
+        if !self.key_order.iter().any(|key| key == "posted_videos") {
+            self.key_order.push("posted_videos".to_string());
+        }
+        if !self.key_order.iter().any(|key| key == "content_hashes") {
+            self.key_order.push("content_hashes".to_string());
+        }
+        if !self.key_order.iter().any(|key| key == "health") {
+            // `state.setdefault("health", {...})` — the whole `_empty_state`
+            // block, appended last.
+            self.health = Health::default();
+            self.key_order.push("health".to_string());
+        } else if !self.health.key_order.iter().any(|key| key == "sources") {
+            // `state["health"].setdefault("sources", {})` — appended to the
+            // section's own order, never inserted at the schema's position.
+            self.health.key_order.push("sources".to_string());
+        }
+    }
 }
 
 /// One tracked video.

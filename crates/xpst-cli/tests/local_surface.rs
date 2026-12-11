@@ -1194,6 +1194,49 @@ fn mask_file_keys(text: &str, keys: &[String]) -> String {
     masked
 }
 
+/// The negative half of a batch row's file assertion.
+///
+/// The shipped `post_manual` / `post_text` end with `self.state.save()`, so a
+/// batch attempt ALWAYS leaves a `state.json` — and a legacy `health` section
+/// gains `sources` at the END. A row that seeds one must see it CHANGED; a row
+/// that seeds none must see it written. Leaving the seed untouched was the
+/// defect, and no batch row recorded `state.json` at all, so nothing could see
+/// it.
+fn assert_files_absent_after(row: &Value, profile: &Profile, scenario: &str) {
+    let Some(absent) = row.get("files_absent_after").and_then(Value::as_array) else {
+        return;
+    };
+    for relative in absent.iter().filter_map(Value::as_str) {
+        let path = profile.path().join(relative);
+        let seed = row
+            .get("seed_after")
+            .and_then(Value::as_object)
+            .and_then(|seed| seed.get(relative))
+            .and_then(Value::as_str);
+        let Some(seed) = seed else {
+            // The row seeded nothing, so the claim is "the shipped engine
+            // materialises it": the file must EXIST.
+            assert!(
+                path.exists(),
+                "scenario `{scenario}`: {relative} was not written but the shipped engine \
+                 materialises it"
+            );
+            continue;
+        };
+        let actual = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("scenario `{scenario}`: {relative} unreadable: {error}"))
+            .replace(&profile.path().display().to_string(), "<PROFILE>");
+        let actual = mask_file_keys(&actual, &mask_list(row, "mask_file_keys"));
+        let seed = seed.replace("PROFILE", &profile.path().display().to_string());
+        let seed = seed.replace(&profile.path().display().to_string(), "<PROFILE>");
+        assert_ne!(
+            actual, seed,
+            "scenario `{scenario}`: {relative} was left untouched but the shipped engine \
+             materialises it"
+        );
+    }
+}
+
 fn assert_files_match(row: &Value, profile: &Profile, scenario: &str) {
     // The negative half: a row that pins a file's ABSENCE (a batch command that
     // must not queue a `schedule.json` the shipped engine never writes).
@@ -1205,6 +1248,10 @@ fn assert_files_match(row: &Value, profile: &Profile, scenario: &str) {
             );
         }
     }
+    // …and the same for a file the row SEEDS: a batch command that leaves the
+    // seed untouched is a different document from the shipped engine's, which
+    // materialises `state.json` on every attempt.
+    assert_files_absent_after(row, profile, scenario);
     let Some(expected) = row.get("files").and_then(Value::as_object) else {
         return;
     };
@@ -1337,6 +1384,7 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 );
                 assert_payload_matches(&row["stdout_json"], &actual, name);
                 assert_files_match(row, &profile, name);
+                assert_files_absent_after(row, &profile, name);
             }
             "stdout" => {
                 assert_eq!(
@@ -1357,6 +1405,11 @@ fn every_recorded_scenario_matches_the_python_engine() {
                 // five review rounds: every batch row is a `stdout` row, so
                 // `files` was recorded and never asserted.
                 assert_files_match(row, &profile, name);
+                // …and the negative half: a batch command that leaves a seeded
+                // `state.json` untouched (or writes none at all) is a different
+                // document from the shipped engine's, which materialises it on
+                // every attempt.
+                assert_files_absent_after(row, &profile, name);
             }
             "text" => {
                 // The config-error path is Rich text on stdout plus a

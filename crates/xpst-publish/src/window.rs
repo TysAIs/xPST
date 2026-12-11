@@ -127,6 +127,35 @@ impl PostingWindow {
     }
 }
 
+/// `AntiBotProtection.next_posting_time().isoformat()` — the gate's resume instant.
+///
+/// The shipped `_get_local_time()` returns `datetime.now()` — **naive** — when
+/// `XPST_NOW_MS` is unset, and an AWARE local datetime when it is pinned
+/// (`pinned.astimezone()`). `upload_to_platform` renders whichever it got with
+/// `.isoformat()`, so the shipped sentence is `2026-12-11T08:00:00` with no
+/// offset in production and `2026-12-09T08:00:00-07:00` under a pinned clock.
+///
+/// Rendering the offset unconditionally made the Rust engine's document a
+/// different one from the shipped engine's for the same instant — invisible to
+/// every batch row, because every batch row pins the clock, which is exactly the
+/// condition that makes Python's value aware.
+///
+/// `pinned` is whether the caller's clock came from `XPST_NOW_MS`.
+#[must_use]
+pub fn resume_after_isoformat(resume: &ZonedDateTime, pinned: bool) -> String {
+    if pinned {
+        if resume.subsec_nanosecond() / 1_000 == 0 {
+            resume.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+        } else {
+            resume.strftime("%Y-%m-%dT%H:%M:%S%.6f%:z").to_string()
+        }
+    } else if resume.subsec_nanosecond() / 1_000 == 0 {
+        resume.strftime("%Y-%m-%dT%H:%M:%S").to_string()
+    } else {
+        resume.strftime("%Y-%m-%dT%H:%M:%S%.6f").to_string()
+    }
+}
+
 /// What a real run would do instead of publishing right now.
 ///
 /// `_deferral_dry_run_note()`'s two shapes: a paused deployment REFUSES (and
