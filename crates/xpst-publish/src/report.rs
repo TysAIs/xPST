@@ -159,7 +159,20 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
             entry.insert("status".to_owned(), json!("failed"));
             entry.insert("post_url".to_owned(), Value::Null);
             entry.insert("post_id".to_owned(), Value::Null);
-            entry.insert("error".to_owned(), json!(refused.detail));
+            // The shipped `unsupported_format_result` carries the engine's own
+            // sentence (`UNSUPPORTED_FORMAT: …` / `THREADS_NEEDS_URL: …`), not
+            // the planner's, which appends the destination's envelope. A plan
+            // refusal is re-rendered from the engine's helper so the two
+            // documents agree.
+            let detail = if refused.plan_state
+                == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
+            {
+                crate::candidates::unsupported_format_detail(platform, refused)
+                    .unwrap_or_else(|| refused.detail.clone())
+            } else {
+                refused.detail.clone()
+            };
+            entry.insert("error".to_owned(), json!(detail));
             entry.insert("platform".to_owned(), json!(platform));
             // `UploadResult.retryable` is `False` for a refusal the engine built
             // (`skipped_unconnected_result`, `unsupported_format_result`), so the
@@ -377,7 +390,13 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
             payload.insert("caption".to_owned(), json!(caption));
             payload.insert("all_success".to_owned(), json!(false));
             payload.insert("partial_success".to_owned(), json!(false));
-            payload.insert("platforms".to_owned(), Value::Object(platforms_map(states)));
+            payload.insert(
+                "platforms".to_owned(),
+                Value::Object(platforms_from_states(
+                    states,
+                    &composition.detected_content_type,
+                )),
+            );
             payload.insert(
                 "content_type".to_owned(),
                 json!(composition.detected_content_type),
@@ -547,19 +566,29 @@ pub fn batch_mcp(outcome: &LiveOutcome) -> Value {
             .cloned()
             .unwrap_or_else(|| json!({})),
     );
+    // `CrossPostResult.all_success` / `partial_success` are the ENGINE's own
+    // flags (`update_status`, `engine.py:225-234`): every row published, or at
+    // least one did. The live `post` document's `status == "posted"` is a
+    // different question — it is false for a partial run — so deriving them
+    // from the status word reported `partial_success: false` for a run where
+    // YouTube was already posted and X failed, which the shipped
+    // `_serialize_result` reports as `true`.
+    let rows: Vec<Value> = payload
+        .get("results")
+        .and_then(Value::as_object)
+        .map(|rows| rows.values().cloned().collect())
+        .unwrap_or_default();
+    let published = rows
+        .iter()
+        .filter(|row| row.get("success").and_then(Value::as_bool) == Some(true))
+        .count();
     payload.insert(
         "all_success".to_owned(),
-        document
-            .get("all_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(!rows.is_empty() && published == rows.len()),
     );
     payload.insert(
         "partial_success".to_owned(),
-        document
-            .get("partial_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(published > 0 && published < rows.len()),
     );
     payload.insert(
         "quota_blocked".to_owned(),
@@ -615,7 +644,10 @@ pub fn live_mcp(outcome: &LiveOutcome) -> Value {
             let mut payload = serde_json::Map::new();
             payload.insert("video_id".to_owned(), json!(video_id));
             payload.insert("caption".to_owned(), json!(caption));
-            payload.insert("results".to_owned(), Value::Object(results_map(states)));
+            payload.insert(
+                "results".to_owned(),
+                Value::Object(results_map(states, &composition.detected_content_type)),
+            );
             payload.insert("all_success".to_owned(), json!(false));
             payload.insert("partial_success".to_owned(), json!(false));
             payload.insert("quota_blocked".to_owned(), json!({}));
@@ -702,6 +734,40 @@ fn platforms_from_report(report: &PlanReport) -> serde_json::Map<String, Value> 
     platforms
 }
 
+/// `platforms.<p>` for a run that attempted nothing: one entry per plan row.
+///
+/// A plan refusal is re-rendered from the engine's own helper
+/// (`unsupported_format_result`), so the row carries the shipped sentence rather
+/// than the planner's envelope-bearing one.
+fn platforms_from_states(states: &[Value], content_type: &str) -> serde_json::Map<String, Value> {
+    let mut platforms = serde_json::Map::new();
+    for state in states {
+        let Some(platform) = state.get("platform").and_then(Value::as_str) else {
+            continue;
+        };
+        if state.get("state").and_then(Value::as_str) == Some("unsupported_format") {
+            if let Some(sentence) =
+                crate::candidates::unsupported_format_sentence(platform, content_type)
+            {
+                let mut entry = serde_json::Map::new();
+                entry.insert("success".to_owned(), json!(false));
+                entry.insert("outcome".to_owned(), json!("failed"));
+                entry.insert("status".to_owned(), json!("failed"));
+                entry.insert("post_url".to_owned(), Value::Null);
+                entry.insert("post_id".to_owned(), Value::Null);
+                entry.insert("error".to_owned(), json!(sentence));
+                entry.insert("platform".to_owned(), json!(platform));
+                entry.insert("retryable".to_owned(), json!(false));
+                entry.insert("terminal".to_owned(), json!(true));
+                platforms.insert(platform.to_owned(), Value::Object(entry));
+                continue;
+            }
+        }
+        platforms.insert(platform.to_owned(), cli_entry_from_state(state));
+    }
+    platforms
+}
+
 /// `results.<p>` for the MCP tool, from the pipeline's own report.
 fn results_from_report(report: &PlanReport) -> serde_json::Map<String, Value> {
     let mut results = serde_json::Map::new();
@@ -716,26 +782,17 @@ fn results_from_report(report: &PlanReport) -> serde_json::Map<String, Value> {
     results
 }
 
-/// `platforms.<p>` for a run that attempted nothing: one entry per plan row.
-fn platforms_map(states: &[Value]) -> serde_json::Map<String, Value> {
-    let mut platforms = serde_json::Map::new();
-    for state in states {
-        let Some(platform) = state.get("platform").and_then(Value::as_str) else {
-            continue;
-        };
-        platforms.insert(platform.to_owned(), cli_entry_from_state(state));
-    }
-    platforms
-}
-
 /// `results.<p>` for a run that attempted nothing: `asdict(UploadResult)`.
-fn results_map(states: &[Value]) -> serde_json::Map<String, Value> {
+fn results_map(states: &[Value], content_type: &str) -> serde_json::Map<String, Value> {
     let mut results = serde_json::Map::new();
     for state in states {
         let Some(platform) = state.get("platform").and_then(Value::as_str) else {
             continue;
         };
-        results.insert(platform.to_owned(), mcp_entry_from_state(state));
+        results.insert(
+            platform.to_owned(),
+            mcp_entry_from_state(state, content_type),
+        );
     }
     results
 }
@@ -790,7 +847,7 @@ fn cli_entry_from_state(state: &Value) -> Value {
 }
 
 /// The MCP tool's `results.<p>` entry, from a canonical state row.
-fn mcp_entry_from_state(state: &Value) -> Value {
+fn mcp_entry_from_state(state: &Value, content_type: &str) -> Value {
     let platform = state.get("platform").and_then(Value::as_str).unwrap_or("");
     let word = state.get("state").and_then(Value::as_str).unwrap_or("");
     let reason = state.get("reason").cloned().unwrap_or(Value::Null);
@@ -817,23 +874,43 @@ fn mcp_entry_from_state(state: &Value) -> Value {
             entry.insert("metadata".to_owned(), json!({}));
         }
         _ => {
+            // The shipped `unsupported_format_result` carries the engine's own
+            // sentence and its `{state, unsupported_format, content_type}`
+            // metadata; the plan's row carries the planner's envelope-bearing
+            // line and no metadata. Re-render the refusal from the engine's
+            // helper so the two documents agree.
+            let (error, metadata) = if word == "unsupported_format" {
+                match crate::candidates::unsupported_format_sentence(platform, content_type) {
+                    Some(sentence) => (
+                        json!(sentence),
+                        json!({
+                            "state": "unsupported_format",
+                            "unsupported_format": true,
+                            "content_type": content_type,
+                        }),
+                    ),
+                    None => (reason, json!({})),
+                }
+            } else {
+                let mut metadata = serde_json::Map::new();
+                if word == "skipped_unconnected" {
+                    metadata.insert("state".to_owned(), json!("skipped_unconnected"));
+                    metadata.insert("skipped_unconnected".to_owned(), json!(true));
+                    metadata.insert(
+                        "connect_command".to_owned(),
+                        json!(format!("xpst connect {platform}")),
+                    );
+                }
+                (reason, Value::Object(metadata))
+            };
             entry.insert("success".to_owned(), json!(false));
             entry.insert("post_id".to_owned(), Value::Null);
             entry.insert("post_url".to_owned(), Value::Null);
-            entry.insert("error".to_owned(), reason);
+            entry.insert("error".to_owned(), error);
             entry.insert("outcome".to_owned(), json!("failed"));
             entry.insert("status".to_owned(), json!("failed"));
             entry.insert("retryable".to_owned(), json!(false));
-            let mut metadata = serde_json::Map::new();
-            if word == "skipped_unconnected" {
-                metadata.insert("state".to_owned(), json!("skipped_unconnected"));
-                metadata.insert("skipped_unconnected".to_owned(), json!(true));
-                metadata.insert(
-                    "connect_command".to_owned(),
-                    json!(format!("xpst connect {platform}")),
-                );
-            }
-            entry.insert("metadata".to_owned(), Value::Object(metadata));
+            entry.insert("metadata".to_owned(), metadata);
         }
     }
     entry.insert("platform".to_owned(), json!(platform));
@@ -871,7 +948,13 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
                 .as_ref()
                 .map_or(Value::Null, |detail| json!(detail)),
             None,
-            json!({}),
+            // The shipped `_process_video` records an already-live destination as
+            // `UploadResult(success=True, metadata={"already_posted": True})`
+            // (`engine.py:726-733`), and `dataclasses.asdict` serves that
+            // metadata verbatim — so the MCP document carries the marker. An
+            // empty object here was a different document for the same fact (and
+            // the batch verdict's `attempted()` reads the marker).
+            json!({"already_posted": true}),
         ),
         DestinationOutcome::Deferred(deferred) => {
             // The shipped `UploadResult` for a 429 is a FAILURE carrying the
@@ -908,7 +991,14 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             "failed",
             Value::Null,
             Value::Null,
-            json!(refused.detail),
+            // The shipped `unsupported_format_result` sentence, not the
+            // planner's envelope-bearing one.
+            if refused.plan_state == Some(xpst_core::plan::DestinationState::UnsupportedFormat) {
+                crate::candidates::unsupported_format_detail(platform, refused)
+                    .map_or_else(|| json!(refused.detail), |sentence| json!(sentence))
+            } else {
+                json!(refused.detail)
+            },
             Some(false),
             // A limits refusal is the shipped cooldown branch, whose
             // `UploadResult` metadata the MCP document serves verbatim; every
@@ -1024,7 +1114,7 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             let attempted: Vec<&str> = report
                 .entries()
                 .iter()
-                .filter(|entry| entry.attempted_this_run)
+                .filter(|entry| counts_as_attempt(entry))
                 .map(|entry| entry.platform.as_str())
                 .collect();
             if attempted.is_empty() {
@@ -1033,7 +1123,7 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             let mut codes: Vec<i32> = report
                 .entries()
                 .iter()
-                .filter(|entry| entry.attempted_this_run)
+                .filter(|entry| counts_as_attempt(entry))
                 .filter_map(|entry| entry.outcome.as_ref())
                 .filter_map(failure_exit_code)
                 .collect();
@@ -1056,6 +1146,29 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             }
         }
     }
+}
+
+/// Whether a report entry counts as an ATTEMPT for the exit-code verdict.
+///
+/// The shipped `attempted()` drops only `already_posted`, `deferred` and
+/// `skipped_unconnected` rows. A destination the content profile refused
+/// (`_content_refusal`, `engine.py:143`) is NOT dropped: it is a real attempt
+/// that failed, and its `UNSUPPORTED_FORMAT` sentence maps to
+/// `EXIT_PLATFORM_UNAVAILABLE`. The pipeline marks such a row
+/// `attempted_this_run = false` (no provider was called), so the verdict asks
+/// the outcome's own plan state instead — without this a `schedule run` entry
+/// whose only destination cannot publish video exited 0 and was marked
+/// `completed` where the shipped engine exits 10 and marks it `failed`.
+fn counts_as_attempt(entry: &xpst_pipeline::pipeline::DestinationReport) -> bool {
+    if entry.attempted_this_run {
+        return true;
+    }
+
+    matches!(
+        entry.outcome.as_ref(),
+        Some(DestinationOutcome::Refused(refused))
+            if refused.plan_state == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
+    )
 }
 
 /// `post_failure_exit_code`: the family one failure belongs to.

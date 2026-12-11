@@ -127,6 +127,17 @@ pub struct Row {
     pub deferred: bool,
     /// `metadata.state == "skipped_unconnected"`.
     pub skipped_unconnected: bool,
+    /// `metadata.state == "unsupported_format"` — a destination the content
+    /// profile refused BEFORE `upload_to_platform` (`engine.py:143`).
+    ///
+    /// The shipped `attempted()` does NOT drop this row: `_content_refusal`
+    /// settles it in `post_manual`/`_process_video` and the row is a real
+    /// attempt that failed, so it decides the verdict (`UNSUPPORTED` →
+    /// `EXIT_PLATFORM_UNAVAILABLE`). Reading it as a non-attempt made a
+    /// `schedule run` entry whose only destination cannot publish video report
+    /// SUCCESS (exit 0, entry `completed`) where the shipped engine exits 10
+    /// and marks the entry `failed`.
+    pub unsupported_format: bool,
 }
 
 impl Row {
@@ -146,6 +157,7 @@ impl Row {
             already_posted: false,
             deferred: entry.get("outcome").and_then(Value::as_str) == Some("deferred"),
             skipped_unconnected: false,
+            unsupported_format: false,
         }
     }
 
@@ -394,6 +406,33 @@ pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
                 destination,
                 xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(_)
             );
+            // `attempted()` also drops a row whose `metadata.state` is
+            // `skipped_unconnected` (R3: the account is not connected, nothing
+            // was attempted there, and it is not a failure). The CLI entry does
+            // not carry `metadata`, so the outcome's own plan verdict is asked —
+            // without it a batch whose only row was a requested-but-unconnected
+            // destination counted as an attempt and exited 1 where Python
+            // exited 0.
+            row.skipped_unconnected = matches!(
+                destination,
+                xpst_pipeline::outcome::DestinationOutcome::Refused(refused)
+                    if refused.plan_state
+                        == Some(xpst_core::plan::DestinationState::SkippedUnconnected)
+            );
+            // `attempted()` keeps a row the content profile refused: the shipped
+            // `_content_refusal` settles it BEFORE `upload_to_platform` and the
+            // row is a real attempt that failed (`UNSUPPORTED_FORMAT` →
+            // `EXIT_PLATFORM_UNAVAILABLE`). The CLI entry carries no `metadata`,
+            // so the outcome's own plan verdict is asked — without it a
+            // `schedule run` entry whose only destination cannot publish video
+            // counted as a non-attempt and the entry was marked `completed`
+            // where the shipped engine marks it `failed` and exits 10.
+            row.unsupported_format = matches!(
+                destination,
+                xpst_pipeline::outcome::DestinationOutcome::Refused(refused)
+                    if refused.plan_state
+                        == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
+            );
             rows.push(row);
         }
     }
@@ -593,6 +632,231 @@ mod tests {
         assert_eq!(limited[0].video_id, "ttclip");
         // A source nothing came from selects nothing.
         assert!(candidates_for_source(&state, &targets, 10, Some("instagram")).is_empty());
+    }
+
+    /// A candidate's `missing` set is its OWN, not the requested target set.
+    ///
+    /// The shipped `engine.backfill` → `post_manual(missing_platforms)` asks the
+    /// anti-bot gate per candidate with that candidate's own missing set
+    /// (`engine.py:1370-1371`), so a record already posted to one requested
+    /// destination is not stamped with a gate failure for it. The MCP
+    /// `xpst_backfill` asked the gate once with the REQUESTED set, which is the
+    /// defect this pins: the selection half must hand the gate the per-record
+    /// set, and a fully posted record must not be a candidate at all.
+    #[test]
+    fn a_candidate_carries_its_own_missing_set() {
+        let state = serde_json::json!({
+            "posted_videos": {
+                "half": {
+                    "caption": "half",
+                    "source_platform": "tiktok",
+                    "posted_to": {"youtube": {"id": "abc"}},
+                },
+                "none": {
+                    "caption": "none",
+                    "source_platform": "tiktok",
+                    "posted_to": {},
+                },
+                "full": {
+                    "caption": "full",
+                    "source_platform": "tiktok",
+                    "posted_to": {"youtube": {"id": "abc"}, "x": {"id": "1"}},
+                },
+            }
+        });
+        let targets = vec!["youtube".to_string(), "x".to_string()];
+        let selected = candidates_for_source(&state, &targets, 10, Some("tiktok"));
+        let by_id: std::collections::BTreeMap<&str, &Vec<String>> = selected
+            .iter()
+            .map(|candidate| (candidate.video_id.as_str(), &candidate.missing))
+            .collect();
+        // The record already posted to youtube is missing ONLY x.
+        assert_eq!(by_id["half"], &vec!["x".to_string()]);
+        // The record posted nowhere is missing both, in target order.
+        assert_eq!(by_id["none"], &vec!["youtube".to_string(), "x".to_string()]);
+        // The fully posted record is not a candidate at all.
+        assert!(!by_id.contains_key("full"));
+    }
+
+    /// The gate's rows are built from the REQUESTED set, and a destination that
+    /// is already live or not connected is never stamped with the gate's
+    /// sentence.
+    ///
+    /// The shipped `_process_video` walks its destinations in order and settles
+    /// `state.is_video_posted` (`engine.py:726`) and the missing uploader
+    /// (`engine.py:832-836`) BEFORE `upload_to_platform` asks the anti-bot gate.
+    /// Asking the gate with the whole requested set reported an already-live
+    /// destination FAILED and dropped an unconnected one entirely.
+    #[test]
+    fn the_gate_settles_already_posted_and_unconnected_destinations_first() {
+        // 02:00 in the PROCESS's own zone, so the window is closed whatever zone
+        // the runner is in (a hardcoded epoch is a zone-dependent test).
+        let outside = jiff::civil::date(2026, 12, 9)
+            .at(2, 0, 0, 0)
+            .to_zoned_datetime(crate::window::local_zone())
+            .expect("02:00 exists on 2026-12-09 in every zone this test runs in")
+            .timestamp()
+            .as_millisecond()
+            .to_string();
+        let env = move |name: &str| (name == "XPST_NOW_MS").then(|| outside.clone());
+        let targets = vec![
+            "youtube".to_string(),
+            "x".to_string(),
+            "threads".to_string(),
+        ];
+        let connected = vec!["youtube".to_string(), "x".to_string()];
+        let already_posted = vec!["youtube".to_string()];
+        let refusal = crate::candidates::batch_window_refusal_for(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+        )
+        .expect("the window is closed at 02:00 local");
+        let LiveOutcome::Published { report, states, .. } = &refusal else {
+            panic!("a gate refusal is a Published outcome with failed rows");
+        };
+        let words: Vec<(&str, &str)> = states
+            .iter()
+            .map(|state| {
+                (
+                    state["platform"].as_str().unwrap_or(""),
+                    state["state"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                ("youtube", "posted"),
+                ("x", "failed"),
+                ("threads", "skipped_unconnected"),
+            ],
+            "the gate must not stamp an already-live or unconnected destination"
+        );
+        // The already-posted row is an `already_posted` no-op, not an attempt.
+        let youtube = report
+            .entries()
+            .iter()
+            .find(|entry| entry.platform == "youtube")
+            .expect("youtube has a row");
+        assert!(!youtube.attempted_this_run);
+        assert!(matches!(
+            youtube.outcome,
+            Some(xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(_))
+        ));
+        // The unconnected row carries the shipped `skipped_unconnected_result`
+        // sentence, not the gate's.
+        let threads = report
+            .entries()
+            .iter()
+            .find(|entry| entry.platform == "threads")
+            .expect("threads has a row");
+        assert!(!threads.attempted_this_run);
+        let Some(xpst_pipeline::outcome::DestinationOutcome::Refused(refused)) = &threads.outcome
+        else {
+            panic!("an unconnected destination is a plan refusal");
+        };
+        assert_eq!(
+            refused.detail,
+            "SKIPPED_UNCONNECTED: threads is not connected, so nothing was published there. \
+             Connect it with `xpst connect threads`."
+        );
+        assert_eq!(
+            refused.plan_state,
+            Some(xpst_core::plan::DestinationState::SkippedUnconnected)
+        );
+    }
+
+    /// A batch row for a requested-but-unconnected destination is a SKIP, not an
+    /// attempt: the batch verdict reads it as `skipped` and exits 0.
+    ///
+    /// `attempted()` drops a row whose `metadata.state` is `skipped_unconnected`
+    /// (R3). `Row::from_entry` never set the flag, so the `skipped` branch of
+    /// `batch_outcome` was unreachable in production and a batch whose only row
+    /// was an unconnected destination exited 1 where Python exited 0.
+    #[test]
+    fn an_unconnected_row_is_a_skip_not_an_attempt() {
+        let outcome = LiveOutcome::Published {
+            composition: Box::new(crate::compose::Composition::window_refusal(&[
+                "threads".to_string()
+            ])),
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+                "plan",
+                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                    "threads",
+                    crate::candidates::skipped_unconnected_outcome("threads"),
+                )],
+            )),
+            states: Vec::new(),
+            status: "skipped".to_owned(),
+            video_id: "v".to_owned(),
+            caption: String::new(),
+            captions: std::collections::BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: 0,
+        };
+        let result = result_from_live("v", &outcome);
+        assert_eq!(result.rows.len(), 1);
+        assert!(result.rows[0].skipped_unconnected);
+        assert!(result.attempts().is_empty());
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        let verdict = batch_outcome(std::slice::from_ref(&result));
+        assert_eq!(verdict["status"], "skipped");
+        assert_eq!(verdict["exit_code"], EXIT_SUCCESS);
+        assert_eq!(verdict["skipped_unconnected"], 1);
+    }
+
+    /// A destination the content profile refused is an ATTEMPT, not a skip.
+    ///
+    /// The shipped `attempted()` drops only `already_posted`/`deferred`/
+    /// `skipped_unconnected`; `_content_refusal` settles a destination BEFORE
+    /// `upload_to_platform` and the row is a real attempt that failed, so
+    /// `UNSUPPORTED_FORMAT` maps to `EXIT_PLATFORM_UNAVAILABLE`. Reading it as a
+    /// non-attempt made a `schedule run` entry whose only destination cannot
+    /// publish video report SUCCESS (exit 0, entry `completed`) where the
+    /// shipped engine exits 10 and marks the entry `failed`.
+    #[test]
+    fn a_content_refused_row_is_an_attempt_that_fails() {
+        let outcome = LiveOutcome::Published {
+            composition: Box::new(crate::compose::Composition::window_refusal(&[
+                "bluesky".to_string()
+            ])),
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+                "plan",
+                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                    "bluesky",
+                    crate::candidates::unsupported_format_outcome("bluesky", "video"),
+                )],
+            )),
+            states: Vec::new(),
+            status: "failed".to_owned(),
+            video_id: "v".to_owned(),
+            caption: String::new(),
+            captions: std::collections::BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: 0,
+        };
+        let result = result_from_live("v", &outcome);
+        assert_eq!(result.rows.len(), 1);
+        assert!(result.rows[0].unsupported_format);
+        assert!(!result.rows[0].skipped_unconnected);
+        assert_eq!(
+            result.attempts().len(),
+            1,
+            "a content refusal is an attempt"
+        );
+        assert_eq!(post_exit_code(&result, None), EXIT_PLATFORM_UNAVAILABLE);
+        let verdict = batch_outcome(std::slice::from_ref(&result));
+        assert_eq!(verdict["status"], "failed");
+        assert_eq!(verdict["exit_code"], EXIT_PLATFORM_UNAVAILABLE);
+        // …and the per-post verdict agrees, which is what `schedule run` reads.
+        assert_eq!(
+            crate::report::live_exit_code(&outcome),
+            EXIT_PLATFORM_UNAVAILABLE
+        );
     }
 }
 

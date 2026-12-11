@@ -254,6 +254,55 @@ BACKFILL_STATE = json.dumps(
     indent=2,
 )
 
+#: `backfill`/`run` OUTSIDE the posting window with a PARTIALLY posted record:
+#: `111` is already live on YouTube and still missing X. The shipped
+#: `engine.backfill` → `post_manual(missing_platforms)` asks the anti-bot gate
+#: per candidate with the record's OWN missing set, and `_process_video` settles
+#: `state.is_video_posted` BEFORE the gate — so YouTube is `published` (an
+#: `already_posted` no-op) and only X carries the gate's sentence. The Rust
+#: engine asked the gate once with the REQUESTED set, which reported YouTube
+#: FAILED for a post that was already live.
+RUN_PARTIAL_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "111": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "",
+            "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
+#: `backfill --platforms youtube,threads` where threads is NOT connected: the
+#: shipped `post_manual` records a row per REQUESTED platform and asks whether an
+#: uploader exists, so threads is `skipped_unconnected_result` (R3: a row, not a
+#: silent drop) and the batch exits 0. The Rust engine dropped the row entirely
+#: and exited 1.
+BACKFILL_UNCONNECTED_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "111": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "",
+            "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
 #: `get_due()`'s selection: a future entry, a completed one, an unparseable
 #: stamp, and two due entries whose store order is the REVERSE of their
 #: scheduled order. The two due ones must come back in store order.
@@ -446,6 +495,20 @@ RUN_CATCHUP_STATE = json.dumps(
 #: initialises a TikTok source only when `accounts.tiktok.username` is set, so a
 #: row that wants a fetched candidate must seed it (a config without it makes
 #: Python record a source failure and return `no_new_videos`).
+#: A run profile whose only connected destination cannot publish video: the
+#: shipped `_content_refusal` refuses it before `upload_to_platform`, so the
+#: anti-bot gate is never asked about it.
+RUN_BLUESKY_ENABLED_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
+)
+
 RUN_TWO_DESTINATIONS_SOURCE_CONFIG = (
     "version: 4\n"
     "video:\n  download_dir: PROFILE/downloads\n"
@@ -454,6 +517,26 @@ RUN_TWO_DESTINATIONS_SOURCE_CONFIG = (
     "  x:\n    enabled: true\n"
     "  instagram:\n    enabled: false\n"
     "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+#: A run profile with a VIDEO destination (YouTube) beside a TEXT-ONLY one
+#: (Bluesky). The shipped `check_and_post` iterates `engine._platforms` — every
+#: initialised uploader — and `_process_video` has no `_content_refusal`, so
+#: Bluesky reaches `upload_to_platform` and fails in the ENCODER
+#: (`Encoding failed: Unknown platform: bluesky`). The Rust `run` used the video
+#: route as its destination set, so Bluesky was missing from the document
+#: entirely, and `filter_new` called a video that is live on YouTube and still
+#: missing on Bluesky "fully posted" — `no_new_videos`/exit 0 where the shipped
+#: engine reports a partial failure.
+RUN_VIDEO_AND_TEXT_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
 )
 
 #: A `state.json` in the SHIPPED `StateStore` shape (`json.dump` defaults, no
@@ -546,6 +629,87 @@ SCHEDULE_DUE_TEXT = json.dumps(
             "caption": "hello from the queue",
             "content_type": "text",
             "platforms": ["x"],
+        }
+    ],
+    indent=2,
+)
+
+#: One due entry whose only destination cannot publish video: `_content_refusal`
+#: settles it before `upload_to_platform`, so the entry is a FAILED attempt
+#: (`UNSUPPORTED_FORMAT`) and `schedule run` exits 10.
+SCHEDULE_DUE_BLUESKY = json.dumps(
+    [
+        {
+            "id": "e-bsky",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/clip1.mp4",
+            "caption": "live",
+            "platforms": ["bluesky"],
+        }
+    ],
+    indent=2,
+)
+
+#: A profile whose only enabled destination is YouTube — a VIDEO-only
+#: destination, so a TEXT or IMAGE entry is refused by `_content_refusal`.
+SCHEDULE_YOUTUBE_ONLY_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: One due TEXT entry whose only destination cannot publish text. The shipped
+#: `post_text` asks `_content_refusal(platform, "text")`, so the entry is a
+#: FAILED attempt with the TEXT sentence and `schedule run` exits 10.
+SCHEDULE_DUE_TEXT_TO_YOUTUBE = json.dumps(
+    [
+        {
+            "id": "e-text-yt",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "",
+            "caption": "hello from the queue",
+            "content_type": "text",
+            "platforms": ["youtube"],
+        }
+    ],
+    indent=2,
+)
+
+#: One due IMAGE entry whose only destination cannot publish images.
+SCHEDULE_DUE_IMAGE_TO_YOUTUBE = json.dumps(
+    [
+        {
+            "id": "e-img-yt",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/pic.png",
+            "caption": "a picture",
+            "content_type": "image",
+            "platforms": ["youtube"],
+        }
+    ],
+    indent=2,
+)
+
+#: One due VIDEO entry whose only destination is requested but NOT connected.
+#: The shipped `post_manual` records `skipped_unconnected_result` and never
+#: reaches the anti-bot gate, so the entry is a FAILED fire (`all_success` is
+#: false) while the batch still exits 0 — nothing was attempted, nothing failed.
+SCHEDULE_DUE_UNCONNECTED = json.dumps(
+    [
+        {
+            "id": "e-threads",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/clip1.mp4",
+            "caption": "live",
+            "platforms": ["threads"],
         }
     ],
     indent=2,
@@ -6019,6 +6183,128 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # A destination `_content_refusal` settles BEFORE `upload_to_platform`
+        # (`engine.py:143`) is a real ATTEMPT that failed: the shipped
+        # `post_exit_code` counts it (its `attempted()` drops only
+        # `already_posted`/`deferred`/`skipped_unconnected`), its
+        # `UNSUPPORTED_FORMAT` sentence maps to `EXIT_PLATFORM_UNAVAILABLE`, and
+        # `schedule run` therefore marks the entry `failed` and exits 10.
+        #
+        # The Rust engine read the row as a non-attempt (the pipeline sets
+        # `attempted_this_run = false` because no provider was called), so the
+        # batch saw no attempt, returned 0 and marked the entry `completed` —
+        # a false success on the fire path, inside AND outside the window. No
+        # row could see it: every `schedule run` row seeded a video-capable
+        # destination.
+        "name": "schedule_run_content_refused_destination_fails_the_entry",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "schedule.json": SCHEDULE_DUE_BLUESKY,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The fire path's CONTENT REFUSAL is asked with the ENTRY's own route:
+        # a text entry fires through `post_text`, which asks
+        # `_content_refusal(platform, "text")`, so a text entry to a video-only
+        # destination is a `UNSUPPORTED_FORMAT` row naming the TEXT format and
+        # the entry is marked failed with exit 10.
+        #
+        # The Rust engine asked `_content_refusal(platform, "video")` for every
+        # route, found nothing to refuse, and reported NO row at all — the entry
+        # was `failed` with an empty `error` and `post_results: {}`, and the
+        # batch exited 1 where the shipped engine exits 10. No row could see it:
+        # the only live `schedule run` text row targeted X, which implements text.
+        "name": "schedule_run_text_entry_to_a_video_only_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_TEXT_TO_YOUTUBE,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The same question for the IMAGE route: `post_manual_image` asks
+        # `_content_refusal(platform, "image")`, so the sentence names images and
+        # the entry fails with exit 10.
+        "name": "schedule_run_image_entry_to_a_video_only_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_IMAGE_TO_YOUTUBE,
+            "downloads/pic.png": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # A requested-but-UNCONNECTED destination is `skipped_unconnected_result`
+        # in the shipped `post_manual`, so the anti-bot gate is never asked about
+        # it. The Rust engine passed the REQUESTED set as the connected set, so
+        # outside the window the entry was stamped with the gate's deferral and
+        # REQUEUED (`pending`, `scheduled_time` moved to the window opening)
+        # where the shipped engine marks it FAILED with the skip's own sentence
+        # and leaves the entry alone. The batch still exits 0 on both sides:
+        # nothing was attempted and nothing failed.
+        "name": "schedule_run_unconnected_destination_is_a_failed_fire",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_UNCONNECTED,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
         # `backfill`'s LIVE path: the shipped engine re-posts through
         # `post_manual`, which keys on the FILE (`<stem>-<content_hash[:8]>`) and
         # writes a NEW record; the original record's `posted_to` is untouched.
@@ -6161,6 +6447,127 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The same gate on `backfill`, with a PARTIALLY posted record: `111` is
+        # already live on YouTube and still missing X. The shipped
+        # `engine.backfill` → `post_manual(missing_platforms)` asks the gate per
+        # candidate with the record's OWN missing set (`engine.py:1370-1371`), so
+        # YouTube is an `already_posted` no-op (`published`) and only X carries
+        # the gate's sentence. The Rust engine asked the gate ONCE with the
+        # REQUESTED set, which reported YouTube FAILED for a post that was
+        # already live — a whole-document divergence no row could see, because
+        # every batch row seeded an EMPTY `posted_videos`.
+        "name": "backfill_outside_the_window_asks_each_candidates_own_missing_set",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube,x"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_PARTIAL_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # A requested-but-unconnected destination is a ROW, not a silent drop
+        # (R3). The shipped `post_manual` records a row per requested platform
+        # and asks whether an uploader exists (`engine.py:832-836`), so threads
+        # is `skipped_unconnected_result` and the batch exits 0. The Rust engine
+        # built rows only for the destinations the plan produced, so threads
+        # vanished from the document and the batch exited 1.
+        "name": "backfill_reports_a_requested_but_unconnected_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube,threads"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": BACKFILL_UNCONNECTED_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # `_content_refusal` settles a destination whose content profile cannot
+        # publish the format BEFORE `upload_to_platform` (`engine.py:143`), so
+        # the anti-bot gate is never asked about it. The Rust engine asked the
+        # gate with the whole requested set, stamped `Outside posting hours
+        # (8am-11pm), deferred` onto bluesky, and — because the gate's row
+        # carries `metadata.deferred` — the batch verdict read it as a
+        # non-attempt and exited 0 where the shipped engine exits 10.
+        "name": "backfill_outside_the_window_refuses_an_unsupported_destination",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "bluesky"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": BACKFILL_UNCONNECTED_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # A Bluesky-ONLY profile is refused before the source is asked: the
+        # shipped `_refuse_unless_routed` resolves the VIDEO route, nothing
+        # connected accepts video, and the refusal is the resolver's own
+        # `NO_ROUTE_FOR_FORMAT` with exit 2. That refusal is what survives the
+        # connected-set change — the destination SET is the connected set, but
+        # the zero-destination refusal is still the route's.
+        #
+        # (`run` has no content refusal: `check_and_post` → `_process_video` goes
+        # straight to `upload_to_platform`, which asks the anti-bot gate FIRST
+        # and only then encodes. The `backfill` row above is the surface that
+        # DOES refuse on content, because `post_manual` calls `_content_refusal`.)
+        "name": "run_outside_the_window_refuses_a_bluesky_only_profile",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
         # The same gate on `failures retry`: the shipped
         # `execute_failure_retry` → `post_manual` reaches `upload_to_platform`
         # with `ignore_window=False`, so the retry reports `attempted: true`,
@@ -6258,6 +6665,40 @@ SCENARIOS = [
         "network_probe": True,
         "mask": ["network.detail"],
         "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # `run` OUTSIDE the window with a PARTIALLY posted record: `111` is
+        # already live on YouTube and still missing X. The shipped
+        # `_process_video` asks `state.is_video_posted` per destination BEFORE it
+        # builds an uploader (`engine.py:726`), so YouTube is an `already_posted`
+        # no-op (`published`) and only X reaches the anti-bot gate. The Rust
+        # engine asked the gate once with the whole requested set, which reported
+        # YouTube FAILED for a post that was already live — invisible to
+        # `run_already_posted_destination_is_a_noop`, which pins the clock INSIDE
+        # the window (where both engines agree).
+        "name": "run_outside_the_window_settles_an_already_posted_destination",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_PARTIAL_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
         "compare": "stdout",
     },
     {
@@ -6367,6 +6808,128 @@ SCENARIOS = [
         "mask_file_keys": ["last_check", "last_attempt", "downloaded_at", "timestamp"],
         "files": ["state.json"],
         "compare": "stdout",
+    },
+    {
+        # A run whose destination set is the CONNECTED set, not the video route:
+        # YouTube (video) beside Bluesky (text-only). The shipped
+        # `check_and_post` iterates `engine._platforms` and `_process_video` has
+        # no `_content_refusal`, so Bluesky is an ATTEMPT that fails in the
+        # encoder (`Encoding failed: Unknown platform: bluesky`) and the batch
+        # exits 1. The Rust `run` served the video route, so Bluesky was missing
+        # from the document and the run reported only YouTube.
+        "name": "run_attempts_a_text_only_destination_beside_a_video_one",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_VIDEO_AND_TEXT_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # The severity case: `111` is already live on YouTube and still missing
+        # on Bluesky. The shipped `filter_new` asks EVERY initialised uploader,
+        # so the candidate is new and the run reports `partial_success: true`
+        # with exit 1. The Rust `filter_new` asked only the video route, called
+        # the video "fully posted" and reported `no_new_videos` with exit 0 — a
+        # false success for a destination that never got the post.
+        "name": "run_partial_success_when_a_text_only_destination_is_missing",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_VIDEO_AND_TEXT_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_ALREADY_POSTED_PARTIAL_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # `run --dry-run` serves `list(engine._platforms.keys())` — the CONNECTED
+        # set (`cli.py:744`), not the video route. The Rust dry run served the
+        # route, so the same profile reported `["youtube"]` where the shipped
+        # engine reports `["youtube", "bluesky"]`.
+        "name": "run_dry_run_serves_the_connected_set",
+        "batch_clock": True,
+        "argv": ["run", "--dry-run", "--json"],
+        "seed": {
+            "config.yaml": RUN_VIDEO_AND_TEXT_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "compare": "stdout",
+    },
+    {
+        # `watch` OUTSIDE the window with a destination already live: the shipped
+        # `_process_video` settles `state.is_video_posted` BEFORE the gate
+        # (`engine.py:726`), so YouTube is `OK` and only X is deferred. The Rust
+        # watch passed an EMPTY already-posted set, so YouTube was stamped with
+        # the gate's deferral — B44's defect, fixed for `run`/`xpst_run` and left
+        # in `watch`. The loop never exits, so the row is a `timeout` row.
+        "name": "watch_outside_the_window_settles_an_already_posted_destination",
+        "window_clock": True,
+        "tty": True,
+        "allow_nonzero": True,
+        "timeout_s": 3,
+        "normalize_clock": True,
+        "strip_log_block": True,
+        "argv": ["watch"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_ALREADY_POSTED_PARTIAL_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "NO_COLOR": "1",
+            "TERM": "dumb",
+        },
+        "network_probe": True,
+        "compare": "text",
+        "strip_table": True,
     },
     {
         # The same retry in text mode: the "Retrying …" line, then the failure.
@@ -6627,7 +7190,31 @@ def strip_table(text: str) -> str:
         # shipped `_display_result` prints before its table goes with them.
         if stripped.startswith("- ") or line.startswith("    "):
             continue
+        # The crash-recovery prompt `watch` prints before its first cycle
+        # (`_check_crash_recovery` → `CrashRecoveryManager.check_and_recover`):
+        # the warning line, the table (removed above), the blank line after it
+        # and the `Retry incomplete uploads? …` question. The Rust CLI has no
+        # crash-recovery subsystem, which is a named divergence.
+        if stripped.startswith("⚠️  Found ") and "incomplete upload(s)" in stripped:
+            continue
+        if stripped.startswith("Retry incomplete uploads?"):
+            continue
+        if stripped == "Aborted!":
+            continue
         if not stripped and kept and kept[-1].startswith("xPST - Checking"):
+            continue
+        if (
+            not stripped
+            and kept
+            and kept[-1].startswith("xPST - ")
+            and "watching every" in kept[-1]
+        ):
+            continue
+        # The shipped `watch` prints `Next check in …` after its cycle; the Rust
+        # loop prints the same line, but the shipped engine's crash-recovery
+        # prompt (removed above) consumed the cycle, so the row compares the
+        # banner and the per-destination rows only.
+        if stripped.startswith("Next check in "):
             continue
         # The Rust CLI's plain per-result header (`<video_id>: <caption>`), which
         # stands where the shipped `_display_result` prints its table title.

@@ -666,6 +666,115 @@ BATCH_RUN_OUTSIDE_CALLS = [
     ("xpst_failures_retry", {"video_id": "ttfail", "platform": "youtube"}),
 ]
 
+#: The `batch_run_bluesky_only` scenario's config: Bluesky is the ONLY enabled
+#: destination, and it cannot publish video. The shipped `_handle_run` refuses
+#: only when NO uploader initialised (`_engine_uploaders(engine)` empty), so a
+#: Bluesky-only profile RUNS the cycle, fetches, and reports the content
+#: refusal per destination — `exit_code: 0`, `batch_status: nothing_to_do`.
+#: The Rust tool refused with `NO_ROUTE_FOR_FORMAT` instead, a document for a
+#: run the shipped handler performs.
+BATCH_BLUESKY_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
+)
+
+#: The `batch_run_bluesky_only` scenario's calls: the live run (which fetches,
+#: downloads and reports the refusal), then `xpst_backfill` on the record that
+#: run wrote — the same content refusal, as a batch row.
+BATCH_BLUESKY_CALLS = [
+    ("xpst_run", {}),
+    ("xpst_backfill", {"platforms": ["bluesky"], "source": "tiktok"}),
+]
+
+#: The `batch_run_no_destinations` scenario's config: nothing enabled at all, so
+#: `_engine_uploaders(engine)` is empty and the shipped `_handle_run` answers
+#: `_no_destinations_result` — `json.dumps(..., indent=2)` with `isError=True`.
+#: The Rust tool served the same payload through the registry's `Compact`
+#: renderer as a SUCCESS result, which is a different wire document.
+BATCH_NOTHING_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: false\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+BATCH_NOTHING_CALLS = [("xpst_run", {})]
+
+#: The `batch_run_partial` scenario's state: one record already posted to
+#: YouTube and still missing X, with its file present. The run attempts X only
+#: (no cookie jar, so it fails) and reports YouTube `published` — a PARTIAL
+#: result. `CrossPostResult.partial_success` is `any(is_published)`, so the
+#: shipped `_serialize_result` serves `partial_success: true`; deriving the flag
+#: from the run's status word reported `false`.
+BATCH_PARTIAL_STATE = json.dumps(
+    {
+        "version": 2,
+        "posted_videos": {
+            # Keyed on the RAW source id the scripted `yt-dlp` lists (`111`), so
+            # the shipped `_process_video`'s `state.is_video_posted` settles
+            # YouTube as an `already_posted` no-op and only X is attempted.
+            "111": {
+                "source_url": "",
+                "source_platform": "tiktok",
+                "caption": "tt",
+                "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+                "downloaded_at": "2026-12-01T00:00:00.000000",
+                "last_attempt": "2026-12-01T00:00:00.000000",
+                "content_hash": None,
+            }
+        },
+        "health": {
+            "total_processed": 1,
+            "last_check": None,
+            "last_wake_check": None,
+            "platforms": {},
+            "sources": {},
+        },
+    },
+    indent=2,
+)
+
+BATCH_PARTIAL_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: true\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+)
+
+BATCH_PARTIAL_CALLS = [("xpst_run", {})]
+
+#: The `batch_run_video_and_text` scenario's config: a VIDEO destination
+#: (YouTube) beside a TEXT-ONLY one (Bluesky). The shipped `check_and_post`
+#: iterates `engine._platforms` — every initialised uploader — and
+#: `_process_video` has no `_content_refusal`, so Bluesky is an ATTEMPT that
+#: fails in the encoder (`Encoding failed: Unknown platform: bluesky`). The Rust
+#: `xpst_run` served the video route as its destination set, so Bluesky was
+#: missing from the wire document entirely.
+BATCH_VIDEO_AND_TEXT_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
+)
+
+BATCH_VIDEO_AND_TEXT_CALLS = [("xpst_run", {})]
+
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
 # `~/.xpst`, and `HOME` is the scratch profile — so the workspace is
 # `<profile>/.xpst/knowledge/default`. Seeding it here is what makes `kb_areas`
@@ -1558,6 +1667,86 @@ SCENARIOS = [
         ],
     },
     {
+        "name": "batch_run_bluesky_only",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_BLUESKY_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "record_state": True,
+        "calls": BATCH_BLUESKY_CALLS,
+    },
+    {
+        "name": "batch_run_no_destinations",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_NOTHING_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "calls": BATCH_NOTHING_CALLS,
+    },
+    {
+        "name": "batch_run_partial",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_PARTIAL_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+            "state.json": BATCH_PARTIAL_STATE,
+            "downloads/ttclip.mp4": "x" * 64,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "record_state": True,
+        "calls": BATCH_PARTIAL_CALLS,
+    },
+    {
+        "name": "batch_run_video_and_text",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_VIDEO_AND_TEXT_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "calls": BATCH_VIDEO_AND_TEXT_CALLS,
+    },
+    {
         "name": "auth_status_x_oauth1_and_self_hosted_pds",
         "env": {},
         "dead_endpoints": True,
@@ -1681,6 +1870,48 @@ def scrub_profile(text: str, profile: Path) -> str:
     return text
 
 
+def mask_state_clock_keys(text: str) -> str:
+    """Replace the three WALL-CLOCK keys in a recorded `state.json` with `<CLOCK>`.
+
+    `health.last_check` is `datetime.now()` in the shipped engine, so a capture
+    that recorded it would never re-capture byte-identically. The Rust replay
+    (`crates/xpst-cli/tests/mcp_stdio.rs::mask_keys`) masks the same three keys
+    before it compares, so masking here keeps the fixture reproducible without
+    weakening the assertion — every other byte of the document is still compared.
+    """
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in (
+                    "last_check",
+                    "last_wake_check",
+                    "last_error_at",
+                    # A batch attempt stamps the record it wrote: `downloaded_at`
+                    # and `last_attempt` are `datetime.now()` on the shipped
+                    # engine, and every failure entry's `timestamp` is the same
+                    # clock. Recording them made a re-capture differ on every
+                    # run (measured: two consecutive captures of
+                    # `batch_run_partial` differed only in these stamps).
+                    "downloaded_at",
+                    "last_attempt",
+                    "timestamp",
+                ) and item is not None:
+                    value[key] = "<CLOCK>"
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(payload)
+    return json.dumps(payload)
+
+
 def fnv1a64(text: str) -> str:
     value = 0xCBF29CE484222325
     for byte in text.encode("utf-8"):
@@ -1800,6 +2031,46 @@ def requests_for(scenario: str) -> list[dict]:
         for index, (tool, arguments) in enumerate(
             BATCH_RUN_OUTSIDE_CALLS, start=760
         ):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_bluesky_only":
+        for index, (tool, arguments) in enumerate(BATCH_BLUESKY_CALLS, start=780):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_no_destinations":
+        for index, (tool, arguments) in enumerate(BATCH_NOTHING_CALLS, start=790):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_partial":
+        for index, (tool, arguments) in enumerate(BATCH_PARTIAL_CALLS, start=795):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_video_and_text":
+        for index, (tool, arguments) in enumerate(BATCH_VIDEO_AND_TEXT_CALLS, start=798):
             steps.append(
                 {
                     "jsonrpc": "2.0",
@@ -2221,6 +2492,12 @@ def run_scenario(python: str, scenario: dict) -> dict:
     state_path = profile / "state.json"
     if scenario.get("record_state") and state_path.is_file():
         state_after = scrub_profile(state_path.read_text(encoding="utf-8"), profile)
+        # The three clock keys are WALL-CLOCK stamps (`health.last_check` is
+        # `datetime.now()`), so a capture that recorded them would never
+        # re-capture byte-identically. The Rust replay masks the same three
+        # before it compares, so masking here keeps the fixture reproducible
+        # without weakening the assertion.
+        state_after = mask_state_clock_keys(state_after)
 
     recorded_env = dict(scenario["env"])
     recorded_env["XPST_FFMPEG_PATH"] = "<PROFILE>/bin/ffmpeg"

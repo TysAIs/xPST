@@ -143,6 +143,89 @@ pub fn batch_window_refusal(
     env: &dyn Fn(&str) -> Option<String>,
     targets: &[String],
 ) -> Option<LiveOutcome> {
+    batch_window_refusal_for(env, targets, targets, &[])
+}
+
+/// The anti-bot gate's answer for a batch candidate, with the connected set and
+/// the destinations the engine already recorded as posted.
+///
+/// `targets` is the set the caller REQUESTED (the shipped `post_manual`'s
+/// `platforms` argument), `connected` is the set that actually has an uploader,
+/// and `already_posted` is the set `state.is_video_posted` settled before the
+/// gate. The shipped `_process_video` walks its destinations in order and, for
+/// each one:
+///
+/// * records `UploadResult(success=True, metadata={"already_posted": True})`
+///   when the post is already live (`engine.py:726`) — the gate is never asked;
+/// * records `skipped_unconnected_result` when there is no uploader
+///   (`engine.py:832-836`) — the gate is never asked;
+/// * otherwise reaches `upload_to_platform`, which asks the anti-bot gate and
+///   fails with `Outside posting hours (8am-11pm), deferred`.
+///
+/// Asking the gate with the requested set alone stamped a gate failure onto a
+/// destination that was already live or never connected, which is a different
+/// document from the shipped one.
+///
+/// `None` means "the window is open, publish".
+#[must_use]
+pub fn batch_window_refusal_for(
+    env: &dyn Fn(&str) -> Option<String>,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+) -> Option<LiveOutcome> {
+    batch_window_refusal_with(env, targets, connected, already_posted, &[])
+}
+
+/// The anti-bot gate's answer for a batch candidate, with the destinations the
+/// plan already refused on their own merits.
+///
+/// `unsupported` is the set the shipped `_content_refusal` settles BEFORE
+/// `upload_to_platform` is ever called (`engine.py:143`): a destination whose
+/// content profile cannot publish this format is refused with
+/// `UNSUPPORTED_FORMAT` / `THREADS_NEEDS_URL` and never reaches the anti-bot
+/// gate. Asking the gate about it stamped `Outside posting hours (8am-11pm),
+/// deferred` onto a destination the shipped engine had already refused for a
+/// reason that has nothing to do with the clock — and, because the gate's row
+/// carries `metadata.deferred`, the batch verdict read it as a non-attempt and
+/// exited 0 where the shipped engine exits 10.
+///
+/// `None` means "the window is open, publish".
+#[must_use]
+pub fn batch_window_refusal_with(
+    env: &dyn Fn(&str) -> Option<String>,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+    unsupported: &[String],
+) -> Option<LiveOutcome> {
+    batch_window_refusal_for_format(
+        env,
+        targets,
+        connected,
+        already_posted,
+        unsupported,
+        "video",
+    )
+}
+
+/// The anti-bot gate's answer for a batch candidate, with the destinations the
+/// plan already refused on their own merits AND the format the candidate is
+/// publishing.
+///
+/// `content_type` is the route the shipped engine's own `_content_refusal` was
+/// asked with: `post_manual` asks `"video"`, `post_manual_image` asks `"image"`
+/// and `post_text` asks `"text"`. The refusal row's sentence and its
+/// `metadata.content_type` both name it.
+#[must_use]
+pub fn batch_window_refusal_for_format(
+    env: &dyn Fn(&str) -> Option<String>,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+    unsupported: &[String],
+    content_type: &str,
+) -> Option<LiveOutcome> {
     let now = crate::now(env);
     let window = crate::window::PostingWindow::local(now);
     if window.is_open() {
@@ -160,35 +243,103 @@ pub fn batch_window_refusal(
     let resume_after = crate::window::resume_after_isoformat(&resume, clock_is_pinned(env));
     let mut report = xpst_pipeline::pipeline::PlanReport::from_entries("window", Vec::new());
     for platform in targets {
-        let entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
-            platform.clone(),
-            xpst_pipeline::outcome::DestinationOutcome::Failed(
-                xpst_pipeline::outcome::FailedOutcome {
-                    class: xpst_pipeline::outcome::FailureClass::Retryable,
-                    code: String::new(),
-                    detail: BATCH_WINDOW_SENTENCE.to_owned(),
-                    attempts: 0,
-                    metadata: serde_json::json!({
-                        "deferred": true,
-                        "resume_after": resume_after,
-                    }),
-                    declared_retryable: false,
-                },
-            ),
-        );
+        // The shipped `post_manual` asks whether an uploader exists BEFORE it
+        // asks the content profile (`engine.py:832-836` then `:838`), so a
+        // requested-but-unconnected destination is `skipped_unconnected_result`
+        // even when it could not take the format either.
+        let entry = if already_posted.contains(platform) {
+            // `state.is_video_posted` settled it before the gate: the shipped
+            // `_process_video` records an `already_posted` no-op and moves on.
+            let mut entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                platform.clone(),
+                xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(
+                    xpst_pipeline::outcome::DuplicateOutcome {
+                        existing_post_id: None,
+                        detail: None,
+                    },
+                ),
+            );
+            entry.attempted_this_run = false;
+            entry
+        } else if !connected.contains(platform) {
+            // Requested but not connected: the shipped `post_manual` records
+            // `skipped_unconnected_result` and never reaches the gate.
+            let mut entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                platform.clone(),
+                skipped_unconnected_outcome(platform),
+            );
+            entry.attempted_this_run = false;
+            entry
+        } else if unsupported.contains(platform) {
+            // `_content_refusal` settled it before `upload_to_platform`: the
+            // destination cannot publish this format, so the anti-bot gate is
+            // never asked and the row is the format refusal, not a deferral.
+            let mut entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                platform.clone(),
+                unsupported_format_outcome(platform, content_type),
+            );
+            entry.attempted_this_run = false;
+            entry
+        } else {
+            xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                platform.clone(),
+                xpst_pipeline::outcome::DestinationOutcome::Failed(
+                    xpst_pipeline::outcome::FailedOutcome {
+                        class: xpst_pipeline::outcome::FailureClass::Retryable,
+                        code: String::new(),
+                        detail: BATCH_WINDOW_SENTENCE.to_owned(),
+                        attempts: 0,
+                        metadata: serde_json::json!({
+                            "deferred": true,
+                            "resume_after": resume_after,
+                        }),
+                        declared_retryable: false,
+                    },
+                ),
+            )
+        };
         report.push_entry(entry);
     }
     let states: Vec<Value> = targets
         .iter()
         .map(|platform| {
-            serde_json::json!({
-                "platform": platform,
-                "state": "failed",
-                "reason": BATCH_WINDOW_SENTENCE,
-                "is_failure": true,
-                "resume_after": resume_after,
-                "connect_command": Value::Null,
-            })
+            if already_posted.contains(platform) {
+                serde_json::json!({
+                    "platform": platform,
+                    "state": "posted",
+                    "reason": Value::Null,
+                    "is_failure": false,
+                    "resume_after": Value::Null,
+                    "connect_command": Value::Null,
+                })
+            } else if !connected.contains(platform) {
+                serde_json::json!({
+                    "platform": platform,
+                    "state": "skipped_unconnected",
+                    "reason": skipped_unconnected_sentence(platform),
+                    "is_failure": false,
+                    "resume_after": Value::Null,
+                    "connect_command": format!("xpst connect {platform}"),
+                })
+            } else if unsupported.contains(platform) {
+                serde_json::json!({
+                    "platform": platform,
+                    "state": "unsupported_format",
+                    "reason": unsupported_format_sentence(platform, content_type),
+                    "is_failure": false,
+                    "resume_after": Value::Null,
+                    "connect_command": Value::Null,
+                })
+            } else {
+                serde_json::json!({
+                    "platform": platform,
+                    "state": "failed",
+                    "reason": BATCH_WINDOW_SENTENCE,
+                    "is_failure": true,
+                    "resume_after": resume_after,
+                    "connect_command": Value::Null,
+                })
+            }
         })
         .collect();
     Some(LiveOutcome::Published {
@@ -256,6 +407,542 @@ pub fn parse_resume_instant(raw: &str) -> Option<jiff::Timestamp> {
 
 /// The shipped `upload_to_platform` anti-bot sentence.
 pub const BATCH_WINDOW_SENTENCE: &str = "Outside posting hours (8am-11pm), deferred";
+
+/// The shipped `skipped_unconnected_result` sentence for one destination.
+///
+/// `engine.py:74` builds it for a requested-but-unconnected destination, and
+/// `merge_plan_destinations` reuses the same helper — so the batch document and
+/// the manual `post` document carry one sentence, not two.
+#[must_use]
+pub fn skipped_unconnected_sentence(platform: &str) -> String {
+    format!(
+        "SKIPPED_UNCONNECTED: {platform} is not connected, so nothing was published there. \
+         Connect it with `xpst connect {platform}`."
+    )
+}
+
+/// The shipped `skipped_unconnected_result(platform)` as a pipeline outcome.
+///
+/// `UploadResult(success=False, error=<sentence>, retryable=False,
+/// metadata={state: skipped_unconnected, skipped_unconnected: True,
+/// connect_command: "xpst connect <p>"})`. The batch path builds it for every
+/// requested destination the plan decided against, because the shipped
+/// `post_manual` records one row per requested platform and only then asks
+/// whether an uploader exists (`engine.py:832-836`, the R3 "a row, not a silent
+/// drop" rule). Without it a requested-but-unconnected destination vanished from
+/// the batch document entirely.
+#[must_use]
+pub fn skipped_unconnected_outcome(platform: &str) -> xpst_pipeline::outcome::DestinationOutcome {
+    xpst_pipeline::outcome::DestinationOutcome::Refused(xpst_pipeline::outcome::RefusedOutcome {
+        code: "SKIPPED_UNCONNECTED".to_owned(),
+        detail: skipped_unconnected_sentence(platform),
+        source: xpst_pipeline::outcome::RefusalSource::Plan,
+        retry_after_ms: None,
+        metadata: serde_json::json!({
+            "state": "skipped_unconnected",
+            "skipped_unconnected": true,
+            "connect_command": format!("xpst connect {platform}"),
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+        plan_state: Some(xpst_core::plan::DestinationState::SkippedUnconnected),
+    })
+}
+
+/// The shipped `_content_refusal(platform, content_type)` sentence for one
+/// destination, or `None` when the destination can publish the format.
+///
+/// `engine.py:143`: the capability answer comes from the content registry, so a
+/// destination that cannot publish this format is refused BEFORE its uploader is
+/// called and the row says `unsupported_format` — never a generic upload failure
+/// and never the anti-bot gate's deferral.
+///
+/// This is the CONTENT-TYPE half only. A destination that implements video but
+/// cannot take a local file (Threads) passes this check and is refused later, by
+/// its own uploader, AFTER the anti-bot gate — which is why the gate's sentence
+/// is the shipped one for it outside the window.
+///
+/// The format is a PARAMETER because the shipped engine asks the same question
+/// for every route: `post_manual` asks `"video"`, `post_manual_image` asks
+/// `"image"` and `post_text` asks `"text"`, and the sentence names the format
+/// (`youtube cannot publish text posts (supports: video)`). Hardcoding `video`
+/// made a scheduled TEXT entry to YouTube report no row at all.
+#[must_use]
+pub fn unsupported_format_sentence(platform: &str, content_type: &str) -> Option<String> {
+    let profile = xpst_core::content::content_profile(platform)?;
+    let wanted = match content_type.trim().to_ascii_lowercase().as_str() {
+        "video" => xpst_core::content::ContentType::Video,
+        "image" => xpst_core::content::ContentType::Image,
+        "carousel" => xpst_core::content::ContentType::Carousel,
+        "text" => xpst_core::content::ContentType::Text,
+        "thread" => xpst_core::content::ContentType::Thread,
+        // `_content_refusal` returns `None` for a spelling it cannot coerce.
+        _ => return None,
+    };
+    // The SHIPPED engine's implemented set (`python_implemented`), not this
+    // engine's: `_content_refusal` asks `xpst.content`'s profile, and a
+    // destination this build has no provider for (Threads) is still one the
+    // shipped engine implements — it refuses it later, in its own uploader.
+    if profile.python_implemented.contains(&wanted) {
+        return None;
+    }
+    let supported = {
+        let mut names: Vec<&str> = profile
+            .python_implemented
+            .iter()
+            .map(|item| item.as_str())
+            .collect();
+        names.sort_unstable();
+        if names.is_empty() {
+            "nothing".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    Some(format!(
+        "UNSUPPORTED_FORMAT: {platform} cannot publish {} posts (supports: {supported}); \
+         nothing was uploaded.",
+        wanted.as_str()
+    ))
+}
+
+/// The shipped `_content_refusal(platform, "video")` sentence — the batch
+/// commands' own question.
+#[must_use]
+pub fn unsupported_video_sentence(platform: &str) -> Option<String> {
+    unsupported_format_sentence(platform, "video")
+}
+
+/// The shipped `unsupported_format_result` sentence for a plan refusal, read
+/// from the outcome's own `metadata.content_type`.
+///
+/// `unsupported_format_outcome` records the format it was asked about, so a
+/// renderer does not have to guess it back: a text entry to YouTube must read
+/// `cannot publish text posts`, not `video posts`.
+#[must_use]
+pub fn unsupported_format_detail(
+    platform: &str,
+    refused: &xpst_pipeline::outcome::RefusedOutcome,
+) -> Option<String> {
+    let content_type = refused
+        .metadata
+        .get("content_type")
+        .and_then(Value::as_str)?;
+    unsupported_format_sentence(platform, content_type)
+}
+
+/// The shipped `unsupported_format_result` as a pipeline outcome.
+///
+/// `UploadResult(success=False, error=<sentence>, retryable=False,
+/// metadata={state: unsupported_format, unsupported_format: True,
+/// content_type: "video"})` — the row `_content_refusal` records before
+/// `upload_to_platform` is reached.
+#[must_use]
+pub fn unsupported_format_outcome(
+    platform: &str,
+    content_type: &str,
+) -> xpst_pipeline::outcome::DestinationOutcome {
+    let detail = unsupported_format_sentence(platform, content_type).unwrap_or_else(|| {
+        format!(
+            "UNSUPPORTED_FORMAT: {platform} cannot publish {content_type} posts; nothing was \
+             uploaded."
+        )
+    });
+    xpst_pipeline::outcome::DestinationOutcome::Refused(xpst_pipeline::outcome::RefusedOutcome {
+        code: "UNSUPPORTED_FORMAT".to_owned(),
+        detail,
+        source: xpst_pipeline::outcome::RefusalSource::Plan,
+        retry_after_ms: None,
+        metadata: serde_json::json!({
+            "state": "unsupported_format",
+            "unsupported_format": true,
+            "content_type": content_type,
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+        plan_state: Some(xpst_core::plan::DestinationState::UnsupportedFormat),
+    })
+}
+
+/// The requested destinations that cannot publish VIDEO at all, in request
+/// order.
+///
+/// `backfill` and `failures retry` publish through `post_manual`, which asks
+/// `_content_refusal` before `upload_to_platform`, so a destination whose
+/// profile does not implement video is refused there and the anti-bot gate is
+/// never asked about it.
+///
+/// **`run`/`watch`/`xpst_run` have no content refusal.** The shipped
+/// `check_and_post` → `_process_video` goes straight to `upload_to_platform`,
+/// which asks the gate first and only then encodes — so a text-only destination
+/// gets the gate's deferral outside the window and the encoder's own
+/// `Encoding failed: Unknown platform: <p>` inside it (see
+/// [`encoding_failure_outcome`]). Passing this set on the `run` path stamped
+/// `UNSUPPORTED_FORMAT` onto a destination the shipped run had not refused.
+#[must_use]
+pub fn unsupported_video_destinations(targets: &[String]) -> Vec<String> {
+    unsupported_destinations_for(targets, "video")
+}
+
+/// The requested destinations that cannot publish `content_type`, in request
+/// order — the shipped `_content_refusal(platform, content_type)` set.
+///
+/// `schedule run` asks this with the ENTRY's own route: a text entry fires
+/// through `post_text`, which asks `_content_refusal(platform, "text")`, so a
+/// text entry to a video-only destination is a `UNSUPPORTED_FORMAT` row naming
+/// the text format — not a silent drop.
+#[must_use]
+pub fn unsupported_destinations_for(targets: &[String], content_type: &str) -> Vec<String> {
+    targets
+        .iter()
+        .filter(|platform| unsupported_format_sentence(platform, content_type).is_some())
+        .cloned()
+        .collect()
+}
+
+/// The row the shipped `upload_to_platform` produces for a destination this
+/// build has no ENCODER profile for.
+///
+/// `_encoding_config` raises `ValueError(f"Unknown platform: {platform}")` for
+/// anything outside youtube/instagram/x/tiktok/threads/facebook, and
+/// `upload_to_platform` catches it as `Encoding failed: <sentence>`. That is the
+/// shipped sentence for a Bluesky video attempt on the `run` path — the content
+/// gate never sees it, because `_process_video` does not ask `_content_refusal`.
+#[must_use]
+pub fn encoding_failure_outcome(platform: &str) -> xpst_pipeline::outcome::DestinationOutcome {
+    xpst_pipeline::outcome::DestinationOutcome::Failed(xpst_pipeline::outcome::FailedOutcome {
+        class: xpst_pipeline::outcome::FailureClass::Permanent,
+        code: String::new(),
+        detail: format!("Encoding failed: Unknown platform: {platform}"),
+        attempts: 0,
+        metadata: serde_json::Value::Object(serde_json::Map::new()),
+        declared_retryable: false,
+    })
+}
+
+/// Replace the gate's deferral with the encoder's own sentence for every
+/// destination this build has no encoder profile for.
+///
+/// The shipped `run` path (`check_and_post` → `_process_video` →
+/// `upload_to_platform`) asks the anti-bot gate FIRST and encodes second, so
+/// INSIDE the window a text-only destination never reaches the gate's answer:
+/// `_encoding_config` raises `Unknown platform: <p>` and the row is
+/// `Encoding failed: …`. Outside the window the gate answers first and the row
+/// is the deferral — which is why the caller only applies this when the window
+/// is open.
+///
+/// `already_posted` is the set the shipped `_process_video` settles BEFORE
+/// `upload_to_platform` (`state.is_video_posted`, `engine.py:726`): an
+/// already-live destination is an `already_posted` no-op and never reaches the
+/// encoder, so its row must keep the duplicate verdict.
+#[must_use]
+pub fn with_encoding_failures(
+    outcome: LiveOutcome,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+) -> LiveOutcome {
+    let LiveOutcome::Published {
+        composition,
+        report,
+        states,
+        status,
+        video_id,
+        caption,
+        captions,
+        rate_limits,
+        cooldown_write_error,
+        now_ms,
+    } = outcome
+    else {
+        return outcome;
+    };
+    let mut report = *report;
+    let mut states = states;
+    for platform in targets {
+        if !connected.contains(platform)
+            || already_posted.contains(platform)
+            || unsupported_video_sentence(platform).is_none()
+        {
+            continue;
+        }
+        let row = encoding_failure_outcome(platform);
+        let index = report
+            .entries()
+            .iter()
+            .position(|entry| &entry.platform == platform);
+        let mut entry =
+            xpst_pipeline::pipeline::DestinationReport::from_outcome(platform.clone(), row.clone());
+        // The shipped `upload_to_platform` DID run for this destination (it
+        // reached the encoder), so the row is an attempt.
+        entry.attempted_this_run = true;
+        match index {
+            Some(index) => report.replace_entry(index, entry),
+            None => report.push_entry(entry),
+        }
+        if let Some(state) = states
+            .iter_mut()
+            .find(|state| state.get("platform").and_then(Value::as_str) == Some(platform.as_str()))
+        {
+            *state = serde_json::json!({
+                "platform": platform,
+                "state": "failed",
+                "reason": format!("Encoding failed: Unknown platform: {platform}"),
+                "is_failure": true,
+                "resume_after": Value::Null,
+                "connect_command": Value::Null,
+            });
+        }
+    }
+    LiveOutcome::Published {
+        composition,
+        report: Box::new(report),
+        states,
+        status,
+        video_id,
+        caption,
+        captions,
+        rate_limits,
+        cooldown_write_error,
+        now_ms,
+    }
+}
+
+/// The destinations the plan refused on their own merits, in plan order.
+///
+/// `_content_refusal` settles a destination whose content profile cannot publish
+/// the format BEFORE `upload_to_platform` runs, so the anti-bot gate is never
+/// asked about it. A batch command that asked the gate with the whole requested
+/// set stamped `Outside posting hours (8am-11pm), deferred` onto a destination
+/// the shipped engine had already refused for a reason that has nothing to do
+/// with the clock — and the gate's `metadata.deferred` made the batch verdict
+/// read it as a non-attempt (exit 0 where the shipped engine exits 10).
+///
+/// Only the CONTENT-TYPE refusal counts. A destination the plan refused for a
+/// media-transport reason (Threads) implements video and is refused by its own
+/// uploader after the gate, so it stays in the gate's set.
+#[must_use]
+pub fn unsupported_destinations(composition: &crate::compose::Composition) -> Vec<String> {
+    composition
+        .route_plan
+        .destinations
+        .iter()
+        .filter(|item| item.state == xpst_core::plan::DestinationState::UnsupportedFormat.as_str())
+        .filter(|item| {
+            unsupported_format_sentence(&item.platform, &composition.detected_content_type)
+                .is_some()
+        })
+        .map(|item| item.platform.clone())
+        .collect()
+}
+
+/// The destinations a batch candidate still has to attempt, in request order.
+///
+/// The shipped `post_manual` asks `state.is_video_posted` per destination
+/// BEFORE it builds an uploader (`engine.py:726`), so a destination that already
+/// carries the post is an `already_posted` no-op and never reaches
+/// `upload_to_platform` — and therefore never reaches the anti-bot gate. A batch
+/// command that asked the gate with the whole requested set stamped a gate
+/// failure onto a destination that was already live.
+///
+/// `record_id` is the `state.json` key the candidate publishes under (the
+/// source's own `video_id` for `run`/`watch`, the file-derived key for
+/// `backfill`/`failures retry`). A destination is settled when its `posted_to`
+/// entry is a live post — the same question `publish_live_with` asks.
+#[must_use]
+pub fn still_missing(state: &Value, record_id: &str, targets: &[String]) -> Vec<String> {
+    let posted = state
+        .get("posted_videos")
+        .and_then(|videos| videos.get(record_id))
+        .and_then(|video| video.get("posted_to"));
+    targets
+        .iter()
+        .filter(|platform| {
+            !posted
+                .and_then(|posted| posted.get(platform.as_str()))
+                .is_some_and(|entry| {
+                    !xpst_state::PostEntry::value_is_empty(entry)
+                        && xpst_state::PostEntry::value_is_live(entry)
+                })
+        })
+        .cloned()
+        .collect()
+}
+
+/// The batch document's destination rows, with the plan's non-attempted
+/// destinations merged in.
+///
+/// `merge_plan_destinations` (`route_plan.py:827`): an execution consumes only
+/// the plan's `posting_destinations`, and every destination the plan decided
+/// against still appears in the result with its canonical state — so an
+/// unconnected or unsupported destination is never a silent drop and never a
+/// fabricated upload failure. The shipped `post_manual` reaches the same
+/// document from the other side (it records a row per requested platform and
+/// asks whether an uploader exists), which is why the two agree.
+///
+/// A destination the report already carries keeps the report's row: the plan's
+/// verdict is only a fallback for a destination nothing attempted.
+pub fn merge_plan_destinations(
+    report: &mut xpst_pipeline::pipeline::PlanReport,
+    composition: &crate::compose::Composition,
+) {
+    use xpst_core::plan::DestinationState;
+    use xpst_pipeline::outcome::DestinationOutcome;
+    use xpst_pipeline::pipeline::DestinationReport;
+
+    for item in &composition.route_plan.destinations {
+        // A destination the pipeline actually ATTEMPTED keeps the pipeline's
+        // row: the uploader's own sentence is the shipped document for it
+        // (Threads' `THREADS_NEEDS_URL: …` from its uploader, not the planner's
+        // envelope-bearing line). Only a destination nothing attempted is
+        // completed from the plan.
+        let attempted = report
+            .entries()
+            .iter()
+            .find(|entry| entry.platform == item.platform)
+            .is_some_and(|entry| entry.attempted_this_run);
+        if attempted {
+            continue;
+        }
+        let code = item
+            .blockers
+            .first()
+            .map(|blocker| blocker.code.clone())
+            .unwrap_or_default();
+        let detail = if code.is_empty() || item.reason.starts_with(&code) {
+            item.reason.clone()
+        } else {
+            format!("{code}: {}", item.reason)
+        };
+        let outcome = match item.state.as_str() {
+            "skipped_unconnected" => Some(skipped_unconnected_outcome(&item.platform)),
+            // The shipped `unsupported_format_result` sentence, not the
+            // planner's: `_content_refusal` builds it from the content registry
+            // and never appends the destination's envelope.
+            "unsupported_format"
+                if unsupported_format_sentence(
+                    &item.platform,
+                    &composition.detected_content_type,
+                )
+                .is_some() =>
+            {
+                Some(unsupported_format_outcome(
+                    &item.platform,
+                    &composition.detected_content_type,
+                ))
+            }
+            // A destination the SHIPPED engine implements but this build has no
+            // provider for (Threads): the shipped document is its uploader's own
+            // refusal (`THREADS_NEEDS_URL: …`), not the planner's envelope line.
+            "unsupported_format"
+                if xpst_core::preflight::media_transport_blocker(&item.platform, "local.mp4")
+                    .is_some() =>
+            {
+                let (code, message) =
+                    xpst_core::preflight::media_transport_blocker(&item.platform, "local.mp4")
+                        .unwrap_or_default();
+                Some(DestinationOutcome::Refused(
+                    xpst_pipeline::outcome::RefusedOutcome {
+                        code: code.to_owned(),
+                        detail: format!("{code}: {message}"),
+                        source: xpst_pipeline::outcome::RefusalSource::Provider,
+                        retry_after_ms: None,
+                        metadata: serde_json::Map::new(),
+                        plan_state: Some(DestinationState::UnsupportedFormat),
+                    },
+                ))
+            }
+            "unsupported_format" => Some(DestinationOutcome::Refused(
+                xpst_pipeline::outcome::RefusedOutcome {
+                    code,
+                    detail,
+                    source: xpst_pipeline::outcome::RefusalSource::Plan,
+                    retry_after_ms: None,
+                    metadata: serde_json::Map::new(),
+                    plan_state: Some(DestinationState::UnsupportedFormat),
+                },
+            )),
+            "refused_visibility" => Some(DestinationOutcome::Refused(
+                xpst_pipeline::outcome::RefusedOutcome {
+                    code,
+                    detail,
+                    source: xpst_pipeline::outcome::RefusalSource::Plan,
+                    retry_after_ms: None,
+                    metadata: serde_json::Map::new(),
+                    plan_state: Some(DestinationState::RefusedVisibility),
+                },
+            )),
+            // A destination the plan WOULD publish to but nothing attempted is
+            // not a plan skip: it is a gap in the execution, and inventing a
+            // row for it would be a fabricated outcome.
+            _ => None,
+        };
+        let Some(outcome) = outcome else {
+            continue;
+        };
+        // The plan's canonical row WINS over the pipeline's own sentence for the
+        // same destination: `merge_plan_destinations` builds it from the engine's
+        // helper (`skipped_unconnected_result`), so a disabled destination reads
+        // `SKIPPED_UNCONNECTED: …` rather than the planner's `PLATFORM_DISABLED:
+        // …`. The pipeline refuses a disabled destination itself, so the row is
+        // usually already there and must be REPLACED, not skipped.
+        let existing = report
+            .entries()
+            .iter()
+            .position(|entry| entry.platform == item.platform);
+        match existing {
+            Some(index) => {
+                // A destination the pipeline actually ATTEMPTED keeps the
+                // pipeline's row: the uploader's own sentence is the shipped
+                // document for it (Threads' `THREADS_NEEDS_URL: …` from its
+                // uploader, not the planner's envelope-bearing line). Only a
+                // destination nothing attempted is replaced by the plan's row.
+                if report.entries()[index].attempted_this_run {
+                    continue;
+                }
+                let mut entry = DestinationReport::from_outcome(item.platform.clone(), outcome);
+                // The plan decided against it, so this run did not call a
+                // provider — even if the pipeline had a row for it.
+                entry.attempted_this_run = false;
+                report.replace_entry(index, entry);
+            }
+            None => {
+                let mut entry = DestinationReport::from_outcome(item.platform.clone(), outcome);
+                entry.attempted_this_run = false;
+                report.push_entry(entry);
+            }
+        }
+    }
+}
+
+/// The batch document's destination rows for a run that never reached the
+/// pipeline (the anti-bot gate refused it, or the adapters could not be built).
+///
+/// The shipped `post_manual` records a row per REQUESTED platform, in request
+/// order: an unconnected one is `skipped_unconnected_result`, a connected one
+/// reaches `upload_to_platform` and gets the gate's sentence. Building the rows
+/// from the requested set (not from the plan's posting set) is what keeps the
+/// unconnected destination in the document.
+#[must_use]
+pub fn requested_rows(
+    targets: &[String],
+    connected: &[String],
+    connected_outcome: impl Fn(&str) -> xpst_pipeline::outcome::DestinationOutcome,
+) -> Vec<xpst_pipeline::pipeline::DestinationReport> {
+    targets
+        .iter()
+        .map(|platform| {
+            let outcome = if connected.contains(platform) {
+                connected_outcome(platform)
+            } else {
+                skipped_unconnected_outcome(platform)
+            };
+            xpst_pipeline::pipeline::DestinationReport::from_outcome(platform.clone(), outcome)
+        })
+        .collect()
+}
 
 /// Whether the caller's clock came from `XPST_NOW_MS`.
 ///

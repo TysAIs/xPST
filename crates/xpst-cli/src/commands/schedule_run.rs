@@ -36,7 +36,7 @@ use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
 use xpst_publish::request::PostRequest;
 use xpst_surface::preflight::Host;
 
-use crate::commands::config_view;
+use crate::commands::config_view::{self, ConfigView};
 use crate::commands::post::build_adapter;
 use crate::{exit, flag, GlobalOptions};
 
@@ -170,6 +170,12 @@ pub fn run(
     }
 
     // ── 3. Fire each claimed entry ─────────────────────────────────────────
+    //
+    // The loop is [`fire_claimed`], which takes the adapter factory as a
+    // parameter: production passes the same `build_adapter` the CLI's `post` and
+    // the MCP `xpst_post` build, and a test passes a scripted one. Nothing about
+    // the fire path changes with the factory — a missing credential is still the
+    // uploader's own per-destination failure, settled by the composition root.
     let host = Host::new(&view, &config_dir, &env);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -184,12 +190,121 @@ pub fn run(
             return exit::GENERAL;
         }
     };
+    let adapters =
+        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
+            build_adapter(&view, &config_dir, platform)
+        };
+    let fire = FireContext {
+        view: &view,
+        config_dir: &config_dir,
+        env: &env,
+        host: &host,
+        runtime: &runtime,
+        now,
+        adapters: &adapters,
+    };
+    let batch = fire_claimed(&fire, &claimed, json_mode, quiet, out);
 
-    let mut published = false;
-    let mut failure_codes: Vec<i32> = Vec::new();
-    let mut outcomes: Vec<LiveOutcome> = Vec::new();
+    // ── 4. The batch verdict ───────────────────────────────────────────────
+    let exit_code = batch.exit_code();
 
-    for entry in &claimed {
+    if json_mode {
+        let posts: Vec<Value> = claimed
+            .iter()
+            .map(|entry| json!({"id": entry["id"], "status": "pending"}))
+            .collect();
+        let mut payload = json!({
+            "status": "processing",
+            "count": claimed.len(),
+            "posts": posts,
+        });
+        if exit_code != exit::SUCCESS {
+            payload["exit_code"] = json!(exit_code);
+        }
+        let _ = write_python_json_value(out, &payload);
+    } else if !quiet {
+        let _ = write_text(
+            out,
+            &format!("\nProcessed {} scheduled post(s)\n", claimed.len()),
+        );
+        if exit_code != exit::SUCCESS {
+            let _ = write_text(
+                out,
+                &format!("{}\n", xpst_publish::batch::post_failure_message(exit_code)),
+            );
+        }
+    }
+    exit_code
+}
+
+/// Everything the fire loop reads, so the loop can be driven by a test with a
+/// scripted adapter factory instead of the credential store.
+pub struct FireContext<'a> {
+    pub view: &'a ConfigView,
+    pub config_dir: &'a Path,
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    pub host: &'a Host<'a>,
+    pub runtime: &'a tokio::runtime::Runtime,
+    /// The comparison clock (`xpst_publish::now`), also the `mark_complete`
+    /// stamp.
+    pub now: jiff::Timestamp,
+    /// The adapter factory. Production passes `build_adapter` — the same
+    /// `xpst_publish::live::build_live_adapter` the CLI's `post` and the MCP
+    /// `xpst_post` build — so a missing credential stays the uploader's own
+    /// per-destination failure rather than a pre-flight refusal here.
+    pub adapters:
+        &'a dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>>,
+}
+
+/// What the fire loop did, for the batch verdict and the JSON document.
+pub struct BatchFire {
+    /// Whether any entry published something.
+    pub published: bool,
+    /// The per-entry exit codes of the entries that failed.
+    pub failure_codes: Vec<i32>,
+    /// The outcomes, in fire order.
+    pub outcomes: Vec<LiveOutcome>,
+}
+
+impl BatchFire {
+    /// The shipped `_aggregate_post_exit_code`: any entry that published makes
+    /// the batch a success, otherwise the shared family of the entries that
+    /// failed (one distinct code is that code; several collapse to `GENERAL`).
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        if self.published || self.failure_codes.is_empty() {
+            return exit::SUCCESS;
+        }
+        let mut codes = self.failure_codes.clone();
+        codes.sort_unstable();
+        codes.dedup();
+        match codes.as_slice() {
+            [single] => *single,
+            _ => exit::GENERAL,
+        }
+    }
+}
+
+/// Fire every claimed entry through the composition root, in claim order.
+///
+/// One `publish_live_with` per entry (never a re-implemented loop): the entry's
+/// route decides the `PostRequest`, the anti-bot gate is asked the BATCH way for
+/// the entry's own route, an all-deferred entry is REQUEUED with the window's
+/// resume instant, and everything else is `mark_complete`d with the shipped
+/// `post_results` document.
+pub fn fire_claimed(
+    fire: &FireContext<'_>,
+    claimed: &[Value],
+    json_mode: bool,
+    quiet: bool,
+    out: &mut dyn Write,
+) -> BatchFire {
+    let mut batch = BatchFire {
+        published: false,
+        failure_codes: Vec::new(),
+        outcomes: Vec::new(),
+    };
+    for entry in claimed {
         let entry_id = entry["id"].as_str().unwrap_or_default().to_string();
         let route = entry_fire_route(entry);
         let video_path = entry
@@ -206,14 +321,14 @@ pub fn run(
                 );
             }
             let _ = xpst_state::fire::mark_complete(
-                &config_dir,
+                fire.config_dir,
                 &entry_id,
                 false,
                 Some(&format!("File not found: {video_path}")),
                 None,
-                now,
+                fire.now,
             );
-            failure_codes.push(exit::GENERAL);
+            batch.failure_codes.push(exit::GENERAL);
             continue;
         }
 
@@ -224,12 +339,34 @@ pub fn run(
         // and the entry is marked FAILED — nothing is queued and nothing is
         // requeued. (The Rust engine used to defer, which is the manual
         // surfaces' behaviour, and then requeued the entry.)
-        let window_refusal = xpst_publish::candidates::batch_window_refusal(
-            &env,
-            &request.platforms.clone().unwrap_or_default(),
+        //
+        // A destination `_content_refusal` settles first (`engine.py:143`) is
+        // refused with its own sentence and never reaches the gate — and the
+        // format it is asked about is the ENTRY's route: a text entry fires
+        // through `post_text`, which asks `_content_refusal(platform, "text")`,
+        // so a text entry to a video-only destination is a `UNSUPPORTED_FORMAT`
+        // row naming the text format (the Rust engine asked about video, found
+        // nothing to refuse, and reported no row at all).
+        //
+        // The connected set is the shipped `post_manual`'s uploader map: a
+        // requested-but-unconnected destination is `skipped_unconnected_result`
+        // and never reaches the gate, so it must not be stamped with the gate's
+        // deferral (which made the entry a requeue where the shipped engine
+        // marked it failed).
+        let requested = request.platforms.clone().unwrap_or_default();
+        let connected = xpst_core::preflight::connected_destinations(fire.host);
+        let unsupported =
+            xpst_publish::candidates::unsupported_destinations_for(&requested, &route);
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_for_format(
+            fire.env,
+            &requested,
+            &connected,
+            &[],
+            &unsupported,
+            &route,
         );
         let account = |platform: &str| {
-            let handle = view.python_text(platform, "username");
+            let handle = fire.view.python_text(platform, "username");
             if handle.trim().is_empty() {
                 "default".to_owned()
             } else {
@@ -237,20 +374,18 @@ pub fn run(
             }
         };
         let owner = format!("xpst-cli:{}", std::process::id());
-        let adapters =
-            |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
-                build_adapter(&view, &config_dir, platform)
-            };
         let context = LiveContext {
-            host: &host,
-            config_dir: &config_dir,
-            env: &env,
-            now_ms: now.as_millisecond(),
-            now: now.to_zoned_datetime(xpst_publish::window::local_zone()),
+            host: fire.host,
+            config_dir: fire.config_dir,
+            env: fire.env,
+            now_ms: fire.now.as_millisecond(),
+            now: fire
+                .now
+                .to_zoned_datetime(xpst_publish::window::local_zone()),
             account: &account,
             owner: &owner,
             shape: xpst_publish::compose::PlanShape::CLI,
-            adapters: &adapters,
+            adapters: fire.adapters,
             // `schedule run` is a BATCH surface: the shipped fire path reaches
             // `upload_to_platform` with `ignore_window=False`, so outside the
             // window the anti-bot gate answers a FAILED row and the entry is
@@ -266,10 +401,10 @@ pub fn run(
                 // legacy `health` section gains `sources` at the END). Writing
                 // nothing left the file ABSENT where the shipped engine left a
                 // 491-byte document.
-                materialise_state(&config_dir);
+                materialise_state(fire.config_dir);
                 refusal.clone()
             }
-            None => runtime.block_on(publish_live_with(&context, &request)),
+            None => fire.runtime.block_on(publish_live_with(&context, &request)),
         };
         let code = xpst_publish::report::live_exit_code(&outcome);
 
@@ -284,7 +419,7 @@ pub fn run(
             .or_else(|| xpst_publish::candidates::window_resume_after(&outcome).map(Some))
         {
             let _ = xpst_state::fire::requeue(
-                &config_dir,
+                fire.config_dir,
                 &entry_id,
                 resume,
                 Some("deferred: outside posting window"),
@@ -320,7 +455,13 @@ pub fn run(
             }
             _ => json!({}),
         };
-        let success = code == exit::SUCCESS;
+        // The shipped `success` is `result.all_success` — `all(is_published)`
+        // over EVERY row, `skipped_unconnected` included — not the batch exit
+        // code. A fire whose only destination is unconnected is a FAILED entry
+        // with the skip's own sentence (and the batch still exits 0, because
+        // nothing was attempted and nothing failed); reading the exit code made
+        // it a `completed` entry with no error at all.
+        let success = all_rows_published(&post_results);
         // The shipped `error_msg` is `"; ".join(f"{p}: {ur.error}" for p, ur in
         // result.results.items() if not ur.success)` — built from the ENGINE's
         // result, whose `success` is `is_published`. A destination that was
@@ -331,17 +472,17 @@ pub fn run(
             Some(failure_summary(&post_results))
         };
         let _ = xpst_state::fire::mark_complete(
-            &config_dir,
+            fire.config_dir,
             &entry_id,
             success,
             error.as_deref(),
             Some(post_results),
-            now,
+            fire.now,
         );
         if success {
-            published = true;
+            batch.published = true;
         } else {
-            failure_codes.push(code);
+            batch.failure_codes.push(code);
         }
         if !json_mode && !quiet {
             if success {
@@ -353,48 +494,9 @@ pub fn run(
                 );
             }
         }
-        outcomes.push(outcome);
+        batch.outcomes.push(outcome);
     }
-
-    // ── 4. The batch verdict ───────────────────────────────────────────────
-    let exit_code = if published || failure_codes.is_empty() {
-        exit::SUCCESS
-    } else {
-        failure_codes.sort_unstable();
-        failure_codes.dedup();
-        match failure_codes.as_slice() {
-            [single] => *single,
-            _ => exit::GENERAL,
-        }
-    };
-
-    if json_mode {
-        let posts: Vec<Value> = claimed
-            .iter()
-            .map(|entry| json!({"id": entry["id"], "status": "pending"}))
-            .collect();
-        let mut payload = json!({
-            "status": "processing",
-            "count": claimed.len(),
-            "posts": posts,
-        });
-        if exit_code != exit::SUCCESS {
-            payload["exit_code"] = json!(exit_code);
-        }
-        let _ = write_python_json_value(out, &payload);
-    } else if !quiet {
-        let _ = write_text(
-            out,
-            &format!("\nProcessed {} scheduled post(s)\n", claimed.len()),
-        );
-        if exit_code != exit::SUCCESS {
-            let _ = write_text(
-                out,
-                &format!("{}\n", xpst_publish::batch::post_failure_message(exit_code)),
-            );
-        }
-    }
-    exit_code
+    batch
 }
 
 /// `self.state.save()` — materialise `state.json` with the facts it already has.
@@ -580,6 +682,23 @@ fn all_deferred_resume(outcome: &LiveOutcome) -> Option<Option<jiff::Timestamp>>
         }
     }
     Some(resume)
+}
+
+/// `CrossPostResult.all_success`: every row published, and there was at least
+/// one row.
+///
+/// The shipped `update_status` is `all(r.is_published for r in results.values())
+/// and len(results) > 0`, so a `skipped_unconnected` row (which is not published)
+/// makes the entry a failure — the batch verdict is a different question and
+/// still exits 0 for it.
+fn all_rows_published(post_results: &Value) -> bool {
+    let Some(rows) = post_results.as_object() else {
+        return false;
+    };
+    !rows.is_empty()
+        && rows
+            .values()
+            .all(|entry| entry.get("success").and_then(Value::as_bool) == Some(true))
 }
 
 /// The `; `-joined per-destination failure sentences (`error_msg`).

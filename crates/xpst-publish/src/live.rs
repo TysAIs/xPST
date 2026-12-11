@@ -467,7 +467,15 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // `cli.py::post` refuses a content blocker before it builds an engine, before
     // it asks the window and before it plans: a video to a text-only destination
     // is refused with the refusal envelope, not queued and not attempted.
-    if !composition.refusal_blockers.is_empty() {
+    // A batch surface is the exception, and it is the shipped one: the shipped
+    // `post_manual` records a row per REQUESTED platform and asks the content
+    // profile per destination (`_content_refusal`), so a video to a text-only
+    // destination is a `UNSUPPORTED_FORMAT` ROW and the batch exits 10 — not a
+    // whole-run refusal envelope. The manual surfaces keep the envelope.
+    let plan_refused = crate::candidates::unsupported_destinations(&composition);
+    if !composition.refusal_blockers.is_empty()
+        && (context.defer_outside_window || plan_refused.is_empty())
+    {
         return LiveOutcome::Refused {
             blockers: composition
                 .refusal_blockers
@@ -485,8 +493,20 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // The window's precondition is the shipped engine's `posting_targets`: a
     // destination the plan decided against is never queued, because a queue entry
     // for a destination that cannot take the content can only fail when it fires.
+    //
+    // A BATCH surface is the exception, and it is the shipped one: `post_manual`
+    // records a row per REQUESTED platform and asks whether an uploader exists
+    // (`engine.py:832-836`), so a request whose every destination is unconnected
+    // still produces a `CrossPostResult` with `skipped_unconnected_result` rows —
+    // a document, not a `-plan` placeholder. The manual surfaces keep the plan
+    // document (`post` reports the plan it evaluated).
     let posting_targets = composition.route_plan.posting_destinations();
-    if posting_targets.is_empty() {
+    // A plan whose every destination the content profile refuses
+    // (`_content_refusal`, `engine.py:143`) is a DOCUMENT, not a placeholder:
+    // the shipped `post_manual` records one row per requested platform and
+    // reports the format refusal. Serving `-plan` here dropped the row and made
+    // the batch verdict read "no destination was attempted".
+    if posting_targets.is_empty() && context.defer_outside_window {
         let states = plan_states(&composition);
         let status = outcome_state(&states);
         return LiveOutcome::NothingToPublish {
@@ -579,6 +599,31 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         }
     };
 
+    // A plan whose every destination the content profile refuses
+    // (`_content_refusal`, `engine.py:143`) is a DOCUMENT, not a placeholder:
+    // the shipped `post_manual` records one row per requested platform and
+    // reports the format refusal. Serving `-plan` here dropped the row and made
+    // the batch verdict read "no destination was attempted".
+    if posting_targets.is_empty() && !plan_refused.is_empty() && !context.defer_outside_window {
+        let mut report =
+            xpst_pipeline::pipeline::PlanReport::from_entries("unsupported", Vec::new());
+        crate::candidates::merge_plan_destinations(&mut report, &composition);
+        let states = destination_states(&report, &composition, &gate, context.now_ms);
+        let status = outcome_state(&states);
+        return LiveOutcome::Published {
+            composition: Box::new(composition),
+            report: Box::new(report),
+            states,
+            status,
+            video_id,
+            caption: request.body.clone(),
+            captions: std::collections::BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: context.now_ms,
+        };
+    }
+
     let mut publication = PublicationContent::new(content_hash.clone(), request.body.clone())
         .with_media(
             request
@@ -608,10 +653,42 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         match pipeline.confirm(&pipeline_plan, &publication) {
             Ok(confirmed) => confirmed,
             Err(error) => {
+                // A plan whose every destination the content profile refuses
+                // (`_content_refusal`) is not a broken request: the shipped
+                // `post_manual` records one row per requested platform and
+                // reports the format refusal. Serving `CONFIRM_REFUSED` dropped
+                // the row and named a different code.
+                let refused: Vec<String> =
+                    crate::candidates::unsupported_destinations(&composition);
+                if !refused.is_empty() {
+                    let mut report = xpst_pipeline::pipeline::PlanReport::from_entries(
+                        "unsupported",
+                        Vec::new(),
+                    );
+                    crate::candidates::merge_plan_destinations(&mut report, &composition);
+                    let states = destination_states(&report, &composition, &gate, context.now_ms);
+                    let status = outcome_state(&states);
+                    // No destination was attempted, so no destination was
+                    // handed a caption: the shipped `post_manual` records
+                    // `result.captions` only for the destinations it reached.
+                    let captions = std::collections::BTreeMap::new();
+                    return LiveOutcome::Published {
+                        composition: Box::new(composition),
+                        report: Box::new(report),
+                        states,
+                        status,
+                        video_id,
+                        caption: request.body.clone(),
+                        captions,
+                        rate_limits: Vec::new(),
+                        cooldown_write_error: None,
+                        now_ms: context.now_ms,
+                    };
+                }
                 return LiveOutcome::Failed {
                     code: "CONFIRM_REFUSED".to_owned(),
                     message: error.to_string(),
-                }
+                };
             }
         }
     };
@@ -667,12 +744,22 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // pipeline, which settles only that destination.
     let mut built: Vec<Box<dyn xpst_pipeline::provider::DestinationPublisher>> = Vec::new();
     let mut build_failures: BTreeMap<String, String> = BTreeMap::new();
+    // A destination the plan refused on its own merits (`_content_refusal`,
+    // `engine.py:143`) is settled by the plan, not by the adapter factory: the
+    // shipped engine never builds an uploader for it, so "this engine has no
+    // adapter for threads" must not turn a per-destination format refusal into a
+    // whole-run `DESTINATION_NOT_IMPLEMENTED` failure. The plan's own row is the
+    // document (`merge_plan_destinations` completes the report with it).
+    let plan_refused: Vec<String> = crate::candidates::unsupported_destinations(&composition);
     let unsupported: Vec<String> = confirmed
         .destinations()
         .iter()
         .filter(|record| record.intent().is_some())
         .map(|record| record.platform().to_owned())
         .filter(|platform| {
+            if plan_refused.contains(platform) {
+                return false;
+            }
             if !PUBLISHABLE.contains(&platform.as_str()) {
                 return true;
             }
@@ -751,6 +838,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
             .destinations()
             .iter()
             .filter(|record| record.intent().is_some() && record.needs_work(context.now_ms))
+            .filter(|record| !plan_refused.contains(&record.platform().to_owned()))
             .map(|record| {
                 let platform = record.platform().to_owned();
                 let message = build_failures.get(&platform).cloned().unwrap_or_else(|| {
@@ -780,6 +868,21 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                 ));
             } else if record.intent().is_some() && record.needs_work(0) {
                 let platform = record.platform().to_owned();
+                if plan_refused.contains(&platform) {
+                    // The plan refused it on its own merits (`_content_refusal`):
+                    // the shipped engine records that row and never builds an
+                    // uploader, so it is not a credential failure.
+                    let mut entry = DestinationReport::from_outcome(
+                        platform.clone(),
+                        crate::candidates::unsupported_format_outcome(
+                            &platform,
+                            &composition.detected_content_type,
+                        ),
+                    );
+                    entry.attempted_this_run = false;
+                    entries.push(entry);
+                    continue;
+                }
                 let message = pending.get(&platform).cloned().unwrap_or_default();
                 entries.push(DestinationReport::from_outcome(
                     platform.clone(),
@@ -803,7 +906,12 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                 ));
             }
         }
-        let report = PlanReport::from_entries(confirmed.plan_id(), entries);
+        let mut report = PlanReport::from_entries(confirmed.plan_id(), entries);
+        // `merge_plan_destinations`: every destination the plan decided against
+        // is reported with its canonical state, so a format refusal is a row
+        // (R3) rather than a silent drop — the shipped `post_manual` records one
+        // row per requested platform.
+        crate::candidates::merge_plan_destinations(&mut report, &composition);
         // The shipped engine records the copy each destination was handed
         // BEFORE the uploader runs, so a destination whose uploader then failed
         // still carries it.
@@ -908,6 +1016,14 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         Ok(report) => report,
         Err(error) => return publish_error(error),
     };
+    // `merge_plan_destinations`: every destination the plan decided against is
+    // reported with its canonical state, so a requested-but-unconnected
+    // destination is a row (R3) rather than a silent drop. The shipped
+    // `post_manual` reaches the same document from the other side — it records a
+    // row per requested platform and asks whether an uploader exists — and the
+    // batch commands serve `_result_to_dict` over that result.
+    let mut report = report;
+    crate::candidates::merge_plan_destinations(&mut report, &composition);
 
     let states = destination_states(&report, &composition, &gate, context.now_ms);
     let status = outcome_state(&states);
@@ -1111,6 +1227,17 @@ pub fn plan_states(composition: &Composition) -> Vec<Value> {
                      Connect it with `xpst connect {}`.",
                     item.platform, item.platform
                 ))
+            } else if state == "unsupported_format" {
+                // The shipped `unsupported_format_result` sentence, not the
+                // planner's envelope-bearing one — but only for a destination
+                // `_content_refusal` settles. A destination that implements the
+                // format and is refused by its own uploader (Threads) keeps the
+                // uploader's sentence.
+                crate::candidates::unsupported_format_sentence(
+                    &item.platform,
+                    &composition.detected_content_type,
+                )
+                .map_or_else(|| Value::String(plan_reason(item)), Value::String)
             } else if item.reason.is_empty() {
                 Value::Null
             } else {

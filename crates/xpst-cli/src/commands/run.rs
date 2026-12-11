@@ -74,10 +74,23 @@ pub fn run(
         );
     }
 
-    let targets = match resolve_run_targets(&view, &config_dir, &env) {
-        Ok(targets) => targets,
-        Err(reason) => {
-            return refuse_no_destinations(out, err, json_mode, quiet, &reason);
+    // The destination set is the CONNECTED set, not the video route: the shipped
+    // `check_and_post` iterates `engine._platforms` — every initialised uploader
+    // (`engine.py:708`) — and `_process_video` has no `_content_refusal`, so a
+    // text-only destination beside a video one reaches `upload_to_platform` and
+    // fails in the ENCODER (`Encoding failed: Unknown platform: <p>`). Using the
+    // video route dropped that destination from the document entirely, and made
+    // `filter_new` call a video that is live on YouTube and still missing on
+    // Bluesky "fully posted" — a `no_new_videos`/exit 0 where the shipped engine
+    // reports a partial failure.
+    //
+    // The video route still decides the ZERO-destination refusal: a run whose
+    // connected accounts accept no video is refused with the resolver's own
+    // `NO_ROUTE_FOR_FORMAT` (exit 2) before the source is asked.
+    let (targets, connected) = match resolve_run_targets(&view, &config_dir, &env) {
+        Ok(resolved) => resolved,
+        Err((code, reason)) => {
+            return refuse_no_destinations(out, err, json_mode, quiet, &code, &reason);
         }
     };
 
@@ -194,19 +207,23 @@ pub fn run(
     let new_videos = SourceService::filter_new(fetched, &state, &targets);
 
     if dry_run {
+        // The shipped dry run serves `list(engine._platforms.keys())` — the
+        // CONNECTED set, not the video route (`cli.py:744`). Serving the route
+        // reported `["youtube"]` where the shipped engine reports
+        // `["youtube", "bluesky"]` for the same profile.
         let payload = json!({
             "dry_run": true,
             "network": network.to_value(),
             "videos": new_videos.iter().map(|video| json!({
                 "video_id": video.video_id,
                 "caption": truncate(&video.caption, 50),
-                "targets": targets,
+                "targets": connected,
             })).collect::<Vec<Value>>(),
         });
         if json_mode {
             let _ = write_python_json_value(out, &payload);
         } else if !quiet {
-            let _ = write_text(out, &render_dry_run(&new_videos, &targets));
+            let _ = write_text(out, &render_dry_run(&new_videos, &connected));
         }
         return exit::SUCCESS;
     }
@@ -248,18 +265,60 @@ pub fn run(
     };
     let mut results: Vec<Value> = Vec::new();
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
-    // The anti-bot gate, asked once per cycle: the shipped `_process_video`
-    // reaches `upload_to_platform` with `ignore_window=False`, so outside
-    // 08:00–23:00 local every destination of every candidate fails with
-    // `Outside posting hours (8am-11pm), deferred` and NOTHING is queued. The
-    // Rust engine used to defer (queue a schedule entry) here, which is the
-    // manual surfaces' behaviour, not the batch one.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The shipped `_process_video` asks `state.is_video_posted` per destination
+    // BEFORE it builds an uploader (`engine.py:726`), so a destination that
+    // already carries the post is an `already_posted` no-op and never reaches
+    // `upload_to_platform` — and therefore never reaches the anti-bot gate. The
+    // gate is asked per candidate with the destinations that are STILL missing,
+    // which is the shipped order; asking it once with the whole requested set
+    // stamped a gate failure onto a destination that was already live.
+    let state_for_gate = xpst_state::status::effective_state(&config_dir);
     for video in &new_videos {
         // The download is the source's own step: a yt-dlp listing carries no
         // media path, so publishing the item URL would fail every destination
         // with `REMOTE_MEDIA_UNSUPPORTED`. A download that fails is a
         // per-candidate failure, reported and counted — never a silent skip.
+        let missing =
+            xpst_publish::candidates::still_missing(&state_for_gate, &video.video_id, &targets);
+        // The destinations the shipped `_process_video` settles BEFORE the gate
+        // (`state.is_video_posted`, `engine.py:726`): an already-live destination
+        // is an `already_posted` no-op and never reaches `upload_to_platform`.
+        let already_posted: Vec<String> = targets
+            .iter()
+            .filter(|platform| !missing.contains(platform))
+            .cloned()
+            .collect();
+        // **`run` has no content refusal.** The shipped `check_and_post` →
+        // `_process_video` goes straight to `upload_to_platform`, which asks the
+        // anti-bot gate FIRST and only then encodes — so a text-only destination
+        // gets the gate's deferral outside the window and the encoder's own
+        // `Encoding failed: Unknown platform: <p>` inside it. Passing the
+        // unsupported set here stamped `UNSUPPORTED_FORMAT` onto a destination
+        // the shipped run had not refused yet.
+        let unsupported: Vec<String> = Vec::new();
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+            &unsupported,
+        );
+        // Inside the window the shipped run reaches the encoder, which has no
+        // profile for a text-only destination and answers
+        // `Encoding failed: Unknown platform: <p>`. Outside it the gate answers
+        // first. Either way the row is the shipped one.
+        let window_refusal = window_refusal.map(|refusal| {
+            if xpst_publish::window::PostingWindow::local(xpst_publish::now(&env)).is_open() {
+                xpst_publish::candidates::with_encoding_failures(
+                    refusal,
+                    &targets,
+                    &connected,
+                    &already_posted,
+                )
+            } else {
+                refusal
+            }
+        });
         let run = match &window_refusal {
             Some(refusal) => xpst_publish::candidates::CandidateRun {
                 video_id: video.video_id.clone(),
@@ -272,9 +331,29 @@ pub fn run(
                     &video.caption,
                 )),
             },
-            None => xpst_publish::candidates::publish_candidate(
-                &batch, &service, video, &targets, &downloads,
-            ),
+            None => {
+                let run = xpst_publish::candidates::publish_candidate(
+                    &batch, &service, video, &targets, &downloads,
+                );
+                // The shipped `_process_video` has no content refusal: it hands
+                // every destination to `upload_to_platform`, which asks the gate
+                // and then encodes. A text-only destination therefore fails in
+                // the ENCODER (`Encoding failed: Unknown platform: <p>`), not
+                // with `UNSUPPORTED_FORMAT` — which is what the pipeline's plan
+                // would otherwise report for it.
+                match run.outcome {
+                    Some(outcome) => xpst_publish::candidates::CandidateRun {
+                        outcome: Some(xpst_publish::candidates::with_encoding_failures(
+                            outcome,
+                            &targets,
+                            &connected,
+                            &already_posted,
+                        )),
+                        ..run
+                    },
+                    None => run,
+                }
+            }
         };
         if let Some(failure) = xpst_publish::candidates::download_failure(&run) {
             failures.push(failure);
@@ -437,8 +516,10 @@ fn run_bidirectional(
     }
 
     let targets = match resolve_run_targets(view, config_dir, env) {
-        Ok(targets) => targets,
-        Err(reason) => return refuse_no_destinations(out, err, json_mode, quiet, &reason),
+        Ok((targets, _connected)) => targets,
+        Err((code, reason)) => {
+            return refuse_no_destinations(out, err, json_mode, quiet, &code, &reason)
+        }
     };
     let state = xpst_state::status::effective_state(config_dir);
     let posts = xpst_publish::bidirectional::check_all_sources(service, &state, &targets, 5, now);
@@ -589,12 +670,19 @@ fn run_bidirectional(
     exit_code
 }
 
-/// `_refuse_unless_routed`: the format route ∩ connected accounts.
+/// `_refuse_unless_routed`: the format route ∩ connected accounts, plus the
+/// connected set itself.
+///
+/// The shipped `run`/`watch` refuse on the ROUTE (a run whose connected accounts
+/// accept no video is `NO_ROUTE_FOR_FORMAT`, exit 2) but then publish to
+/// `engine._platforms` — every initialised uploader, which is the CONNECTED set.
+/// Returning both keeps the refusal the shipped one and the destination set the
+/// shipped one.
 pub fn resolve_run_targets(
     view: &ConfigView,
     config_dir: &std::path::Path,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<String>), (String, String)> {
     let host = Host::new(view, config_dir, env);
     let connected = xpst_core::preflight::connected_destinations(&host);
     let resolution = xpst_core::preflight::resolve_targets(&connected, None, false, Some("video"));
@@ -602,10 +690,15 @@ pub fn resolve_run_targets(
         return Err(resolution
             .errors
             .first()
-            .map(|reason| reason.message.clone())
-            .unwrap_or_else(|| "No destination was resolved for this run.".to_string()));
+            .map(|reason| (reason.code.clone(), reason.message.clone()))
+            .unwrap_or_else(|| {
+                (
+                    "NO_CONNECTED_ACCOUNTS".to_string(),
+                    "No destination was resolved for this run.".to_string(),
+                )
+            }));
     }
-    Ok(resolution.targets)
+    Ok((connected.clone(), connected))
 }
 
 /// The batch rule's view of the outcomes.
@@ -626,13 +719,14 @@ fn refuse_no_destinations(
     _err: &mut dyn Write,
     json_mode: bool,
     quiet: bool,
+    code: &str,
     message: &str,
 ) -> i32 {
     if json_mode {
         let payload = json!({
             "ok": false,
             "error": {
-                "code": "NO_CONNECTED_ACCOUNTS",
+                "code": code,
                 "message": message,
                 "hint": message,
             },

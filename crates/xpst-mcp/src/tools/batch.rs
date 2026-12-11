@@ -73,28 +73,55 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     }
 
     // No destination means no run: refuse before fetching anything, with the
-    // route resolver's own error (it names the connect command).
+    // canonical error, instead of returning a payload for a cycle that could
+    // not have published to anything.
+    //
+    // The shipped `_handle_run` refuses only when NO UPLOADER INITIALISED
+    // (`_engine_uploaders(engine)` empty, `server.py:1926-1934`): a
+    // Bluesky-only profile initialises the Bluesky uploader, so the shipped run
+    // proceeds, fetches, and reports the gate's row. Refusing whenever the
+    // VIDEO route resolved to nothing made the tool answer a refusal document
+    // for a run the shipped handler performs.
     let connected = xpst_core::preflight::connected_destinations(&host);
-    let resolution = xpst_core::preflight::resolve_targets(&connected, None, false, Some("video"));
-    if resolution.targets.is_empty() {
+    if connected.is_empty() {
+        // No uploader at all: report the route resolver's own error (it names
+        // the connect command) instead of a generic "choose a destination",
+        // which `run` has no argument for.
+        let resolution =
+            xpst_core::preflight::resolve_targets(&connected, None, false, Some("video"));
         let error = resolution
             .errors
             .first()
             .map(|reason| json!({"code": reason.code, "message": reason.message}))
             .unwrap_or_else(|| {
                 json!({
-                    "code": "NO_DESTINATIONS",
-                    "message": "No destination was resolved for this run.",
+                    "code": xpst_core::preflight::NO_DESTINATIONS_CODE,
+                    "message": xpst_core::preflight::NO_DESTINATIONS_MESSAGE,
                 })
             });
-        return Ok(json!({
-            "ok": false,
-            "status": "refused",
-            "error": error,
-            "blockers": [error["message"]],
-        }));
+        // `_no_destinations_result` serves `json.dumps(..., indent=2)` with
+        // `isError=True`; the registry's `Compact` renderer and a success
+        // result were a different document for the same refusal.
+        return Err(ToolError::Reported {
+            message: xpst_config::python_style_json_pretty(&json!({
+                "ok": false,
+                "status": "refused",
+                "error": error,
+                "blockers": [error["message"]],
+            }))
+            .unwrap_or_default(),
+        });
     }
-    let targets = resolution.targets;
+    // The run's targets are the CONNECTED set — the shipped `check_and_post`
+    // iterates `engine._platforms` (every initialised uploader), and
+    // `_process_video` has no `_content_refusal`, so a text-only destination
+    // beside a video one is an ATTEMPT that fails in the encoder
+    // (`Encoding failed: Unknown platform: <p>`). Serving the video route
+    // dropped that destination from the wire document entirely, and made
+    // `filter_new` call a video that is live on YouTube and still missing on
+    // Bluesky "fully posted" — `nothing_to_do` where the shipped handler reports
+    // a partial failure.
+    let targets = connected.clone();
 
     let service = SourceService::new(view.clone(), &config_dir);
     let actual_max = if catch_up { 20 } else { max_posts };
@@ -145,15 +172,61 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
     };
-    // The anti-bot gate, asked once: the shipped `check_and_post` →
-    // `_process_video` reaches `upload_to_platform` with `ignore_window=False`,
-    // so outside 08:00–23:00 local every destination fails with `Outside
-    // posting hours (8am-11pm), deferred` and nothing is queued.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The anti-bot gate, asked PER CANDIDATE with the destinations that are
+    // still missing. The shipped `_process_video` asks `state.is_video_posted`
+    // per destination BEFORE it builds an uploader (`engine.py:726`), so a
+    // destination that already carries the post is an `already_posted` no-op and
+    // never reaches `upload_to_platform` — and therefore never reaches the gate.
+    // Asking it once with the whole requested set stamped a gate failure onto a
+    // destination that was already live.
     for video in &new_videos {
         // The download is the source's own step (a yt-dlp listing carries no
         // media path); a download that fails is a per-candidate failure, so the
         // tool reports it instead of publishing the item URL.
+        let missing = xpst_publish::candidates::still_missing(&state, &video.video_id, &targets);
+        // The destinations the shipped `_process_video` settles BEFORE the gate
+        // (`state.is_video_posted`, `engine.py:726`): an already-live destination
+        // is an `already_posted` no-op and never reaches `upload_to_platform`.
+        let already_posted: Vec<String> = targets
+            .iter()
+            .filter(|platform| !missing.contains(platform))
+            .cloned()
+            .collect();
+        // The destinations `_content_refusal` settles before `upload_to_platform`
+        // (`engine.py:143`): a destination that cannot publish video is refused
+        // with its own sentence and never reaches the anti-bot gate.
+        //
+        // **`xpst_run` has no content refusal.** The shipped `check_and_post` →
+        // `_process_video` goes straight to `upload_to_platform`, which asks the
+        // anti-bot gate FIRST and only then encodes — so a text-only destination
+        // gets the gate's deferral outside the window and the encoder's own
+        // `Encoding failed: Unknown platform: <p>` inside it. Passing the
+        // unsupported set here stamped `UNSUPPORTED_FORMAT` onto a destination
+        // the shipped run had not refused yet.
+        let unsupported: Vec<String> = Vec::new();
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+            &unsupported,
+        );
+        // Inside the window the shipped run reaches the encoder, which has no
+        // profile for a text-only destination and answers
+        // `Encoding failed: Unknown platform: <p>`. Outside it the gate answers
+        // first. Either way the row is the shipped one.
+        let window_refusal = window_refusal.map(|refusal| {
+            if xpst_publish::window::PostingWindow::local(xpst_publish::now(&env)).is_open() {
+                xpst_publish::candidates::with_encoding_failures(
+                    refusal,
+                    &targets,
+                    &connected,
+                    &already_posted,
+                )
+            } else {
+                refusal
+            }
+        });
         batch_runs.push(match &window_refusal {
             Some(refusal) => {
                 // The shipped `check_and_post` → `_process_video` → the engine's
@@ -174,9 +247,29 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
                     )),
                 }
             }
-            None => xpst_publish::candidates::publish_candidate(
-                &batch, &service, video, &targets, &downloads,
-            ),
+            None => {
+                let run = xpst_publish::candidates::publish_candidate(
+                    &batch, &service, video, &targets, &downloads,
+                );
+                // The shipped `_process_video` has no content refusal: it hands
+                // every destination to `upload_to_platform`, which asks the gate
+                // and then encodes. A text-only destination therefore fails in
+                // the ENCODER (`Encoding failed: Unknown platform: <p>`), not
+                // with `UNSUPPORTED_FORMAT` — which is what the pipeline's plan
+                // would otherwise report for it.
+                match run.outcome {
+                    Some(outcome) => xpst_publish::candidates::CandidateRun {
+                        outcome: Some(xpst_publish::candidates::with_encoding_failures(
+                            outcome,
+                            &targets,
+                            &connected,
+                            &already_posted,
+                        )),
+                        ..run
+                    },
+                    None => run,
+                }
+            }
         });
     }
 
@@ -362,15 +455,22 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     // set — the shipped `engine.backfill` → `post_manual(missing_platforms)`
     // shape. Asking it once with the REQUESTED target set stamped a gate failure
     // onto a candidate that was already posted to every requested destination,
-    // where the shipped engine skips it (`engine.py:1370-1371`).
+    // where the shipped engine skips it (`engine.py:1370-1371`). A
+    // requested-but-unconnected destination is `skipped_unconnected_result`
+    // (R3), never a gate failure.
+    let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
             continue;
         }
-        if let Some(refusal) =
-            xpst_publish::candidates::batch_window_refusal(&env, &candidate.missing)
-        {
+        if let Some(refusal) = xpst_publish::candidates::batch_window_refusal_with(
+            &env,
+            &candidate.missing,
+            &connected,
+            &[],
+            &xpst_publish::candidates::unsupported_video_destinations(&candidate.missing),
+        ) {
             // `post_manual` ends with `self.state.save()`, so a candidate the
             // gate refused still materialises `state.json` with the facts it
             // already had (and a legacy `health` section gains `sources` at the
@@ -550,9 +650,14 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
         // `post_manual` passes `source_platform="local"`.
         source_platform: None,
     };
-    let outcome = match xpst_publish::candidates::batch_window_refusal(
+    let outcome = match xpst_publish::candidates::batch_window_refusal_with(
         &env,
         std::slice::from_ref(&plan.platform),
+        &xpst_core::preflight::connected_destinations(&host),
+        &[],
+        &xpst_publish::candidates::unsupported_video_destinations(std::slice::from_ref(
+            &plan.platform,
+        )),
     ) {
         Some(refusal) => {
             // The shipped `execute_failure_retry` calls `post_manual`, whose last
@@ -644,9 +749,43 @@ fn publish(
             .expect("a current-thread runtime");
         runtime.block_on(publish_live_with(&context, request))
     };
-    match tokio::runtime::Handle::try_current() {
+    let outcome = match tokio::runtime::Handle::try_current() {
         Ok(_) => tokio::task::block_in_place(run),
         Err(_) => run(),
+    };
+    // `merge_plan_destinations`: a destination the plan refused on its own
+    // merits (`_content_refusal`) is a row in the shipped document, and the
+    // pipeline only reports the destinations it attempted. Without this the
+    // `xpst_failures_retry` / `xpst_post` document dropped a format refusal the
+    // shipped engine records.
+    match outcome {
+        LiveOutcome::Published {
+            composition,
+            mut report,
+            states,
+            status,
+            video_id,
+            caption,
+            captions,
+            rate_limits,
+            cooldown_write_error,
+            now_ms,
+        } => {
+            xpst_publish::candidates::merge_plan_destinations(&mut report, &composition);
+            LiveOutcome::Published {
+                composition,
+                report,
+                states,
+                status,
+                video_id,
+                caption,
+                captions,
+                rate_limits,
+                cooldown_write_error,
+                now_ms,
+            }
+        }
+        other => other,
     }
 }
 

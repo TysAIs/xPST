@@ -58,8 +58,10 @@ xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
 xpst-provider-x = { version = "1.3.0", path = "../xpst-provider-x" }
 # The live `post` drives the async pipeline from a synchronous command, so the
 # CLI names the runtime it builds. `xpst-mcp` already links tokio; this is the
-# same crate, not a second one.
-tokio = { version = "1", features = ["rt-multi-thread"] }
+# same crate, not a second one. `signal` is for `watch`: its sleep must wake on
+# Ctrl+C the way the shipped `time.sleep` does, and a Rust `thread::sleep` does
+# not.
+tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
 xpst-surface = { version = "1.3.0", path = "../xpst-surface" }
 # `auth status` is the first command that opens a socket: the identity requests
 # and their classifier are `xpst-verify`'s (one request, no retry, no refresh),
@@ -82,6 +84,10 @@ xpst-auth = { version = "1.3.0", path = "../xpst-auth" }
 # The local-surface test builds the `analytics.db` fixture the capture script
 # records as SQL statements (`best-time`).
 rusqlite = { version = "0.41", features = ["bundled"] }
+# `tests/schedule_fire.rs` drives the fire loop with a scripted adapter, and the
+# pipeline's `DestinationPublisher` is an `#[async_trait]` trait — an impl needs
+# the same attribute.
+async-trait = "0.1"
 
 [lints]
 workspace = true

@@ -143,11 +143,12 @@ pub fn run(
 
     let mut results: Vec<Value> = Vec::new();
     let mut outcomes: Vec<LiveOutcome> = Vec::new();
-    // The anti-bot gate, asked once: the shipped `engine.backfill` →
-    // `post_manual` reaches `upload_to_platform` with `ignore_window=False`, so
-    // outside 08:00–23:00 local every destination fails with `Outside posting
-    // hours (8am-11pm), deferred` and nothing is queued.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The connected set: the destinations that actually have an uploader. The
+    // shipped `engine.backfill` → `post_manual(missing_platforms)` records a row
+    // per REQUESTED platform and asks whether an uploader exists, so a
+    // requested-but-unconnected destination is `skipped_unconnected_result` — a
+    // neutral skip, never a gate failure and never a silent drop.
+    let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
@@ -165,6 +166,27 @@ pub fn run(
             }
             continue;
         }
+        // The anti-bot gate, asked PER CANDIDATE with that candidate's own
+        // `missing` set — the shipped `engine.backfill` → `post_manual(
+        // missing_platforms)` shape (`engine.py:1370-1371`). Asking it once with
+        // the REQUESTED target set stamped a gate failure onto a destination the
+        // record was already posted to, where the shipped engine skips it.
+        //
+        // A destination `_content_refusal` settles first (`engine.py:143`) is
+        // refused with its own sentence and never reaches the gate.
+        let unsupported =
+            xpst_publish::candidates::unsupported_video_destinations(&candidate.missing);
+        // The gate is asked with the candidate's own missing set; a destination
+        // `_content_refusal` settles is rendered as its format refusal instead
+        // of the gate's deferral, so a candidate whose every missing destination
+        // is a format refusal still produces its rows (and exits 10).
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+            &env,
+            &candidate.missing,
+            &connected,
+            &[],
+            &unsupported,
+        );
         if let Some(refusal) = &window_refusal {
             // The shipped `engine.backfill` appends `post_manual`'s own
             // `CrossPostResult`, whose `video_id` is the FILE-derived key
@@ -258,7 +280,21 @@ pub fn run(
             // answers a FAILED row and nothing is queued.
             defer_outside_window: false,
         };
-        let outcome = runtime.block_on(publish_live_with(&context, &request));
+        let mut outcome = runtime.block_on(publish_live_with(&context, &request));
+        // A plan whose every destination the content profile refused never
+        // reaches the pipeline, so its report is empty and the batch document
+        // would carry no rows. The shipped `post_manual` records one row per
+        // requested platform, so the plan's own rows are merged in here.
+        if let xpst_publish::live::LiveOutcome::Published {
+            composition,
+            report,
+            ..
+        } = &mut outcome
+        {
+            if report.entries().is_empty() {
+                xpst_publish::candidates::merge_plan_destinations(report, composition);
+            }
+        }
         let code = xpst_publish::report::live_exit_code(&outcome);
         // `_result_to_dict`: the ENGINE's `CrossPostResult`, which is what the
         // shipped `backfill` serves — not the live `post` document.

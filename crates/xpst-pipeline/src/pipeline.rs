@@ -263,6 +263,19 @@ impl PlanReport {
         self.entries.push(entry);
     }
 
+    /// Replace one destination's row in place (a caller that has the plan's own
+    /// canonical row for a destination the pipeline already reported).
+    ///
+    /// `merge_plan_destinations` needs it: the pipeline refuses a disabled
+    /// destination itself, so the row is already there — but with the planner's
+    /// `PLATFORM_DISABLED: …` sentence where the shipped engine serves
+    /// `skipped_unconnected_result`'s `SKIPPED_UNCONNECTED: …`.
+    pub fn replace_entry(&mut self, index: usize, entry: DestinationReport) {
+        if let Some(slot) = self.entries.get_mut(index) {
+            *slot = entry;
+        }
+    }
+
     /// A report for a run whose adapters could not be built.
     ///
     /// The shipped engine builds one uploader per platform, the uploader raises
