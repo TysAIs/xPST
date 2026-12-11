@@ -226,15 +226,29 @@ pub fn run(
         // surfaces' behaviour, and then requeued the entry.)
         //
         // A destination `_content_refusal` settles first (`engine.py:143`) is
-        // refused with its own sentence and never reaches the gate.
+        // refused with its own sentence and never reaches the gate — and the
+        // format it is asked about is the ENTRY's route: a text entry fires
+        // through `post_text`, which asks `_content_refusal(platform, "text")`,
+        // so a text entry to a video-only destination is a `UNSUPPORTED_FORMAT`
+        // row naming the text format (the Rust engine asked about video, found
+        // nothing to refuse, and reported no row at all).
+        //
+        // The connected set is the shipped `post_manual`'s uploader map: a
+        // requested-but-unconnected destination is `skipped_unconnected_result`
+        // and never reaches the gate, so it must not be stamped with the gate's
+        // deferral (which made the entry a requeue where the shipped engine
+        // marked it failed).
         let requested = request.platforms.clone().unwrap_or_default();
-        let unsupported = xpst_publish::candidates::unsupported_video_destinations(&requested);
-        let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+        let connected = xpst_core::preflight::connected_destinations(&host);
+        let unsupported =
+            xpst_publish::candidates::unsupported_destinations_for(&requested, &route);
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_for_format(
             &env,
             &requested,
-            &requested,
+            &connected,
             &[],
             &unsupported,
+            &route,
         );
         let account = |platform: &str| {
             let handle = view.python_text(platform, "username");
@@ -328,7 +342,13 @@ pub fn run(
             }
             _ => json!({}),
         };
-        let success = code == exit::SUCCESS;
+        // The shipped `success` is `result.all_success` — `all(is_published)`
+        // over EVERY row, `skipped_unconnected` included — not the batch exit
+        // code. A fire whose only destination is unconnected is a FAILED entry
+        // with the skip's own sentence (and the batch still exits 0, because
+        // nothing was attempted and nothing failed); reading the exit code made
+        // it a `completed` entry with no error at all.
+        let success = all_rows_published(&post_results);
         // The shipped `error_msg` is `"; ".join(f"{p}: {ur.error}" for p, ur in
         // result.results.items() if not ur.success)` — built from the ENGINE's
         // result, whose `success` is `is_published`. A destination that was
@@ -588,6 +608,23 @@ fn all_deferred_resume(outcome: &LiveOutcome) -> Option<Option<jiff::Timestamp>>
         }
     }
     Some(resume)
+}
+
+/// `CrossPostResult.all_success`: every row published, and there was at least
+/// one row.
+///
+/// The shipped `update_status` is `all(r.is_published for r in results.values())
+/// and len(results) > 0`, so a `skipped_unconnected` row (which is not published)
+/// makes the entry a failure — the batch verdict is a different question and
+/// still exits 0 for it.
+fn all_rows_published(post_results: &Value) -> bool {
+    let Some(rows) = post_results.as_object() else {
+        return false;
+    };
+    !rows.is_empty()
+        && rows
+            .values()
+            .all(|entry| entry.get("success").and_then(Value::as_bool) == Some(true))
 }
 
 /// The `; `-joined per-destination failure sentences (`error_msg`).

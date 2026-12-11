@@ -11,7 +11,7 @@
     "PYTHONHASHSEED": "0"
   },
   "note": "Captured by running the shipped Python CLI against scratch profiles. `environment` is the block both engines are run under (a scenario's `env` overrides it); scheduled_time values carry an explicit offset plus a timezone field so the local rendering is machine-independent, and an entry without one renders in the pinned TZ; snapshot modified_at is stripped and its epoch recorded instead.",
-  "scenario_count": 330,
+  "scenario_count": 333,
   "scenarios": [
     {
       "name": "status_empty_profile",
@@ -24997,6 +24997,116 @@
       },
       "stdout": "{\"status\": \"processing\", \"count\": 1, \"posts\": [{\"id\": \"e-bsky\", \"status\": \"pending\"}], \"exit_code\": 10}\n",
       "window_clock": "1796400000000"
+    },
+    {
+      "name": "schedule_run_text_entry_to_a_video_only_destination",
+      "argv": [
+        "schedule",
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[\n  {\n    \"id\": \"e-text-yt\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"\",\n    \"caption\": \"hello from the queue\",\n    \"content_type\": \"text\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  }\n]",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 10,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
+      "mask_file_keys": [
+        "claimed_at",
+        "completed_at",
+        "failed_at"
+      ],
+      "executable": [
+        "bin/ffprobe",
+        "bin/ffmpeg"
+      ],
+      "allow_nonzero": true,
+      "files": {
+        "schedule.json": "[\n  {\n    \"id\": \"e-text-yt\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"failed\",\n    \"video_path\": \"\",\n    \"caption\": \"hello from the queue\",\n    \"content_type\": \"text\",\n    \"platforms\": [\n      \"youtube\"\n    ],\n    \"claimed_at\": \"<TS>\",\n    \"completed_at\": \"<TS>\",\n    \"error\": \"youtube: UNSUPPORTED_FORMAT: youtube cannot publish text posts (supports: video); nothing was uploaded.\",\n    \"post_results\": {\n      \"youtube\": {\n        \"success\": false,\n        \"outcome\": \"failed\",\n        \"status\": \"failed\",\n        \"post_id\": null,\n        \"post_url\": null,\n        \"error\": \"UNSUPPORTED_FORMAT: youtube cannot publish text posts (supports: video); nothing was uploaded.\",\n        \"platform\": \"youtube\",\n        \"metadata\": {\n          \"state\": \"unsupported_format\",\n          \"unsupported_format\": true,\n          \"content_type\": \"text\"\n        },\n        \"retryable\": false,\n        \"terminal\": true\n      }\n    }\n  }\n]"
+      },
+      "stdout": "{\"status\": \"processing\", \"count\": 1, \"posts\": [{\"id\": \"e-text-yt\", \"status\": \"pending\"}], \"exit_code\": 10}\n",
+      "window_clock": "1796400000000"
+    },
+    {
+      "name": "schedule_run_image_entry_to_a_video_only_destination",
+      "argv": [
+        "schedule",
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[\n  {\n    \"id\": \"e-img-yt\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"PROFILE/downloads/pic.png\",\n    \"caption\": \"a picture\",\n    \"content_type\": \"image\",\n    \"platforms\": [\n      \"youtube\"\n    ]\n  }\n]",
+        "downloads/pic.png": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 10,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
+      "mask_file_keys": [
+        "claimed_at",
+        "completed_at",
+        "failed_at"
+      ],
+      "executable": [
+        "bin/ffprobe",
+        "bin/ffmpeg"
+      ],
+      "allow_nonzero": true,
+      "files": {
+        "schedule.json": "[\n  {\n    \"id\": \"e-img-yt\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"failed\",\n    \"video_path\": \"<PROFILE>/downloads/pic.png\",\n    \"caption\": \"a picture\",\n    \"content_type\": \"image\",\n    \"platforms\": [\n      \"youtube\"\n    ],\n    \"claimed_at\": \"<TS>\",\n    \"completed_at\": \"<TS>\",\n    \"error\": \"youtube: UNSUPPORTED_FORMAT: youtube cannot publish image posts (supports: video); nothing was uploaded.\",\n    \"post_results\": {\n      \"youtube\": {\n        \"success\": false,\n        \"outcome\": \"failed\",\n        \"status\": \"failed\",\n        \"post_id\": null,\n        \"post_url\": null,\n        \"error\": \"UNSUPPORTED_FORMAT: youtube cannot publish image posts (supports: video); nothing was uploaded.\",\n        \"platform\": \"youtube\",\n        \"metadata\": {\n          \"state\": \"unsupported_format\",\n          \"unsupported_format\": true,\n          \"content_type\": \"image\"\n        },\n        \"retryable\": false,\n        \"terminal\": true\n      }\n    }\n  }\n]"
+      },
+      "stdout": "{\"status\": \"processing\", \"count\": 1, \"posts\": [{\"id\": \"e-img-yt\", \"status\": \"pending\"}], \"exit_code\": 10}\n",
+      "window_clock": "1796400000000"
+    },
+    {
+      "name": "schedule_run_unconnected_destination_is_a_failed_fire",
+      "argv": [
+        "schedule",
+        "run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "schedule.json": "[\n  {\n    \"id\": \"e-threads\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"PROFILE/downloads/clip1.mp4\",\n    \"caption\": \"live\",\n    \"platforms\": [\n      \"threads\"\n    ]\n  }\n]",
+        "downloads/clip1.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
+      "mask_file_keys": [
+        "claimed_at",
+        "completed_at",
+        "failed_at"
+      ],
+      "executable": [
+        "bin/ffprobe",
+        "bin/ffmpeg"
+      ],
+      "allow_nonzero": true,
+      "files": {
+        "schedule.json": "[\n  {\n    \"id\": \"e-threads\",\n    \"scheduled_time\": \"2020-01-01T00:00:00+00:00\",\n    \"status\": \"failed\",\n    \"video_path\": \"<PROFILE>/downloads/clip1.mp4\",\n    \"caption\": \"live\",\n    \"platforms\": [\n      \"threads\"\n    ],\n    \"claimed_at\": \"<TS>\",\n    \"completed_at\": \"<TS>\",\n    \"error\": \"threads: SKIPPED_UNCONNECTED: threads is not connected, so nothing was published there. Connect it with `xpst connect threads`.\",\n    \"post_results\": {\n      \"threads\": {\n        \"success\": false,\n        \"outcome\": \"failed\",\n        \"status\": \"failed\",\n        \"post_id\": null,\n        \"post_url\": null,\n        \"error\": \"SKIPPED_UNCONNECTED: threads is not connected, so nothing was published there. Connect it with `xpst connect threads`.\",\n        \"platform\": \"threads\",\n        \"metadata\": {\n          \"state\": \"skipped_unconnected\",\n          \"skipped_unconnected\": true,\n          \"connect_command\": \"xpst connect threads\"\n        },\n        \"retryable\": false,\n        \"terminal\": true\n      }\n    }\n  }\n]"
+      },
+      "stdout": "{\"status\": \"processing\", \"count\": 1, \"posts\": [{\"id\": \"e-threads\", \"status\": \"pending\"}]}\n",
+      "window_clock": "1796353200000"
     },
     {
       "name": "backfill_live_keys_the_record_on_the_file",

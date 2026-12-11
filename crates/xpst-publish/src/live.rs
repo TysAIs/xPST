@@ -874,7 +874,10 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
                     // uploader, so it is not a credential failure.
                     let mut entry = DestinationReport::from_outcome(
                         platform.clone(),
-                        crate::candidates::unsupported_format_outcome(&platform),
+                        crate::candidates::unsupported_format_outcome(
+                            &platform,
+                            &composition.detected_content_type,
+                        ),
                     );
                     entry.attempted_this_run = false;
                     entries.push(entry);
@@ -1230,8 +1233,11 @@ pub fn plan_states(composition: &Composition) -> Vec<Value> {
                 // `_content_refusal` settles. A destination that implements the
                 // format and is refused by its own uploader (Threads) keeps the
                 // uploader's sentence.
-                crate::candidates::unsupported_format_sentence(&item.platform)
-                    .map_or_else(|| Value::String(plan_reason(item)), Value::String)
+                crate::candidates::unsupported_format_sentence(
+                    &item.platform,
+                    &composition.detected_content_type,
+                )
+                .map_or_else(|| Value::String(plan_reason(item)), Value::String)
             } else if item.reason.is_empty() {
                 Value::Null
             } else {

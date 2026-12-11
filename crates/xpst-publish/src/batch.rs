@@ -827,7 +827,7 @@ mod tests {
                 "plan",
                 vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
                     "bluesky",
-                    crate::candidates::unsupported_format_outcome("bluesky"),
+                    crate::candidates::unsupported_format_outcome("bluesky", "video"),
                 )],
             )),
             states: Vec::new(),

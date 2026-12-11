@@ -167,7 +167,7 @@ pub fn cli_platform_entry(platform: &str, outcome: &DestinationOutcome) -> Value
             let detail = if refused.plan_state
                 == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
             {
-                crate::candidates::unsupported_format_sentence(platform)
+                crate::candidates::unsupported_format_detail(platform, refused)
                     .unwrap_or_else(|| refused.detail.clone())
             } else {
                 refused.detail.clone()
@@ -392,7 +392,10 @@ pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
             payload.insert("partial_success".to_owned(), json!(false));
             payload.insert(
                 "platforms".to_owned(),
-                Value::Object(platforms_from_states(states)),
+                Value::Object(platforms_from_states(
+                    states,
+                    &composition.detected_content_type,
+                )),
             );
             payload.insert(
                 "content_type".to_owned(),
@@ -641,7 +644,10 @@ pub fn live_mcp(outcome: &LiveOutcome) -> Value {
             let mut payload = serde_json::Map::new();
             payload.insert("video_id".to_owned(), json!(video_id));
             payload.insert("caption".to_owned(), json!(caption));
-            payload.insert("results".to_owned(), Value::Object(results_map(states)));
+            payload.insert(
+                "results".to_owned(),
+                Value::Object(results_map(states, &composition.detected_content_type)),
+            );
             payload.insert("all_success".to_owned(), json!(false));
             payload.insert("partial_success".to_owned(), json!(false));
             payload.insert("quota_blocked".to_owned(), json!({}));
@@ -733,14 +739,16 @@ fn platforms_from_report(report: &PlanReport) -> serde_json::Map<String, Value> 
 /// A plan refusal is re-rendered from the engine's own helper
 /// (`unsupported_format_result`), so the row carries the shipped sentence rather
 /// than the planner's envelope-bearing one.
-fn platforms_from_states(states: &[Value]) -> serde_json::Map<String, Value> {
+fn platforms_from_states(states: &[Value], content_type: &str) -> serde_json::Map<String, Value> {
     let mut platforms = serde_json::Map::new();
     for state in states {
         let Some(platform) = state.get("platform").and_then(Value::as_str) else {
             continue;
         };
         if state.get("state").and_then(Value::as_str) == Some("unsupported_format") {
-            if let Some(sentence) = crate::candidates::unsupported_format_sentence(platform) {
+            if let Some(sentence) =
+                crate::candidates::unsupported_format_sentence(platform, content_type)
+            {
                 let mut entry = serde_json::Map::new();
                 entry.insert("success".to_owned(), json!(false));
                 entry.insert("outcome".to_owned(), json!("failed"));
@@ -775,13 +783,16 @@ fn results_from_report(report: &PlanReport) -> serde_json::Map<String, Value> {
 }
 
 /// `results.<p>` for a run that attempted nothing: `asdict(UploadResult)`.
-fn results_map(states: &[Value]) -> serde_json::Map<String, Value> {
+fn results_map(states: &[Value], content_type: &str) -> serde_json::Map<String, Value> {
     let mut results = serde_json::Map::new();
     for state in states {
         let Some(platform) = state.get("platform").and_then(Value::as_str) else {
             continue;
         };
-        results.insert(platform.to_owned(), mcp_entry_from_state(state));
+        results.insert(
+            platform.to_owned(),
+            mcp_entry_from_state(state, content_type),
+        );
     }
     results
 }
@@ -836,7 +847,7 @@ fn cli_entry_from_state(state: &Value) -> Value {
 }
 
 /// The MCP tool's `results.<p>` entry, from a canonical state row.
-fn mcp_entry_from_state(state: &Value) -> Value {
+fn mcp_entry_from_state(state: &Value, content_type: &str) -> Value {
     let platform = state.get("platform").and_then(Value::as_str).unwrap_or("");
     let word = state.get("state").and_then(Value::as_str).unwrap_or("");
     let reason = state.get("reason").cloned().unwrap_or(Value::Null);
@@ -863,23 +874,43 @@ fn mcp_entry_from_state(state: &Value) -> Value {
             entry.insert("metadata".to_owned(), json!({}));
         }
         _ => {
+            // The shipped `unsupported_format_result` carries the engine's own
+            // sentence and its `{state, unsupported_format, content_type}`
+            // metadata; the plan's row carries the planner's envelope-bearing
+            // line and no metadata. Re-render the refusal from the engine's
+            // helper so the two documents agree.
+            let (error, metadata) = if word == "unsupported_format" {
+                match crate::candidates::unsupported_format_sentence(platform, content_type) {
+                    Some(sentence) => (
+                        json!(sentence),
+                        json!({
+                            "state": "unsupported_format",
+                            "unsupported_format": true,
+                            "content_type": content_type,
+                        }),
+                    ),
+                    None => (reason, json!({})),
+                }
+            } else {
+                let mut metadata = serde_json::Map::new();
+                if word == "skipped_unconnected" {
+                    metadata.insert("state".to_owned(), json!("skipped_unconnected"));
+                    metadata.insert("skipped_unconnected".to_owned(), json!(true));
+                    metadata.insert(
+                        "connect_command".to_owned(),
+                        json!(format!("xpst connect {platform}")),
+                    );
+                }
+                (reason, Value::Object(metadata))
+            };
             entry.insert("success".to_owned(), json!(false));
             entry.insert("post_id".to_owned(), Value::Null);
             entry.insert("post_url".to_owned(), Value::Null);
-            entry.insert("error".to_owned(), reason);
+            entry.insert("error".to_owned(), error);
             entry.insert("outcome".to_owned(), json!("failed"));
             entry.insert("status".to_owned(), json!("failed"));
             entry.insert("retryable".to_owned(), json!(false));
-            let mut metadata = serde_json::Map::new();
-            if word == "skipped_unconnected" {
-                metadata.insert("state".to_owned(), json!("skipped_unconnected"));
-                metadata.insert("skipped_unconnected".to_owned(), json!(true));
-                metadata.insert(
-                    "connect_command".to_owned(),
-                    json!(format!("xpst connect {platform}")),
-                );
-            }
-            entry.insert("metadata".to_owned(), Value::Object(metadata));
+            entry.insert("metadata".to_owned(), metadata);
         }
     }
     entry.insert("platform".to_owned(), json!(platform));
@@ -963,7 +994,7 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
             // The shipped `unsupported_format_result` sentence, not the
             // planner's envelope-bearing one.
             if refused.plan_state == Some(xpst_core::plan::DestinationState::UnsupportedFormat) {
-                crate::candidates::unsupported_format_sentence(platform)
+                crate::candidates::unsupported_format_detail(platform, refused)
                     .map_or_else(|| json!(refused.detail), |sentence| json!(sentence))
             } else {
                 json!(refused.detail)

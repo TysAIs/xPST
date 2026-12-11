@@ -199,6 +199,33 @@ pub fn batch_window_refusal_with(
     already_posted: &[String],
     unsupported: &[String],
 ) -> Option<LiveOutcome> {
+    batch_window_refusal_for_format(
+        env,
+        targets,
+        connected,
+        already_posted,
+        unsupported,
+        "video",
+    )
+}
+
+/// The anti-bot gate's answer for a batch candidate, with the destinations the
+/// plan already refused on their own merits AND the format the candidate is
+/// publishing.
+///
+/// `content_type` is the route the shipped engine's own `_content_refusal` was
+/// asked with: `post_manual` asks `"video"`, `post_manual_image` asks `"image"`
+/// and `post_text` asks `"text"`. The refusal row's sentence and its
+/// `metadata.content_type` both name it.
+#[must_use]
+pub fn batch_window_refusal_for_format(
+    env: &dyn Fn(&str) -> Option<String>,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+    unsupported: &[String],
+    content_type: &str,
+) -> Option<LiveOutcome> {
     let now = crate::now(env);
     let window = crate::window::PostingWindow::local(now);
     if window.is_open() {
@@ -249,7 +276,7 @@ pub fn batch_window_refusal_with(
             // never asked and the row is the format refusal, not a deferral.
             let mut entry = xpst_pipeline::pipeline::DestinationReport::from_outcome(
                 platform.clone(),
-                unsupported_format_outcome(platform),
+                unsupported_format_outcome(platform, content_type),
             );
             entry.attempted_this_run = false;
             entry
@@ -298,7 +325,7 @@ pub fn batch_window_refusal_with(
                 serde_json::json!({
                     "platform": platform,
                     "state": "unsupported_format",
-                    "reason": unsupported_format_sentence(platform),
+                    "reason": unsupported_format_sentence(platform, content_type),
                     "is_failure": false,
                     "resume_after": Value::Null,
                     "connect_command": Value::Null,
@@ -423,7 +450,7 @@ pub fn skipped_unconnected_outcome(platform: &str) -> xpst_pipeline::outcome::De
     })
 }
 
-/// The shipped `_content_refusal(platform, "video")` sentence for one
+/// The shipped `_content_refusal(platform, content_type)` sentence for one
 /// destination, or `None` when the destination can publish the format.
 ///
 /// `engine.py:143`: the capability answer comes from the content registry, so a
@@ -435,17 +462,29 @@ pub fn skipped_unconnected_outcome(platform: &str) -> xpst_pipeline::outcome::De
 /// cannot take a local file (Threads) passes this check and is refused later, by
 /// its own uploader, AFTER the anti-bot gate — which is why the gate's sentence
 /// is the shipped one for it outside the window.
+///
+/// The format is a PARAMETER because the shipped engine asks the same question
+/// for every route: `post_manual` asks `"video"`, `post_manual_image` asks
+/// `"image"` and `post_text` asks `"text"`, and the sentence names the format
+/// (`youtube cannot publish text posts (supports: video)`). Hardcoding `video`
+/// made a scheduled TEXT entry to YouTube report no row at all.
 #[must_use]
-pub fn unsupported_format_sentence(platform: &str) -> Option<String> {
+pub fn unsupported_format_sentence(platform: &str, content_type: &str) -> Option<String> {
     let profile = xpst_core::content::content_profile(platform)?;
+    let wanted = match content_type.trim().to_ascii_lowercase().as_str() {
+        "video" => xpst_core::content::ContentType::Video,
+        "image" => xpst_core::content::ContentType::Image,
+        "carousel" => xpst_core::content::ContentType::Carousel,
+        "text" => xpst_core::content::ContentType::Text,
+        "thread" => xpst_core::content::ContentType::Thread,
+        // `_content_refusal` returns `None` for a spelling it cannot coerce.
+        _ => return None,
+    };
     // The SHIPPED engine's implemented set (`python_implemented`), not this
     // engine's: `_content_refusal` asks `xpst.content`'s profile, and a
     // destination this build has no provider for (Threads) is still one the
     // shipped engine implements — it refuses it later, in its own uploader.
-    if profile
-        .python_implemented
-        .contains(&xpst_core::content::ContentType::Video)
-    {
+    if profile.python_implemented.contains(&wanted) {
         return None;
     }
     let supported = {
@@ -462,9 +501,35 @@ pub fn unsupported_format_sentence(platform: &str) -> Option<String> {
         }
     };
     Some(format!(
-        "UNSUPPORTED_FORMAT: {platform} cannot publish video posts (supports: {supported}); \
-         nothing was uploaded."
+        "UNSUPPORTED_FORMAT: {platform} cannot publish {} posts (supports: {supported}); \
+         nothing was uploaded.",
+        wanted.as_str()
     ))
+}
+
+/// The shipped `_content_refusal(platform, "video")` sentence — the batch
+/// commands' own question.
+#[must_use]
+pub fn unsupported_video_sentence(platform: &str) -> Option<String> {
+    unsupported_format_sentence(platform, "video")
+}
+
+/// The shipped `unsupported_format_result` sentence for a plan refusal, read
+/// from the outcome's own `metadata.content_type`.
+///
+/// `unsupported_format_outcome` records the format it was asked about, so a
+/// renderer does not have to guess it back: a text entry to YouTube must read
+/// `cannot publish text posts`, not `video posts`.
+#[must_use]
+pub fn unsupported_format_detail(
+    platform: &str,
+    refused: &xpst_pipeline::outcome::RefusedOutcome,
+) -> Option<String> {
+    let content_type = refused
+        .metadata
+        .get("content_type")
+        .and_then(Value::as_str)?;
+    unsupported_format_sentence(platform, content_type)
 }
 
 /// The shipped `unsupported_format_result` as a pipeline outcome.
@@ -474,9 +539,15 @@ pub fn unsupported_format_sentence(platform: &str) -> Option<String> {
 /// content_type: "video"})` — the row `_content_refusal` records before
 /// `upload_to_platform` is reached.
 #[must_use]
-pub fn unsupported_format_outcome(platform: &str) -> xpst_pipeline::outcome::DestinationOutcome {
-    let detail = unsupported_format_sentence(platform).unwrap_or_else(|| {
-        format!("UNSUPPORTED_FORMAT: {platform} cannot publish video posts; nothing was uploaded.")
+pub fn unsupported_format_outcome(
+    platform: &str,
+    content_type: &str,
+) -> xpst_pipeline::outcome::DestinationOutcome {
+    let detail = unsupported_format_sentence(platform, content_type).unwrap_or_else(|| {
+        format!(
+            "UNSUPPORTED_FORMAT: {platform} cannot publish {content_type} posts; nothing was \
+             uploaded."
+        )
     });
     xpst_pipeline::outcome::DestinationOutcome::Refused(xpst_pipeline::outcome::RefusedOutcome {
         code: "UNSUPPORTED_FORMAT".to_owned(),
@@ -486,7 +557,7 @@ pub fn unsupported_format_outcome(platform: &str) -> xpst_pipeline::outcome::Des
         metadata: serde_json::json!({
             "state": "unsupported_format",
             "unsupported_format": true,
-            "content_type": "video",
+            "content_type": content_type,
         })
         .as_object()
         .cloned()
@@ -512,9 +583,21 @@ pub fn unsupported_format_outcome(platform: &str) -> xpst_pipeline::outcome::Des
 /// `UNSUPPORTED_FORMAT` onto a destination the shipped run had not refused.
 #[must_use]
 pub fn unsupported_video_destinations(targets: &[String]) -> Vec<String> {
+    unsupported_destinations_for(targets, "video")
+}
+
+/// The requested destinations that cannot publish `content_type`, in request
+/// order — the shipped `_content_refusal(platform, content_type)` set.
+///
+/// `schedule run` asks this with the ENTRY's own route: a text entry fires
+/// through `post_text`, which asks `_content_refusal(platform, "text")`, so a
+/// text entry to a video-only destination is a `UNSUPPORTED_FORMAT` row naming
+/// the text format — not a silent drop.
+#[must_use]
+pub fn unsupported_destinations_for(targets: &[String], content_type: &str) -> Vec<String> {
     targets
         .iter()
-        .filter(|platform| unsupported_format_sentence(platform).is_some())
+        .filter(|platform| unsupported_format_sentence(platform, content_type).is_some())
         .cloned()
         .collect()
 }
@@ -581,7 +664,7 @@ pub fn with_encoding_failures(
     for platform in targets {
         if !connected.contains(platform)
             || already_posted.contains(platform)
-            || unsupported_format_sentence(platform).is_none()
+            || unsupported_video_sentence(platform).is_none()
         {
             continue;
         }
@@ -647,7 +730,10 @@ pub fn unsupported_destinations(composition: &crate::compose::Composition) -> Ve
         .destinations
         .iter()
         .filter(|item| item.state == xpst_core::plan::DestinationState::UnsupportedFormat.as_str())
-        .filter(|item| unsupported_format_sentence(&item.platform).is_some())
+        .filter(|item| {
+            unsupported_format_sentence(&item.platform, &composition.detected_content_type)
+                .is_some()
+        })
         .map(|item| item.platform.clone())
         .collect()
 }
@@ -735,8 +821,17 @@ pub fn merge_plan_destinations(
             // The shipped `unsupported_format_result` sentence, not the
             // planner's: `_content_refusal` builds it from the content registry
             // and never appends the destination's envelope.
-            "unsupported_format" if unsupported_format_sentence(&item.platform).is_some() => {
-                Some(unsupported_format_outcome(&item.platform))
+            "unsupported_format"
+                if unsupported_format_sentence(
+                    &item.platform,
+                    &composition.detected_content_type,
+                )
+                .is_some() =>
+            {
+                Some(unsupported_format_outcome(
+                    &item.platform,
+                    &composition.detected_content_type,
+                ))
             }
             // A destination the SHIPPED engine implements but this build has no
             // provider for (Threads): the shipped document is its uploader's own

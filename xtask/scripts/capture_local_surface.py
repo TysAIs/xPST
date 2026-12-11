@@ -651,6 +651,70 @@ SCHEDULE_DUE_BLUESKY = json.dumps(
     indent=2,
 )
 
+#: A profile whose only enabled destination is YouTube — a VIDEO-only
+#: destination, so a TEXT or IMAGE entry is refused by `_content_refusal`.
+SCHEDULE_YOUTUBE_ONLY_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: PROFILE/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n"
+)
+
+#: One due TEXT entry whose only destination cannot publish text. The shipped
+#: `post_text` asks `_content_refusal(platform, "text")`, so the entry is a
+#: FAILED attempt with the TEXT sentence and `schedule run` exits 10.
+SCHEDULE_DUE_TEXT_TO_YOUTUBE = json.dumps(
+    [
+        {
+            "id": "e-text-yt",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "",
+            "caption": "hello from the queue",
+            "content_type": "text",
+            "platforms": ["youtube"],
+        }
+    ],
+    indent=2,
+)
+
+#: One due IMAGE entry whose only destination cannot publish images.
+SCHEDULE_DUE_IMAGE_TO_YOUTUBE = json.dumps(
+    [
+        {
+            "id": "e-img-yt",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/pic.png",
+            "caption": "a picture",
+            "content_type": "image",
+            "platforms": ["youtube"],
+        }
+    ],
+    indent=2,
+)
+
+#: One due VIDEO entry whose only destination is requested but NOT connected.
+#: The shipped `post_manual` records `skipped_unconnected_result` and never
+#: reaches the anti-bot gate, so the entry is a FAILED fire (`all_success` is
+#: false) while the batch still exits 0 — nothing was attempted, nothing failed.
+SCHEDULE_DUE_UNCONNECTED = json.dumps(
+    [
+        {
+            "id": "e-threads",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/clip1.mp4",
+            "caption": "live",
+            "platforms": ["threads"],
+        }
+    ],
+    indent=2,
+)
+
 #: `backfill`'s live path: one record missing YouTube, its file present, and a
 #: destination with no credential. The shipped engine re-posts through
 #: `post_manual`, so a NEW record keyed on the FILE appears and the original
@@ -6139,6 +6203,93 @@ SCENARIOS = [
         "seed": {
             "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
             "schedule.json": SCHEDULE_DUE_BLUESKY,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The fire path's CONTENT REFUSAL is asked with the ENTRY's own route:
+        # a text entry fires through `post_text`, which asks
+        # `_content_refusal(platform, "text")`, so a text entry to a video-only
+        # destination is a `UNSUPPORTED_FORMAT` row naming the TEXT format and
+        # the entry is marked failed with exit 10.
+        #
+        # The Rust engine asked `_content_refusal(platform, "video")` for every
+        # route, found nothing to refuse, and reported NO row at all — the entry
+        # was `failed` with an empty `error` and `post_results: {}`, and the
+        # batch exited 1 where the shipped engine exits 10. No row could see it:
+        # the only live `schedule run` text row targeted X, which implements text.
+        "name": "schedule_run_text_entry_to_a_video_only_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_TEXT_TO_YOUTUBE,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # The same question for the IMAGE route: `post_manual_image` asks
+        # `_content_refusal(platform, "image")`, so the sentence names images and
+        # the entry fails with exit 10.
+        "name": "schedule_run_image_entry_to_a_video_only_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_IMAGE_TO_YOUTUBE,
+            "downloads/pic.png": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # A requested-but-UNCONNECTED destination is `skipped_unconnected_result`
+        # in the shipped `post_manual`, so the anti-bot gate is never asked about
+        # it. The Rust engine passed the REQUESTED set as the connected set, so
+        # outside the window the entry was stamped with the gate's deferral and
+        # REQUEUED (`pending`, `scheduled_time` moved to the window opening)
+        # where the shipped engine marks it FAILED with the skip's own sentence
+        # and leaves the entry alone. The batch still exits 0 on both sides:
+        # nothing was attempted and nothing failed.
+        "name": "schedule_run_unconnected_destination_is_a_failed_fire",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": SCHEDULE_YOUTUBE_ONLY_CONFIG,
+            "schedule.json": SCHEDULE_DUE_UNCONNECTED,
             "downloads/clip1.mp4": "x" * 64,
             "bin/ffprobe": FFPROBE_STUB,
             "bin/ffmpeg": FFMPEG_STUB,
