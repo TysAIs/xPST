@@ -31,13 +31,18 @@
 
 #![forbid(unsafe_code)]
 
+pub mod candidate;
 pub mod local;
 pub mod service;
 pub mod ytdlp;
 
+pub use candidate::{
+    mime_for, Candidate, FetchedMedia, Fetcher, Platform, ResolvedSource, ScriptedFetcher, Source,
+    SourceError,
+};
 pub use local::LocalSource;
 pub use service::{FetchOutcome, SourceService, VideoMetadata};
-pub use ytdlp::{YtDlpSource, YtDlpSpec};
+pub use ytdlp::{YtDlpFetcher, YtDlpSource, YtDlpSpec};
 
 /// The source names the CLI accepts (`_SOURCE_CHOICES`).
 pub const SOURCE_CHOICES: [&str; 6] = ["tiktok", "youtube", "x", "instagram", "local", "all"];
