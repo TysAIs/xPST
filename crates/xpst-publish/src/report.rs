@@ -563,19 +563,29 @@ pub fn batch_mcp(outcome: &LiveOutcome) -> Value {
             .cloned()
             .unwrap_or_else(|| json!({})),
     );
+    // `CrossPostResult.all_success` / `partial_success` are the ENGINE's own
+    // flags (`update_status`, `engine.py:225-234`): every row published, or at
+    // least one did. The live `post` document's `status == "posted"` is a
+    // different question — it is false for a partial run — so deriving them
+    // from the status word reported `partial_success: false` for a run where
+    // YouTube was already posted and X failed, which the shipped
+    // `_serialize_result` reports as `true`.
+    let rows: Vec<Value> = payload
+        .get("results")
+        .and_then(Value::as_object)
+        .map(|rows| rows.values().cloned().collect())
+        .unwrap_or_default();
+    let published = rows
+        .iter()
+        .filter(|row| row.get("success").and_then(Value::as_bool) == Some(true))
+        .count();
     payload.insert(
         "all_success".to_owned(),
-        document
-            .get("all_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(!rows.is_empty() && published == rows.len()),
     );
     payload.insert(
         "partial_success".to_owned(),
-        document
-            .get("partial_success")
-            .cloned()
-            .unwrap_or_else(|| json!(false)),
+        json!(published > 0 && published < rows.len()),
     );
     payload.insert(
         "quota_blocked".to_owned(),
@@ -907,7 +917,13 @@ pub fn mcp_result_entry(platform: &str, outcome: &DestinationOutcome) -> Value {
                 .as_ref()
                 .map_or(Value::Null, |detail| json!(detail)),
             None,
-            json!({}),
+            // The shipped `_process_video` records an already-live destination as
+            // `UploadResult(success=True, metadata={"already_posted": True})`
+            // (`engine.py:726-733`), and `dataclasses.asdict` serves that
+            // metadata verbatim — so the MCP document carries the marker. An
+            // empty object here was a different document for the same fact (and
+            // the batch verdict's `attempted()` reads the marker).
+            json!({"already_posted": true}),
         ),
         DestinationOutcome::Deferred(deferred) => {
             // The shipped `UploadResult` for a 429 is a FAILURE carrying the
@@ -1067,7 +1083,7 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             let attempted: Vec<&str> = report
                 .entries()
                 .iter()
-                .filter(|entry| entry.attempted_this_run)
+                .filter(|entry| counts_as_attempt(entry))
                 .map(|entry| entry.platform.as_str())
                 .collect();
             if attempted.is_empty() {
@@ -1076,7 +1092,7 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             let mut codes: Vec<i32> = report
                 .entries()
                 .iter()
-                .filter(|entry| entry.attempted_this_run)
+                .filter(|entry| counts_as_attempt(entry))
                 .filter_map(|entry| entry.outcome.as_ref())
                 .filter_map(failure_exit_code)
                 .collect();
@@ -1099,6 +1115,29 @@ pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
             }
         }
     }
+}
+
+/// Whether a report entry counts as an ATTEMPT for the exit-code verdict.
+///
+/// The shipped `attempted()` drops only `already_posted`, `deferred` and
+/// `skipped_unconnected` rows. A destination the content profile refused
+/// (`_content_refusal`, `engine.py:143`) is NOT dropped: it is a real attempt
+/// that failed, and its `UNSUPPORTED_FORMAT` sentence maps to
+/// `EXIT_PLATFORM_UNAVAILABLE`. The pipeline marks such a row
+/// `attempted_this_run = false` (no provider was called), so the verdict asks
+/// the outcome's own plan state instead — without this a `schedule run` entry
+/// whose only destination cannot publish video exited 0 and was marked
+/// `completed` where the shipped engine exits 10 and marks it `failed`.
+fn counts_as_attempt(entry: &xpst_pipeline::pipeline::DestinationReport) -> bool {
+    if entry.attempted_this_run {
+        return true;
+    }
+
+    matches!(
+        entry.outcome.as_ref(),
+        Some(DestinationOutcome::Refused(refused))
+            if refused.plan_state == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
+    )
 }
 
 /// `post_failure_exit_code`: the family one failure belongs to.

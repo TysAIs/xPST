@@ -614,6 +614,23 @@ SCHEDULE_DUE_TEXT = json.dumps(
     indent=2,
 )
 
+#: One due entry whose only destination cannot publish video: `_content_refusal`
+#: settles it before `upload_to_platform`, so the entry is a FAILED attempt
+#: (`UNSUPPORTED_FORMAT`) and `schedule run` exits 10.
+SCHEDULE_DUE_BLUESKY = json.dumps(
+    [
+        {
+            "id": "e-bsky",
+            "scheduled_time": "2020-01-01T00:00:00+00:00",
+            "status": "pending",
+            "video_path": "PROFILE/downloads/clip1.mp4",
+            "caption": "live",
+            "platforms": ["bluesky"],
+        }
+    ],
+    indent=2,
+)
+
 #: `backfill`'s live path: one record missing YouTube, its file present, and a
 #: destination with no credential. The shipped engine re-posts through
 #: `post_manual`, so a NEW record keyed on the FILE appears and the original
@@ -6079,6 +6096,41 @@ SCENARIOS = [
         },
         "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
         "files": ["schedule.json", "state.json"],
+        "compare": "stdout",
+    },
+    {
+        # A destination `_content_refusal` settles BEFORE `upload_to_platform`
+        # (`engine.py:143`) is a real ATTEMPT that failed: the shipped
+        # `post_exit_code` counts it (its `attempted()` drops only
+        # `already_posted`/`deferred`/`skipped_unconnected`), its
+        # `UNSUPPORTED_FORMAT` sentence maps to `EXIT_PLATFORM_UNAVAILABLE`, and
+        # `schedule run` therefore marks the entry `failed` and exits 10.
+        #
+        # The Rust engine read the row as a non-attempt (the pipeline sets
+        # `attempted_this_run = false` because no provider was called), so the
+        # batch saw no attempt, returned 0 and marked the entry `completed` —
+        # a false success on the fire path, inside AND outside the window. No
+        # row could see it: every `schedule run` row seeded a video-capable
+        # destination.
+        "name": "schedule_run_content_refused_destination_fails_the_entry",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["schedule", "run", "--json"],
+        "seed": {
+            "config.yaml": RUN_BLUESKY_ENABLED_CONFIG,
+            "schedule.json": SCHEDULE_DUE_BLUESKY,
+            "downloads/clip1.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
+        "files": ["schedule.json"],
         "compare": "stdout",
     },
     {

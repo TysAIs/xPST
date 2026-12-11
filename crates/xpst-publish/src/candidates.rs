@@ -498,10 +498,18 @@ pub fn unsupported_format_outcome(platform: &str) -> xpst_pipeline::outcome::Des
 /// The requested destinations that cannot publish VIDEO at all, in request
 /// order.
 ///
-/// `run`/`watch`/`xpst_run` publish source videos, so the content type is known
-/// before the download: a destination whose profile does not implement video is
-/// refused by `_content_refusal` before `upload_to_platform`, and the anti-bot
-/// gate is never asked about it.
+/// `backfill` and `failures retry` publish through `post_manual`, which asks
+/// `_content_refusal` before `upload_to_platform`, so a destination whose
+/// profile does not implement video is refused there and the anti-bot gate is
+/// never asked about it.
+///
+/// **`run`/`watch`/`xpst_run` have no content refusal.** The shipped
+/// `check_and_post` → `_process_video` goes straight to `upload_to_platform`,
+/// which asks the gate first and only then encodes — so a text-only destination
+/// gets the gate's deferral outside the window and the encoder's own
+/// `Encoding failed: Unknown platform: <p>` inside it (see
+/// [`encoding_failure_outcome`]). Passing this set on the `run` path stamped
+/// `UNSUPPORTED_FORMAT` onto a destination the shipped run had not refused.
 #[must_use]
 pub fn unsupported_video_destinations(targets: &[String]) -> Vec<String> {
     targets
@@ -509,6 +517,114 @@ pub fn unsupported_video_destinations(targets: &[String]) -> Vec<String> {
         .filter(|platform| unsupported_format_sentence(platform).is_some())
         .cloned()
         .collect()
+}
+
+/// The row the shipped `upload_to_platform` produces for a destination this
+/// build has no ENCODER profile for.
+///
+/// `_encoding_config` raises `ValueError(f"Unknown platform: {platform}")` for
+/// anything outside youtube/instagram/x/tiktok/threads/facebook, and
+/// `upload_to_platform` catches it as `Encoding failed: <sentence>`. That is the
+/// shipped sentence for a Bluesky video attempt on the `run` path — the content
+/// gate never sees it, because `_process_video` does not ask `_content_refusal`.
+#[must_use]
+pub fn encoding_failure_outcome(platform: &str) -> xpst_pipeline::outcome::DestinationOutcome {
+    xpst_pipeline::outcome::DestinationOutcome::Failed(xpst_pipeline::outcome::FailedOutcome {
+        class: xpst_pipeline::outcome::FailureClass::Permanent,
+        code: String::new(),
+        detail: format!("Encoding failed: Unknown platform: {platform}"),
+        attempts: 0,
+        metadata: serde_json::Value::Object(serde_json::Map::new()),
+        declared_retryable: false,
+    })
+}
+
+/// Replace the gate's deferral with the encoder's own sentence for every
+/// destination this build has no encoder profile for.
+///
+/// The shipped `run` path (`check_and_post` → `_process_video` →
+/// `upload_to_platform`) asks the anti-bot gate FIRST and encodes second, so
+/// INSIDE the window a text-only destination never reaches the gate's answer:
+/// `_encoding_config` raises `Unknown platform: <p>` and the row is
+/// `Encoding failed: …`. Outside the window the gate answers first and the row
+/// is the deferral — which is why the caller only applies this when the window
+/// is open.
+///
+/// `already_posted` is the set the shipped `_process_video` settles BEFORE
+/// `upload_to_platform` (`state.is_video_posted`, `engine.py:726`): an
+/// already-live destination is an `already_posted` no-op and never reaches the
+/// encoder, so its row must keep the duplicate verdict.
+#[must_use]
+pub fn with_encoding_failures(
+    outcome: LiveOutcome,
+    targets: &[String],
+    connected: &[String],
+    already_posted: &[String],
+) -> LiveOutcome {
+    let LiveOutcome::Published {
+        composition,
+        report,
+        states,
+        status,
+        video_id,
+        caption,
+        captions,
+        rate_limits,
+        cooldown_write_error,
+        now_ms,
+    } = outcome
+    else {
+        return outcome;
+    };
+    let mut report = *report;
+    let mut states = states;
+    for platform in targets {
+        if !connected.contains(platform)
+            || already_posted.contains(platform)
+            || unsupported_format_sentence(platform).is_none()
+        {
+            continue;
+        }
+        let row = encoding_failure_outcome(platform);
+        let index = report
+            .entries()
+            .iter()
+            .position(|entry| &entry.platform == platform);
+        let mut entry =
+            xpst_pipeline::pipeline::DestinationReport::from_outcome(platform.clone(), row.clone());
+        // The shipped `upload_to_platform` DID run for this destination (it
+        // reached the encoder), so the row is an attempt.
+        entry.attempted_this_run = true;
+        match index {
+            Some(index) => report.replace_entry(index, entry),
+            None => report.push_entry(entry),
+        }
+        if let Some(state) = states
+            .iter_mut()
+            .find(|state| state.get("platform").and_then(Value::as_str) == Some(platform.as_str()))
+        {
+            *state = serde_json::json!({
+                "platform": platform,
+                "state": "failed",
+                "reason": format!("Encoding failed: Unknown platform: {platform}"),
+                "is_failure": true,
+                "resume_after": Value::Null,
+                "connect_command": Value::Null,
+            });
+        }
+    }
+    LiveOutcome::Published {
+        composition,
+        report: Box::new(report),
+        states,
+        status,
+        video_id,
+        caption,
+        captions,
+        rate_limits,
+        cooldown_write_error,
+        now_ms,
+    }
 }
 
 /// The destinations the plan refused on their own merits, in plan order.

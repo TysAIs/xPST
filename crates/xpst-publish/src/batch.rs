@@ -127,6 +127,17 @@ pub struct Row {
     pub deferred: bool,
     /// `metadata.state == "skipped_unconnected"`.
     pub skipped_unconnected: bool,
+    /// `metadata.state == "unsupported_format"` — a destination the content
+    /// profile refused BEFORE `upload_to_platform` (`engine.py:143`).
+    ///
+    /// The shipped `attempted()` does NOT drop this row: `_content_refusal`
+    /// settles it in `post_manual`/`_process_video` and the row is a real
+    /// attempt that failed, so it decides the verdict (`UNSUPPORTED` →
+    /// `EXIT_PLATFORM_UNAVAILABLE`). Reading it as a non-attempt made a
+    /// `schedule run` entry whose only destination cannot publish video report
+    /// SUCCESS (exit 0, entry `completed`) where the shipped engine exits 10
+    /// and marks the entry `failed`.
+    pub unsupported_format: bool,
 }
 
 impl Row {
@@ -146,6 +157,7 @@ impl Row {
             already_posted: false,
             deferred: entry.get("outcome").and_then(Value::as_str) == Some("deferred"),
             skipped_unconnected: false,
+            unsupported_format: false,
         }
     }
 
@@ -406,6 +418,20 @@ pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
                 xpst_pipeline::outcome::DestinationOutcome::Refused(refused)
                     if refused.plan_state
                         == Some(xpst_core::plan::DestinationState::SkippedUnconnected)
+            );
+            // `attempted()` keeps a row the content profile refused: the shipped
+            // `_content_refusal` settles it BEFORE `upload_to_platform` and the
+            // row is a real attempt that failed (`UNSUPPORTED_FORMAT` →
+            // `EXIT_PLATFORM_UNAVAILABLE`). The CLI entry carries no `metadata`,
+            // so the outcome's own plan verdict is asked — without it a
+            // `schedule run` entry whose only destination cannot publish video
+            // counted as a non-attempt and the entry was marked `completed`
+            // where the shipped engine marks it `failed` and exits 10.
+            row.unsupported_format = matches!(
+                destination,
+                xpst_pipeline::outcome::DestinationOutcome::Refused(refused)
+                    if refused.plan_state
+                        == Some(xpst_core::plan::DestinationState::UnsupportedFormat)
             );
             rows.push(row);
         }
@@ -780,6 +806,57 @@ mod tests {
         assert_eq!(verdict["status"], "skipped");
         assert_eq!(verdict["exit_code"], EXIT_SUCCESS);
         assert_eq!(verdict["skipped_unconnected"], 1);
+    }
+
+    /// A destination the content profile refused is an ATTEMPT, not a skip.
+    ///
+    /// The shipped `attempted()` drops only `already_posted`/`deferred`/
+    /// `skipped_unconnected`; `_content_refusal` settles a destination BEFORE
+    /// `upload_to_platform` and the row is a real attempt that failed, so
+    /// `UNSUPPORTED_FORMAT` maps to `EXIT_PLATFORM_UNAVAILABLE`. Reading it as a
+    /// non-attempt made a `schedule run` entry whose only destination cannot
+    /// publish video report SUCCESS (exit 0, entry `completed`) where the
+    /// shipped engine exits 10 and marks the entry `failed`.
+    #[test]
+    fn a_content_refused_row_is_an_attempt_that_fails() {
+        let outcome = LiveOutcome::Published {
+            composition: Box::new(crate::compose::Composition::window_refusal(&[
+                "bluesky".to_string()
+            ])),
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+                "plan",
+                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                    "bluesky",
+                    crate::candidates::unsupported_format_outcome("bluesky"),
+                )],
+            )),
+            states: Vec::new(),
+            status: "failed".to_owned(),
+            video_id: "v".to_owned(),
+            caption: String::new(),
+            captions: std::collections::BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: 0,
+        };
+        let result = result_from_live("v", &outcome);
+        assert_eq!(result.rows.len(), 1);
+        assert!(result.rows[0].unsupported_format);
+        assert!(!result.rows[0].skipped_unconnected);
+        assert_eq!(
+            result.attempts().len(),
+            1,
+            "a content refusal is an attempt"
+        );
+        assert_eq!(post_exit_code(&result, None), EXIT_PLATFORM_UNAVAILABLE);
+        let verdict = batch_outcome(std::slice::from_ref(&result));
+        assert_eq!(verdict["status"], "failed");
+        assert_eq!(verdict["exit_code"], EXIT_PLATFORM_UNAVAILABLE);
+        // …and the per-post verdict agrees, which is what `schedule run` reads.
+        assert_eq!(
+            crate::report::live_exit_code(&outcome),
+            EXIT_PLATFORM_UNAVAILABLE
+        );
     }
 }
 

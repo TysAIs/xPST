@@ -56,7 +56,7 @@ const FIXTURE: &str = include_str!("fixtures/mcp_stdio.json");
 const DEAD_ENDPOINT: &str = "http://127.0.0.1:1";
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing.
-const EXPECTED_SCENARIOS: usize = 14;
+const EXPECTED_SCENARIOS: usize = 17;
 
 /// The state file every scenario starts from, byte-identical to `STATE` in the
 /// capture script. It carries two recorded failures so `xpst_activity` answers a
@@ -858,13 +858,32 @@ fn the_rust_server_speaks_the_python_wire() {
             let written = std::fs::read_to_string(dir.join("state.json"))
                 .expect("the scenario wrote a state.json");
             let written = scrub_profile(&written, &root);
+            // The same six keys the capture masks: the three health clocks and
+            // the three stamps a batch attempt writes onto the record it
+            // created (`downloaded_at`, `last_attempt`, and each failure
+            // entry's `timestamp`). Masking fewer made the fixture
+            // un-recapturable; masking more would stop comparing a fact.
             let written = mask_keys(
                 &written,
-                &["last_check", "last_wake_check", "last_error_at"],
+                &[
+                    "last_check",
+                    "last_wake_check",
+                    "last_error_at",
+                    "downloaded_at",
+                    "last_attempt",
+                    "timestamp",
+                ],
             );
             let expected = mask_keys(
                 expected,
-                &["last_check", "last_wake_check", "last_error_at"],
+                &[
+                    "last_check",
+                    "last_wake_check",
+                    "last_error_at",
+                    "downloaded_at",
+                    "last_attempt",
+                    "timestamp",
+                ],
             );
             assert_eq!(
                 written, expected,

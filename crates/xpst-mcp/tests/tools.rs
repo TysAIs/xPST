@@ -1158,3 +1158,91 @@ fn backfill_asks_the_gate_with_each_candidates_own_missing_set() {
         "the gate's own sentence: {payload}"
     );
 }
+
+/// `xpst_run` refuses only when NO uploader initialised, as `_handle_run` does.
+///
+/// The shipped handler asks `_engine_uploaders(engine)` — the map of uploaders
+/// the engine actually built — and refuses only when it is EMPTY. A Bluesky-only
+/// profile initialises the Bluesky uploader, so the shipped run PROCEEDS,
+/// fetches, and reports the destination's own failure. The Rust tool refused
+/// whenever the VIDEO route resolved to nothing, which is a different condition
+/// and answered a refusal document for a run the shipped handler performs.
+#[test]
+fn run_proceeds_on_a_profile_whose_only_destination_cannot_publish_video() {
+    let dir = profile("run_bluesky_only");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n\
+         \x20 x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n\
+         \x20 tiktok:\n    enabled: false\n    username: someone\n\
+         \x20 bluesky:\n    enabled: true\n\
+         video:\n  download_dir: PROFILE/downloads\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+    std::fs::create_dir_all(dir.join("bin")).expect("bin dir");
+    // A scripted source that lists one entry and writes the file on download,
+    // so the run reaches the destination instead of stopping at the fetch.
+    let ytdlp = dir.join("bin/yt-dlp");
+    std::fs::write(
+        &ytdlp,
+        "#!/bin/sh\n\
+         for arg in \"$@\"; do\n  if [ \"$arg\" = \"--dump-json\" ]; then LIST=1; fi\ndone\n\
+         if [ -n \"$LIST\" ]; then\n\
+         \x20 echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n\
+         \x20 exit 0\nfi\n\
+         prev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then OUT=\"$arg\"; fi\n  prev=\"$arg\"\ndone\n\
+         if [ -n \"$OUT\" ]; then\n  i=0\n  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > \"$OUT\"\n  exit 0\nfi\nexit 0\n",
+    )
+    .expect("seed yt-dlp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ytdlp, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod yt-dlp");
+    }
+
+    let previous = std::env::var("XPST_YTDLP_PATH").ok();
+    std::env::set_var("XPST_YTDLP_PATH", &ytdlp);
+    let payload =
+        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()));
+    match previous {
+        Some(value) => std::env::set_var("XPST_YTDLP_PATH", value),
+        None => std::env::remove_var("XPST_YTDLP_PATH"),
+    }
+
+    assert_ne!(
+        payload["status"], "refused",
+        "a Bluesky-only profile is a run the shipped handler performs: {payload}"
+    );
+    assert_eq!(payload["attempted"], json!(1), "one candidate: {payload}");
+    let row = &payload["results"][0]["results"]["bluesky"];
+    assert_eq!(
+        row["success"],
+        json!(false),
+        "the destination failed: {payload}"
+    );
+    // The shipped `_process_video` has no content refusal: it hands the
+    // destination to `upload_to_platform`, which asks the gate and then encodes.
+    // Inside the window the encoder has no profile for bluesky, so the sentence
+    // is the encoder's — not `UNSUPPORTED_FORMAT`.
+    assert_eq!(
+        row["error"],
+        json!("Encoding failed: Unknown platform: bluesky"),
+        "the shipped sentence for a text-only destination on the run path: {payload}"
+    );
+}
+
+/// An instant that is 12:00 in the PROCESS's own zone, so the posting window is
+/// open whatever zone the runner is in.
+fn inside_instant() -> i64 {
+    let zone = xpst_publish::window::local_zone();
+    jiff::civil::date(2026, 12, 9)
+        .at(12, 0, 0, 0)
+        .to_zoned_datetime(zone)
+        .expect("12:00 exists on 2026-12-09 in every zone this test runs in")
+        .timestamp()
+        .as_millisecond()
+}
