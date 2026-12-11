@@ -1541,6 +1541,12 @@ SCENARIOS = [
             "downloads/ttfail.mp4": "x" * 64,
         },
         "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        # The batch tools' real effect is the FILE: the shipped
+        # `post_manual`/`post_text` end with `self.state.save()`, so every one of
+        # these three calls materialises `state.json` even though the gate
+        # refused every destination. The MCP fixture had no file assertion at
+        # all, so a server that wrote nothing passed.
+        "record_state": True,
         "calls": [
             # The live run: the gate answers, nothing is queued, exit 0.
             ("xpst_run", {}),
@@ -2205,6 +2211,17 @@ def run_scenario(python: str, scenario: dict) -> dict:
     if scenario.get("record_config") and config_path.is_file():
         config_after = scrub_profile(config_path.read_text(encoding="utf-8"), profile)
 
+    # The state the scenario left behind. A batch tool's real effect is the
+    # FILE, not the payload: the shipped `post_manual`/`post_text` end with
+    # `self.state.save()`, so a batch attempt materialises `state.json` even when
+    # the anti-bot gate refused every destination. The MCP fixture had NO file
+    # assertion at all, which is how a `schedule run` that wrote nothing and a
+    # `backfill` that left the seed untouched both passed.
+    state_after = None
+    state_path = profile / "state.json"
+    if scenario.get("record_state") and state_path.is_file():
+        state_after = scrub_profile(state_path.read_text(encoding="utf-8"), profile)
+
     recorded_env = dict(scenario["env"])
     recorded_env["XPST_FFMPEG_PATH"] = "<PROFILE>/bin/ffmpeg"
     recorded_env["XPST_FFPROBE_PATH"] = "<PROFILE>/bin/ffprobe"
@@ -2235,6 +2252,7 @@ def run_scenario(python: str, scenario: dict) -> dict:
         "credentials": scenario.get("credentials", {}),
         "files": scenario.get("files", []),
         "config_yaml_after": config_after,
+        "state_json_after": state_after,
         "steps": recorded,
     }
     if scenario.get("dead_endpoints"):

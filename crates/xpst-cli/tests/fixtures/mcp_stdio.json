@@ -72,6 +72,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -1774,6 +1775,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -1978,6 +1980,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -2146,6 +2149,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -3063,6 +3067,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -3328,6 +3333,7 @@
         "sessions/x-parity.json"
       ],
       "config_yaml_after": "version: 4\naccounts:\n  tiktok:\n    username: ''\n    cookies_from_browser: false\n    cookies_file: null\n    proxy: null\n    enabled: true\n    client_key: ''\n    client_secret: ''\n    access_token: ''\n    refresh_token: ''\n    sandbox: false\n    draft_mode: auto\n    publish_mode: auto\n    browser_headless: true\n    provider: local\n    aggregator:\n      api_key_ref: zernio_api_key\n      account_id: ''\n      profile_id: ''\n      vendor_schedule: false\n      scoped_key: true\n  youtube:\n    enabled: false\n    client_secrets: <PROFILE>/credentials/youtube_client_secrets.json\n    token_file: <PROFILE>/credentials/youtube_token.json\n    channel_id: chan-parity\n    username: ''\n    proxy: null\n  x:\n    enabled: true\n    cookies_file: <PROFILE>/credentials/x_cookies.json\n    username: ''\n    proxy: null\n    auth_mode: cookies\n  instagram:\n    enabled: true\n    session_file: <PROFILE>/credentials/instagram_session.json\n    username: ''\n    proxy: null\n    auth_mode: graph_api\n    device_id: null\n    graph_access_token: ''\n    graph_ig_user_id: ''\n    app_id: ''\n    account_type: ''\n    account_type_source: ''\n  threads:\n    enabled: false\n    graph_access_token: ''\n    threads_user_id: ''\n    proxy: null\n    app_id: ''\n  bluesky:\n    enabled: false\n    identifier: ''\n    service: https://bsky.social\n    proxy: null\n  messenger:\n    enabled: false\n    page_id: '1234567890'\n    page_access_token: ''\n    app_id: ''\n    app_secret: ''\n    verify_token: ''\n    webhook_path: /webhook/messenger\n    auto_reply: true\n    reply_rules: {}\n    proxy: null\n  facebook:\n    enabled: false\n    page_id: ''\n    page_name: ''\n    page_access_token: ''\n    app_id: ''\n    app_secret: ''\n    graph_user_token: ''\n    login_config_id: ''\n    proxy: null\n  local:\n    path: ''\nvideo:\n  download_dir: <PROFILE>/downloads\n  cleanup_after_post: false\n  encoding:\n    youtube:\n      passthrough: false\n      resolution: 1920\n      bitrate: 8M\n      maxrate: 10M\n      bufsize: 12M\n      profile: high\n      gop: 15\n      fps: 60\n      color: bt709\n      pix_fmt: yuv420p\n    instagram:\n      resolution: 1920\n      crf: 20\n      maxrate: 10M\n      profile: high\n      level: '4.0'\n      gop: 72\n      fps: 60\n      color: bt709\n      pix_fmt: yuv420p\n    x:\n      resolution: 1920\n      bitrate: 10M\n      maxrate: 12M\n      profile: high\n      level: '4.0'\n      gop: 90\n      fps: 60\n      color: bt709\n      pix_fmt: yuv420p\n    tiktok:\n      resolution: 1920\n      crf: 20\n      maxrate: 10M\n      bufsize: 20M\n      profile: high\n      level: '4.0'\n      fps: 60\n      color: bt709\n      pix_fmt: yuv420p\n      hw_encoder: null\nreliability:\n  max_retries: 3\n  retry_backoff: 2\n  circuit_breaker_threshold: 5\n  circuit_breaker_reset: 3600\nmonitoring:\n  log_level: INFO\n  log_file: <PROFILE>/logs/xpst.log\n  log_rotation: 10 MB\n  healthcheck_port: 8080\n  enable_metrics: true\n  dashboard_username: ''\n  dashboard_password_hash: ''\n  health_check_interval: 300\nanti_bot:\n  caption_variation: false\nschedule:\n  check_interval: 900\n  catchup_window: 172800\n  catchup_times_per_day: 3\n  analytics_snapshot_enabled: false\n  analytics_snapshot_interval: 3600\n  posting_paused: false\nchat:\n  twitch_channels: []\n  kick_channels: []\n  youtube_video_id: ''\n  max_messages: 500\n  youtube_poll_interval_s: 2.0\nnotifications:\n  enabled: false\n  on_success: true\n  on_failure: true\n  discord:\n    webhook_url: ''\n  telegram:\n    bot_token: ''\n    chat_id: ''\nrate_limits:\n  youtube: 9\n  instagram: 5\n  x: 5\n  tiktok: 5\n  threads: 5\n  facebook: 5\nbio:\n  handle: ''\n  links: []\nshortcuts:\n  dashboard: Ctrl+1\n  content: Ctrl+2\n  analytics: Ctrl+3\n  connect: Ctrl+4\n  schedule: Ctrl+5\n  refresh: Ctrl+R\n  quit: Ctrl+Q\nfirst_run_complete: false\nprovider_mode: official\n",
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -3653,6 +3659,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -3855,6 +3862,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -4029,6 +4037,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -4201,6 +4210,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -4382,6 +4392,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -4688,6 +4699,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,
@@ -4907,6 +4919,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": "{\"version\": 2, \"posted_videos\": {\"ttclip\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"tt\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null}, \"ttfail\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"failed once\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null, \"errors\": {\"youtube\": {\"error\": \"boom\"}}}}, \"health\": {\"total_processed\": 2, \"last_check\": \"2026-12-11T02:25:34.657546\", \"last_wake_check\": null, \"platforms\": {}, \"sources\": {}}, \"content_hashes\": {}}",
       "steps": [
         {
           "id": 1,
@@ -5125,6 +5138,7 @@
       },
       "files": [],
       "config_yaml_after": null,
+      "state_json_after": null,
       "steps": [
         {
           "id": 1,

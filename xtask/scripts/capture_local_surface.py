@@ -6119,6 +6119,14 @@ SCENARIOS = [
         "network_probe": True,
         "mask": ["network.detail"],
         "files_absent": ["schedule.json"],
+        # The shipped `check_and_post` → `_process_video` ends with
+        # `self.state.save()` after each video, so a candidate the gate refused
+        # still materialises `state.json` — with the facts it already had, and a
+        # legacy `health` section gaining `sources` at the END. The Rust engine
+        # wrote nothing here, which no row could see because no batch row
+        # recorded `state.json`.
+        "files_absent_after": ["state.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
         "compare": "stdout",
     },
     {
@@ -6145,6 +6153,11 @@ SCENARIOS = [
             "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "files_absent": ["schedule.json"],
+        # `post_manual` ends with `self.state.save()`, so a candidate the gate
+        # refused still materialises `state.json` (a legacy `health` section
+        # gaining `sources` at the END). The Rust engine left the seed untouched.
+        "files_absent_after": ["state.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
         "compare": "stdout",
     },
     {
@@ -6172,6 +6185,12 @@ SCENARIOS = [
             "XPST_ALLOW_LIVE_PUBLISH": "1",
         },
         "files_absent": ["schedule.json"],
+        # `execute_failure_retry` → `post_manual` ends with `self.state.save()`,
+        # so a refused retry still materialises `state.json` (a legacy `health`
+        # section gaining `sources` at the END). The Rust engine left the seed
+        # untouched.
+        "files_absent_after": ["state.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
         "compare": "stdout",
     },
     {
@@ -6199,6 +6218,12 @@ SCENARIOS = [
         },
         "mask_file_keys": ["claimed_at", "completed_at", "failed_at"],
         "files": ["schedule.json"],
+        # The shipped fire path calls `engine.post_manual` / `engine.post_text`,
+        # both of which end with `self.state.save()` — so an entry the gate
+        # refused still materialises `state.json` (491 B in the shipped engine,
+        # ABSENT in the Rust one, which no row could see because no batch row
+        # recorded `state.json`).
+        "files_absent_after": ["state.json"],
         "compare": "stdout",
     },
     {
@@ -7241,6 +7266,9 @@ def observe(scenario: dict, prefix: list[str]) -> dict:
             "payload": payload,
             "files": files,
             "backups": backups,
+            # The scratch profile, so a row can read a file it did not declare
+            # in `files` (the batch rows assert `state.json` was materialised).
+            "profile": str(profile),
             "stdout": stdout,
             "stdout_normalized": mask_stdout(
                 normalize(
@@ -7368,6 +7396,21 @@ def batch_clock() -> str:
 
 def run_scenario(scenario: dict, python: str) -> dict:
     observed = observe(scenario, [python, "-m", "xpst"])
+    profile = Path(observed["profile"])
+    # A row that pins a file's ABSENCE is a NEGATIVE assertion, so it cannot be
+    # captured from a run that wrote it: the shipped engine is the oracle, and a
+    # row whose oracle disagrees with the claim is a row that would pin the
+    # defect. The capture therefore records the absence and the replay asserts
+    # it — the same shape `files_absent` uses for `schedule.json`.
+    if scenario.get("files_absent_after"):
+        written = [
+            name for name in scenario["files_absent_after"] if (profile / name).exists()
+        ]
+        if written:
+            raise SystemExit(
+                f"scenario {scenario['name']}: the shipped engine wrote {written}, so the "
+                "row's `files_absent_after` claim is false — fix the row, not the engine"
+            )
     record = {
         "name": scenario["name"],
         "argv": scenario["argv"],
@@ -7440,6 +7483,23 @@ def run_scenario(scenario: dict, python: str) -> dict:
                 "their absence"
             )
         record["files_absent"] = scenario["files_absent"]
+    if scenario.get("files_absent_after"):
+        # The batch commands materialise `state.json` on every attempt (the
+        # shipped `post_manual`/`post_text` end with `self.state.save()`), so a
+        # row that seeds one must see it CHANGED and a row that seeds none must
+        # see it written. Leaving the seed untouched was the defect, and no batch
+        # row recorded `state.json` at all, so nothing could see it.
+        #
+        # The capture already refused a row whose oracle wrote the file, so this
+        # half only records the claim; the replay asserts it.
+        record["files_absent_after"] = scenario["files_absent_after"]
+        # The seed's own bytes, so the replay can prove the file CHANGED rather
+        # than merely existing. A row that seeds nothing records no seed.
+        record["seed_after"] = {
+            name: scenario["seed"][name]
+            for name in scenario["files_absent_after"]
+            if name in scenario["seed"]
+        }
     if scenario.get("files_present"):
         missing = [name for name, value in observed["present"].items() if value is None]
         if missing:

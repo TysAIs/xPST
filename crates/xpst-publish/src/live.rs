@@ -186,6 +186,11 @@ pub enum LiveOutcome {
         /// The rate limits this run recorded, for the payload.
         rate_limits: Vec<crate::gate::RecordedHit>,
         /// The cooldown-ledger write failure, if any.
+        ///
+        /// Also carries a `state.json` write failure from the run's final
+        /// `save()` — the shipped `post_manual` ends with `self.state.save()`,
+        /// so a batch attempt always materialises the document, and a write
+        /// that fails is reported rather than swallowed.
         cooldown_write_error: Option<String>,
         /// The instant the run was evaluated at, so a report can render a
         /// provider's `Retry-After` without re-reading a clock.
@@ -907,6 +912,17 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     let states = destination_states(&report, &composition, &gate, context.now_ms);
     let status = outcome_state(&states);
     let captions = attempted_captions(&confirmed, &report, &composition.detected_content_type);
+    // The shipped `CrossPostEngine.post_manual` ends with `self.state.save()`
+    // whether or not anything published, and `StateStore.save()` writes the
+    // in-memory document `_load()` already ran `_ensure_state_keys` over. So a
+    // batch attempt ALWAYS leaves a `state.json` — a `schedule run` that fired
+    // nothing still materialises one, and a legacy `health` section gains
+    // `sources` at the END. Writing only when a mutation happened left the file
+    // absent where the shipped engine left a document.
+    let mut state_write_error = gate.cooldown_write_error().map(str::to_owned);
+    if let Err(error) = sink.save() {
+        state_write_error = Some(error.to_string());
+    }
     LiveOutcome::Published {
         composition: Box::new(composition),
         report: Box::new(report),
@@ -916,7 +932,7 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         caption: request.body.clone(),
         captions,
         rate_limits: gate.recorded().to_vec(),
-        cooldown_write_error: gate.cooldown_write_error().map(str::to_owned),
+        cooldown_write_error: state_write_error,
         now_ms: context.now_ms,
     }
 }

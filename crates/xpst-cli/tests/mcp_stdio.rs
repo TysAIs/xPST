@@ -849,6 +849,28 @@ fn the_rust_server_speaks_the_python_wire() {
                 "scenario `{name}`: the written config.yaml drifted"
             );
         }
+        // …and the same for a batch tool's `state.json`: the shipped
+        // `post_manual`/`post_text` end with `self.state.save()`, so a batch
+        // attempt materialises the document even when the anti-bot gate refused
+        // every destination. The MCP fixture had no file assertion at all, which
+        // is how a server that wrote nothing passed.
+        if let Some(expected) = scenario["state_json_after"].as_str() {
+            let written = std::fs::read_to_string(dir.join("state.json"))
+                .expect("the scenario wrote a state.json");
+            let written = scrub_profile(&written, &root);
+            let written = mask_keys(
+                &written,
+                &["last_check", "last_wake_check", "last_error_at"],
+            );
+            let expected = mask_keys(
+                expected,
+                &["last_check", "last_wake_check", "last_error_at"],
+            );
+            assert_eq!(
+                written, expected,
+                "scenario `{name}`: the written state.json drifted"
+            );
+        }
     }
 }
 

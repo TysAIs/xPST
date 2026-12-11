@@ -139,12 +139,12 @@ impl StateManager {
             // materialise `last_check`/`last_wake_check` — the shipped
             // `record_source_fetch_failure` writes `sources` and nothing else.
             // The shipped `StateStore._ensure_state_keys` runs on every
-            // `_store.update`: a `health` section that lacks `sources` gains it
-            // (lazily, for legacy files) BEFORE the mutation is applied.
-            if !state.health.key_order.iter().any(|key| key == "sources") {
-                state.health.key_order.push("sources".to_string());
-            }
-            // The typed fields are read DIRECTLY, not through `Serialize`:
+            // `_store.update` — but it is a LOAD-time `setdefault`, so a
+            // `health` section that lacks `sources` gains it when the document
+            // is READ (`State::ensure_state_keys`), appended at the END, and
+            // never here. Pushing it into `key_order` before the mutation made
+            // a mutation that does not touch `sources` write it anyway, and put
+            // it at the schema's position instead of the file's end.
             // `Health`'s own impl emits only the keys the document carried, so a
             // mutation that ADDS a key would be invisible to a before/after diff
             // taken through it.

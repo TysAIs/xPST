@@ -25060,6 +25060,11 @@
       "mask": [
         "network.detail"
       ],
+      "mask_file_keys": [
+        "last_check",
+        "last_wake_check",
+        "last_error_at"
+      ],
       "executable": [
         "bin/yt-dlp",
         "bin/ffprobe",
@@ -25070,6 +25075,10 @@
       "files_absent": [
         "schedule.json"
       ],
+      "files_absent_after": [
+        "state.json"
+      ],
+      "seed_after": {},
       "stdout": "{\"status\": \"ok\", \"network\": {\"online\": true, \"detail\": \"<TS>\", \"error\": null}, \"results\": [{\"video_id\": \"111\", \"caption\": \"first clip\", \"all_success\": false, \"partial_success\": false, \"platforms\": {\"youtube\": {\"success\": false, \"outcome\": \"failed\", \"status\": \"failed\", \"post_url\": null, \"post_id\": null, \"error\": \"Outside posting hours (8am-11pm), deferred\", \"platform\": \"youtube\"}}}]}",
       "window_clock": "1796353200000"
     },
@@ -25095,6 +25104,11 @@
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
         "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
+      "mask_file_keys": [
+        "last_check",
+        "last_wake_check",
+        "last_error_at"
+      ],
       "executable": [
         "bin/ffprobe",
         "bin/ffmpeg"
@@ -25103,6 +25117,12 @@
       "files_absent": [
         "schedule.json"
       ],
+      "files_absent_after": [
+        "state.json"
+      ],
+      "seed_after": {
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"clip1\": {\n      \"source_url\": \"\",\n      \"source_platform\": \"tiktok\",\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"downloaded_at\": \"2026-12-01T00:00:00.000000\",\n      \"last_attempt\": \"2026-12-01T00:00:00.000000\",\n      \"content_hash\": null\n    }\n  },\n  \"health\": {\n    \"total_processed\": 1,\n    \"last_check\": null,\n    \"last_wake_check\": null,\n    \"platforms\": {},\n    \"sources\": {}\n  }\n}"
+      },
       "stdout": "{\"status\": \"ok\", \"results\": [{\"video_id\": \"clip1-5b85ba3e\", \"caption\": \"one\", \"all_success\": false, \"partial_success\": false, \"platforms\": {\"youtube\": {\"success\": false, \"outcome\": \"failed\", \"status\": \"failed\", \"post_url\": null, \"post_id\": null, \"error\": \"Outside posting hours (8am-11pm), deferred\", \"platform\": \"youtube\"}}}]}\n",
       "window_clock": "1796353200000"
     },
@@ -25130,6 +25150,11 @@
         "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
         "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
+      "mask_file_keys": [
+        "last_check",
+        "last_wake_check",
+        "last_error_at"
+      ],
       "executable": [
         "bin/ffprobe",
         "bin/ffmpeg"
@@ -25138,6 +25163,12 @@
       "files_absent": [
         "schedule.json"
       ],
+      "files_absent_after": [
+        "state.json"
+      ],
+      "seed_after": {
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+      },
       "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"Outside posting hours (8am-11pm), deferred\", \"video_id\": \"tiktok:111\", \"platform\": \"youtube\"}}\n",
       "window_clock": "1796353200000"
     },
@@ -25175,6 +25206,10 @@
       "files": {
         "schedule.json": "[\n  {\n    \"id\": \"e-live\",\n    \"scheduled_time\": \"2026-12-04T08:00:00+00:00\",\n    \"status\": \"pending\",\n    \"video_path\": \"<PROFILE>/downloads/clip1.mp4\",\n    \"caption\": \"live\",\n    \"platforms\": [\n      \"youtube\"\n    ],\n    \"error\": \"deferred: outside posting window\"\n  }\n]"
       },
+      "files_absent_after": [
+        "state.json"
+      ],
+      "seed_after": {},
       "stdout": "{\"status\": \"processing\", \"count\": 1, \"posts\": [{\"id\": \"e-live\", \"status\": \"pending\"}]}\n",
       "window_clock": "1796353200000"
     },
