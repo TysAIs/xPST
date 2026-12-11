@@ -369,7 +369,7 @@ impl YtDlpSource {
     ) -> Result<Downloaded, String> {
         std::fs::create_dir_all(output_dir)
             .map_err(|error| format!("cannot create {}: {error}", output_dir.display()))?;
-        let output_path = output_dir.join(format!("{video_id}.mp4"));
+        let output_path = output_dir.join(format!("{}.mp4", file_stem(video_id)));
         if output_path.exists()
             && std::fs::metadata(&output_path)
                 .map(|meta| meta.len())
@@ -668,6 +668,41 @@ fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
+/// The file stem a download is written under.
+///
+/// A candidate id is usually a plain id (`111`, `ABC123`), but a candidate may
+/// be a URL — a `state.json` record or a `failures` row carries one — and
+/// `output_dir.join(format!("{url}.mp4"))` would build a nested path
+/// (`downloads/https:/www.example.com/p/ABC/.mp4`) that `create_dir_all` never
+/// made. The last non-empty path segment is the id the platform itself uses, so
+/// that is the stem; a segment that is not a safe file name falls back to
+/// `media`, which keeps the file inside `output_dir` whatever the URL says.
+fn file_stem(video_id: &str) -> String {
+    let candidate = if video_id.contains("://") {
+        video_id
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(video_id)
+            .trim_end_matches('/')
+            .rsplit('/')
+            .find(|segment| !segment.is_empty())
+            .unwrap_or("media")
+    } else {
+        video_id
+    };
+    let safe = !candidate.is_empty()
+        && candidate != "."
+        && candidate != ".."
+        && candidate
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character));
+    if safe {
+        candidate.to_string()
+    } else {
+        "media".to_string()
+    }
+}
+
 /// The last line of `stdout` that parses as a JSON object.
 ///
 /// `--print-json` writes one document per item; a run that also prints
@@ -750,6 +785,25 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].video_id, "1");
         assert_eq!(entries[1].caption, "second");
+    }
+
+    #[test]
+    fn a_url_candidate_is_written_under_its_last_segment() {
+        // A URL candidate must not become a nested path: `downloads/https:/…`
+        // is a directory `create_dir_all` never made, so the download would
+        // fail with a confusing "cannot create" instead of fetching.
+        assert_eq!(file_stem("https://www.instagram.com/p/ABC123/"), "ABC123");
+        assert_eq!(
+            file_stem("https://www.tiktok.com/@someone/video/111?is_from_webapp=1"),
+            "111"
+        );
+        assert_eq!(file_stem("111"), "111");
+        assert_eq!(file_stem("clip_1"), "clip_1");
+        // A segment that is not a safe file name cannot escape the directory.
+        assert_eq!(file_stem("https://example.invalid/.."), "media");
+        // A URL with no path falls back to its host, which is still a safe stem.
+        assert_eq!(file_stem("https://example.invalid/"), "example.invalid");
+        assert_eq!(file_stem("https://example.invalid/a%20b"), "media");
     }
 
     #[test]

@@ -28,6 +28,15 @@
 //! library, not a CLI), so an Instagram fetch answers the shipped engine's own
 //! "not configured" sentence when no username is set and a named
 //! `SOURCE_NOT_PORTED` failure otherwise — never a silent empty list.
+//!
+//! **Two questions, two halves.** [`SourceService`] answers *what is new at this
+//! profile?* (the listing half, used by `run`/`watch`). [`candidate::Source`]
+//! answers *where is this one candidate's file?* (the candidate half, used by
+//! `backfill`, `failures retry` and `schedule run`, which already hold a
+//! platform and an id). The candidate half reaches the three remote platforms
+//! through the [`candidate::Fetcher`] trait — [`ytdlp::YtDlpFetcher`] is the
+//! shipped implementation and [`candidate::ScriptedFetcher`] is the in-memory
+//! one CI uses — so no test in this crate can open a socket.
 
 #![forbid(unsafe_code)]
 

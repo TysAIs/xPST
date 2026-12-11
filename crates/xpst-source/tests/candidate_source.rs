@@ -350,6 +350,18 @@ fn the_real_fetcher_passes_a_url_candidate_through_unchanged() {
         !argv.contains("instagram.com/p/https"),
         "no URL inside a URL: {argv}"
     );
+    // The file lands directly in the download directory, named by the URL's
+    // last segment — not in a `downloads/https:/www.instagram.com/p/ABC123/`
+    // tree that only exists because the script made it.
+    assert_eq!(
+        resolved.path.parent(),
+        Some(downloads.as_path()),
+        "the media file is written directly into the download directory"
+    );
+    assert_eq!(
+        resolved.path.file_stem().and_then(|stem| stem.to_str()),
+        Some("ABC123")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
