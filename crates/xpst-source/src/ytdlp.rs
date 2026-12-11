@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::candidate::Platform;
 use crate::service::VideoMetadata;
 
 /// One yt-dlp-backed source's differences.
@@ -113,6 +114,34 @@ impl YtDlpSpec {
             author_fallback: String::new(),
             list_timeout_s: 120,
             download_timeout_s: 600,
+        }
+    }
+
+    /// The Instagram source's spec (`InstagramSource`), yt-dlp half.
+    ///
+    /// The shipped Instagram source is `instagrapi` (a Python library), so the
+    /// *listing* half has no Rust equivalent and
+    /// [`SourceService`](crate::service::SourceService) reports
+    /// `SOURCE_NOT_PORTED`. A single candidate is different: yt-dlp extracts a
+    /// public reel or post URL on its own, so the candidate fetch is real and
+    /// this spec is what it runs. The format ladder is the shipped
+    /// `best_mp4`/`best_quality` pair the other video sources use.
+    #[must_use]
+    pub fn instagram() -> Self {
+        Self {
+            name: "instagram",
+            list_url: "https://www.instagram.com/".to_string(),
+            cookies_file: None,
+            cookies_from_browser: false,
+            formats: vec![
+                ("best_mp4", "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b"),
+                ("best_quality", "best"),
+            ],
+            item_url: |_username, id| format!("https://www.instagram.com/p/{id}/"),
+            caption_field: CaptionField::Description,
+            author_fallback: String::new(),
+            list_timeout_s: 120,
+            download_timeout_s: 300,
         }
     }
 
@@ -316,9 +345,31 @@ impl YtDlpSource {
     /// shipped `RuntimeError` and aborts the ladder; any other failure moves to
     /// the next format.
     pub fn download(&self, video_id: &str, output_dir: &Path) -> Result<Downloaded, String> {
+        let url = (self.spec.item_url)(&self.spec.author_fallback, video_id);
+        self.download_url(&url, video_id, output_dir)
+    }
+
+    /// The download ladder for an explicit item URL.
+    ///
+    /// Split out of [`Self::download`] so a candidate that already carries its
+    /// URL (a `state.json` record, a `failures` row) is fetched from that URL
+    /// instead of one re-derived from an id that is really a URL. The output
+    /// file is still named by `video_id`, so the cached-file check and the
+    /// caller's record key agree.
+    ///
+    /// `--print-json` is added to every attempt: yt-dlp then writes the item's
+    /// own JSON to stdout as it downloads, which is where a candidate fetch gets
+    /// its caption and duration. A run that prints nothing is still a success —
+    /// the file is the contract.
+    pub fn download_url(
+        &self,
+        url: &str,
+        video_id: &str,
+        output_dir: &Path,
+    ) -> Result<Downloaded, String> {
         std::fs::create_dir_all(output_dir)
             .map_err(|error| format!("cannot create {}: {error}", output_dir.display()))?;
-        let output_path = output_dir.join(format!("{video_id}.mp4"));
+        let output_path = output_dir.join(format!("{}.mp4", file_stem(video_id)));
         if output_path.exists()
             && std::fs::metadata(&output_path)
                 .map(|meta| meta.len())
@@ -328,19 +379,20 @@ impl YtDlpSource {
             return Ok(Downloaded {
                 video_path: output_path.clone(),
                 format_used: "cached".to_string(),
+                metadata: None,
             });
         }
 
-        let url = (self.spec.item_url)(&self.spec.author_fallback, video_id);
         let mut last_error = String::new();
         for (format_name, format_spec) in &self.spec.formats {
             let mut command = self.base_command();
             command.extend([
                 "-f".to_string(),
                 (*format_spec).to_string(),
+                "--print-json".to_string(),
                 "-o".to_string(),
                 output_path.display().to_string(),
-                url.clone(),
+                url.to_string(),
             ]);
             let output = match run(&command, self.spec.download_timeout_s) {
                 Ok(output) => output,
@@ -374,6 +426,7 @@ impl YtDlpSource {
             return Ok(Downloaded {
                 video_path: output_path.clone(),
                 format_used: (*format_name).to_string(),
+                metadata: last_json_line(&output.stdout),
             });
         }
         Err(if last_error.is_empty() {
@@ -382,15 +435,185 @@ impl YtDlpSource {
             last_error
         })
     }
+
+    /// One item's [`VideoMetadata`] from its `--dump-json` / `--print-json`
+    /// document.
+    ///
+    /// `id` is the candidate's own id, which wins over the document's `id`: a
+    /// candidate fetched by URL may be a playlist item whose document id is the
+    /// extractor's, and the caller's record key must stay the one it asked for.
+    #[must_use]
+    pub fn metadata_from_json(&self, data: &serde_json::Value, id: &str) -> VideoMetadata {
+        let caption = match self.spec.caption_field {
+            CaptionField::Description => data
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+            CaptionField::Title => data
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+        };
+        let author = data
+            .get("uploader")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .or_else(|| {
+                data.get("channel")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| self.spec.author_fallback.clone());
+        let url = data
+            .get("webpage_url")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| data.get("url").and_then(serde_json::Value::as_str))
+            .map(str::to_string)
+            .unwrap_or_else(|| (self.spec.item_url)(&self.spec.author_fallback, id));
+        let mut extra = serde_json::json!({});
+        if self.spec.name == "youtube" {
+            extra = serde_json::json!({
+                "channel": data.get("channel").cloned().unwrap_or(serde_json::Value::Null),
+                "channel_id": data.get("channel_id").cloned().unwrap_or(serde_json::Value::Null),
+                "categories": data.get("categories").cloned().unwrap_or(serde_json::Value::Null),
+            });
+        }
+        VideoMetadata {
+            video_id: id.to_string(),
+            url,
+            caption: caption.to_string(),
+            description: data
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            duration: data
+                .get("duration")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0),
+            content_type: "video".to_string(),
+            source_platform: self.spec.name.to_string(),
+            author,
+            media_paths: Vec::new(),
+            timestamp: data
+                .get("upload_date")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            extra,
+        }
+    }
 }
 
 /// What a yt-dlp download produced.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Downloaded {
     /// The downloaded file.
     pub video_path: PathBuf,
     /// `"cached"` or the format name that succeeded.
     pub format_used: String,
+    /// The item's own JSON, when the run printed one (`--print-json`).
+    ///
+    /// `None` for a cached file (nothing ran) and for a run that printed
+    /// nothing; the caller then fills the metadata in from the candidate.
+    pub metadata: Option<serde_json::Value>,
+}
+
+/// The shipped [`Fetcher`](crate::candidate::Fetcher): one candidate, one
+/// `yt-dlp` child process.
+///
+/// This is the real network half of [`Source`](crate::candidate::Source) and it
+/// is the same mechanism the listing half uses — the binary, the cookie
+/// handling, the format ladder and the failure sentences are
+/// [`YtDlpSource`]'s, so a candidate fetch and a profile listing cannot disagree
+/// about what a download is.
+///
+/// **A candidate may be an id or a URL.** The shipped `download(video_id, …)`
+/// builds the item URL from the id; a caller that already holds the URL (a
+/// `state.json` record, a `failures` row) passes it through unchanged, because
+/// re-deriving it from an id that is really a URL produces a URL inside a URL.
+///
+/// **The metadata comes from the download itself.** `--print-json` makes yt-dlp
+/// write the item's own JSON to stdout while it downloads, so the caption,
+/// duration and author are the platform's, not a guess from the file name. A
+/// run that prints nothing still succeeds — the file is the contract — and the
+/// caller fills the metadata in from the candidate.
+pub struct YtDlpFetcher {
+    binary: String,
+    cookies_file: Option<String>,
+    cookies_from_browser: bool,
+}
+
+impl YtDlpFetcher {
+    /// Bind the fetcher to the resolved binary.
+    #[must_use]
+    pub fn new(binary: impl Into<String>) -> Self {
+        Self {
+            binary: binary.into(),
+            cookies_file: None,
+            cookies_from_browser: false,
+        }
+    }
+
+    /// Use an explicit cookie file (the shipped `--cookies` order).
+    #[must_use]
+    pub fn with_cookies_file(mut self, cookies_file: Option<String>) -> Self {
+        self.cookies_file = cookies_file;
+        self
+    }
+
+    /// Probe a browser for cookies when no file is configured.
+    #[must_use]
+    pub fn with_cookies_from_browser(mut self, probe: bool) -> Self {
+        self.cookies_from_browser = probe;
+        self
+    }
+
+    /// The spec for one platform, with this fetcher's cookie settings.
+    ///
+    /// The list URL is unused by a candidate fetch (the candidate names its own
+    /// item), so it is the platform's profile URL — the same value the listing
+    /// half would use, which keeps the two specs identical apart from the URL.
+    fn spec(&self, platform: Platform) -> YtDlpSpec {
+        let mut spec = match platform {
+            Platform::TikTok => YtDlpSpec::tiktok("", None, false),
+            Platform::YouTube => YtDlpSpec::youtube(String::new(), false),
+            Platform::Instagram => YtDlpSpec::instagram(),
+            // `Source` never routes a local candidate here; the arm exists so
+            // the match is total without an `unreachable!()`.
+            Platform::Local => YtDlpSpec::tiktok("", None, false),
+        };
+        spec.cookies_file = self.cookies_file.clone();
+        spec.cookies_from_browser = self.cookies_from_browser;
+        spec
+    }
+}
+
+impl crate::candidate::Fetcher for YtDlpFetcher {
+    fn fetch(
+        &self,
+        platform: Platform,
+        id: &str,
+        output_dir: &Path,
+    ) -> Result<crate::candidate::FetchedMedia, String> {
+        let spec = self.spec(platform);
+        let source = YtDlpSource::new(spec, self.binary.clone());
+        let url = if id.starts_with("http://") || id.starts_with("https://") {
+            id.to_string()
+        } else {
+            (source.spec().item_url)(&source.spec().author_fallback, id)
+        };
+        let downloaded = source.download_url(&url, id, output_dir)?;
+        let metadata = downloaded
+            .metadata
+            .as_ref()
+            .map(|data| source.metadata_from_json(data, id));
+        Ok(crate::candidate::FetchedMedia {
+            path: downloaded.video_path,
+            metadata,
+            format_used: downloaded.format_used,
+        })
+    }
 }
 
 /// One child-process result.
@@ -443,6 +666,55 @@ fn run(command: &[String], timeout_s: u64) -> Result<Output, String> {
 /// `stderr[:limit]` on a character boundary.
 fn truncate(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
+}
+
+/// The file stem a download is written under.
+///
+/// A candidate id is usually a plain id (`111`, `ABC123`), but a candidate may
+/// be a URL — a `state.json` record or a `failures` row carries one — and
+/// `output_dir.join(format!("{url}.mp4"))` would build a nested path
+/// (`downloads/https:/www.example.com/p/ABC/.mp4`) that `create_dir_all` never
+/// made. The last non-empty path segment is the id the platform itself uses, so
+/// that is the stem; a segment that is not a safe file name falls back to
+/// `media`, which keeps the file inside `output_dir` whatever the URL says.
+fn file_stem(video_id: &str) -> String {
+    let candidate = if video_id.contains("://") {
+        video_id
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(video_id)
+            .trim_end_matches('/')
+            .rsplit('/')
+            .find(|segment| !segment.is_empty())
+            .unwrap_or("media")
+    } else {
+        video_id
+    };
+    let safe = !candidate.is_empty()
+        && candidate != "."
+        && candidate != ".."
+        && candidate
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character));
+    if safe {
+        candidate.to_string()
+    } else {
+        "media".to_string()
+    }
+}
+
+/// The last line of `stdout` that parses as a JSON object.
+///
+/// `--print-json` writes one document per item; a run that also prints
+/// progress or a warning to stdout leaves the document last, and a run that
+/// prints nothing answers `None` rather than an error — the file is the
+/// contract, the metadata is a bonus.
+fn last_json_line(stdout: &str) -> Option<serde_json::Value> {
+    stdout
+        .lines()
+        .rev()
+        .filter(|line| line.trim_start().starts_with('{'))
+        .find_map(|line| serde_json::from_str::<serde_json::Value>(line.trim()).ok())
 }
 
 /// `utils.platform.get_browser_list()` — the browsers the engine probes.
@@ -513,6 +785,25 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].video_id, "1");
         assert_eq!(entries[1].caption, "second");
+    }
+
+    #[test]
+    fn a_url_candidate_is_written_under_its_last_segment() {
+        // A URL candidate must not become a nested path: `downloads/https:/…`
+        // is a directory `create_dir_all` never made, so the download would
+        // fail with a confusing "cannot create" instead of fetching.
+        assert_eq!(file_stem("https://www.instagram.com/p/ABC123/"), "ABC123");
+        assert_eq!(
+            file_stem("https://www.tiktok.com/@someone/video/111?is_from_webapp=1"),
+            "111"
+        );
+        assert_eq!(file_stem("111"), "111");
+        assert_eq!(file_stem("clip_1"), "clip_1");
+        // A segment that is not a safe file name cannot escape the directory.
+        assert_eq!(file_stem("https://example.invalid/.."), "media");
+        // A URL with no path falls back to its host, which is still a safe stem.
+        assert_eq!(file_stem("https://example.invalid/"), "example.invalid");
+        assert_eq!(file_stem("https://example.invalid/a%20b"), "media");
     }
 
     #[test]
