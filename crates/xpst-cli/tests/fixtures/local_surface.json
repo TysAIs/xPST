@@ -11,7 +11,7 @@
     "PYTHONHASHSEED": "0"
   },
   "note": "Captured by running the shipped Python CLI against scratch profiles. `environment` is the block both engines are run under (a scenario's `env` overrides it); scheduled_time values carry an explicit offset plus a timezone field so the local rendering is machine-independent, and an entry without one renders in the pinned TZ; snapshot modified_at is stripped and its epoch recorded instead.",
-  "scenario_count": 333,
+  "scenario_count": 337,
   "scenarios": [
     {
       "name": "status_empty_profile",
@@ -24678,6 +24678,50 @@
       "stdout": "{\"dry_run\": true, \"candidates\": []}\n"
     },
     {
+      "name": "backfill_dry_run_default_destination_order",
+      "argv": [
+        "backfill",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:order\": {\n      \"caption\": \"order\",\n      \"posted_to\": {}\n    }\n  },\n  \"health\": {\n    \"total_processed\": 1,\n    \"platforms\": {}\n  }\n}",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
+      "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:order\", \"missing_platforms\": [\"youtube\", \"x\"]}]}\n"
+    },
+    {
+      "name": "backfill_dry_run_selects_only_missing_destinations",
+      "argv": [
+        "backfill",
+        "--dry-run",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: true\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:partial\": {\n      \"caption\": \"partial\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y1\"\n        }\n      }\n    },\n    \"tiktok:complete\": {\n      \"caption\": \"complete\",\n      \"posted_to\": {\n        \"youtube\": {\n          \"id\": \"y2\"\n        },\n        \"x\": {\n          \"id\": \"x2\"\n        }\n      }\n    },\n    \"tiktok:empty\": {\n      \"caption\": \"empty\",\n      \"posted_to\": {\n        \"youtube\": {}\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 0,
+      "env": {
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg"
+      },
+      "executable": [
+        "bin/ffmpeg"
+      ],
+      "stdout": "{\"dry_run\": true, \"candidates\": [{\"video_id\": \"tiktok:partial\", \"missing_platforms\": [\"x\"]}, {\"video_id\": \"tiktok:empty\", \"missing_platforms\": [\"x\"]}]}\n"
+    },
+    {
       "name": "failures_retry_video_not_found",
       "argv": [
         "failures",
@@ -24739,6 +24783,58 @@
         "XPST_ALLOW_LIVE_PUBLISH": "1"
       },
       "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:333\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_LOCAL_FILE\", \"message\": \"No local file for tiktok:333 in <PROFILE>/downloads. Re-run the source cycle (`xpst run`) or post manually with `xpst post`.\", \"video_id\": \"tiktok:333\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_no_local_file_absent_directory",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:333",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "env": {
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:333\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": null, \"attempted\": false, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"NO_LOCAL_FILE\", \"message\": \"No local file for tiktok:333 in <PROFILE>/downloads. Re-run the source cycle (`xpst run`) or post manually with `xpst post`.\", \"video_id\": \"tiktok:333\", \"platform\": \"youtube\"}}\n"
+    },
+    {
+      "name": "failures_retry_resolves_a_known_target",
+      "argv": [
+        "failures",
+        "retry",
+        "tiktok:111",
+        "--platform",
+        "youtube",
+        "--json"
+      ],
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: PROFILE/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n",
+        "state.json": "{\n  \"version\": 2,\n  \"posted_videos\": {\n    \"tiktok:111\": {\n      \"caption\": \"one\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:222\": {\n      \"caption\": \"two\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"x\": {\n          \"error\": \"boom\"\n        }\n      }\n    },\n    \"tiktok:333\": {\n      \"caption\": \"three\",\n      \"posted_to\": {},\n      \"errors\": {\n        \"youtube\": {\n          \"error\": \"boom\"\n        }\n      }\n    }\n  },\n  \"health\": {\n    \"total_processed\": 3,\n    \"platforms\": {}\n  }\n}",
+        "downloads/tiktok_111.mp4": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/ffmpeg": "#!/bin/sh\necho \"ffmpeg version 9.9.9-test Copyright (c) the xPST parity fixture\"\n"
+      },
+      "compare": "stdout",
+      "exit_code": 1,
+      "env": {
+        "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+        "XPST_ALLOW_LIVE_PUBLISH": "1"
+      },
+      "executable": [
+        "bin/ffprobe",
+        "bin/ffmpeg"
+      ],
+      "stdout": "{\"ok\": false, \"operation\": \"failure_retry\", \"scope\": \"platform_upload\", \"dry_run\": false, \"video_id\": \"tiktok:111\", \"platform\": \"youtube\", \"failure\": {\"error\": \"boom\"}, \"media_path\": \"<PROFILE>/downloads/tiktok_111.mp4\", \"attempted\": true, \"posted\": false, \"post_url\": null, \"error\": {\"code\": \"RETRY_FAILED\", \"message\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"video_id\": \"tiktok:111\", \"platform\": \"youtube\"}}\n",
+      "window_clock": "1796400000000"
     },
     {
       "name": "failures_retry_attempted_no_credential",
