@@ -32,11 +32,59 @@ use crate::store::StateError;
 ///
 /// Read-only: it takes the in-process lock only (the caller is not mutating),
 /// and it never writes. A worker that posts must use [`claim_due`].
+///
+/// **The selection order is the store's own order, and it is not sorted.**
+/// `ScheduleManager._due_entries` walks `self._entries` — the array as
+/// `schedule.json` holds it — and appends every entry that passes the filter, so
+/// two due entries come back in the order they were written, not in
+/// `scheduled_time` order. That is the shipped contract and a byte fixture pins
+/// it (`schedule_run_due_selection_order`: two due entries whose store order is
+/// the reverse of their scheduled order). Sorting by `due_at` here would be a
+/// different document for the same queue, so the tie-break is *position in the
+/// store* — the only stable one, because two entries may share an instant.
+///
+/// The filter, in order:
+///
+/// 1. `status == "pending"` — the shipped schema's only due status. A
+///    `processing` entry is another worker's lease, and a `completed`/`failed`
+///    one is history;
+/// 2. `scheduled_time` parses to an instant (a corrupt stamp is skipped, never a
+///    crash);
+/// 3. that instant is **at or before** `now` — `due_at == now` IS due, because
+///    the shipped comparison is `instant <= cutoff`.
+///
+/// **A paused queue is not a paused entry.** Pausing is a queue-level marker
+/// (`schedule.paused.json`), not a per-entry status, and the shipped `get_due`
+/// is a read-only view that does not consult it — `claim_due` is what refuses
+/// while the marker exists. So [`get_due`] still LISTS the entries of a paused
+/// queue, and [`claim_due`] returns nothing for it; the CLI asks the marker
+/// first and reports `paused` before either is reached.
 #[must_use]
 pub fn get_due(dir: &Path, now: jiff::Timestamp) -> Vec<Value> {
     due_entries(&read_entries(dir), now)
         .into_iter()
         .map(with_local_view)
+        .collect()
+}
+
+/// The due selection over an already-loaded store, in store order.
+///
+/// Public so a caller that has the entries in hand (a test, or a surface that
+/// already read the file) selects with the same rule as [`get_due`] instead of
+/// re-deriving it. See [`get_due`] for the order and the boundary.
+#[must_use]
+pub fn due_entries(entries: &[Value], now: jiff::Timestamp) -> Vec<Value> {
+    entries
+        .iter()
+        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
+        .filter(|entry| {
+            entry
+                .get("scheduled_time")
+                .and_then(Value::as_str)
+                .and_then(entry_instant)
+                .is_some_and(|instant| instant <= now)
+        })
+        .cloned()
         .collect()
 }
 
@@ -324,22 +372,6 @@ fn clamp_day(day: i8, year: i16, month: i8) -> i8 {
     day.min(max)
 }
 
-/// `_due_entries(now)`: `pending` entries whose instant is at or before `now`.
-fn due_entries(entries: &[Value], now: jiff::Timestamp) -> Vec<Value> {
-    entries
-        .iter()
-        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("pending"))
-        .filter(|entry| {
-            entry
-                .get("scheduled_time")
-                .and_then(Value::as_str)
-                .and_then(entry_instant)
-                .is_some_and(|instant| instant <= now)
-        })
-        .cloned()
-        .collect()
-}
-
 /// `_entry_instant(raw)`: a stored `scheduled_time` as a UTC instant.
 ///
 /// A naive value is local wall clock (the legacy shape); an aware value keeps
@@ -441,6 +473,165 @@ mod tests {
             .unwrap();
         let entries = vec![entry("broken", "pending", "not-a-time")];
         assert!(due_entries(&entries, now).is_empty());
+    }
+
+    // ── `get_due()`'s selection contract ────────────────────────────────────
+    //
+    // The four properties the card names, each pinned against the shipped
+    // `ScheduleManager._due_entries`: store order (not sorted), paused
+    // exclusion, the `due_at == now` boundary, and the empty set.
+
+    fn ids(entries: &[Value]) -> Vec<String> {
+        entries
+            .iter()
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn due_entries_come_back_in_store_order_not_scheduled_order() {
+        // The shipped `_due_entries` appends while walking `self._entries`, so
+        // the LATER-scheduled entry comes first because it was written first.
+        // Sorting by `scheduled_time` would answer `["early", "late"]`.
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let entries = vec![
+            entry("late", "pending", "2026-12-01T11:00:00+00:00"),
+            entry("early", "pending", "2026-12-01T09:00:00+00:00"),
+            entry("same-instant-a", "pending", "2026-12-01T10:00:00+00:00"),
+            entry("same-instant-b", "pending", "2026-12-01T10:00:00+00:00"),
+        ];
+        assert_eq!(
+            ids(&due_entries(&entries, now)),
+            vec!["late", "early", "same-instant-a", "same-instant-b"],
+            "store order is the contract; a tie is broken by position, not by id"
+        );
+    }
+
+    #[test]
+    fn only_pending_entries_are_due() {
+        // `status == "pending"` is the only due status: a processing entry is
+        // another worker's lease, and a completed/failed one is history.
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let entries = vec![
+            entry("pending", "pending", "2020-01-01T00:00:00+00:00"),
+            entry("processing", "processing", "2020-01-01T00:00:00+00:00"),
+            entry("completed", "completed", "2020-01-01T00:00:00+00:00"),
+            entry("failed", "failed", "2020-01-01T00:00:00+00:00"),
+        ];
+        assert_eq!(ids(&due_entries(&entries, now)), vec!["pending"]);
+    }
+
+    #[test]
+    fn a_paused_queue_is_listed_by_get_due_but_claimed_by_nobody() {
+        // Pausing is a QUEUE marker, not an entry status. The shipped
+        // `get_due` is a read-only view and does not consult it, so the entry
+        // is still listed; `claim_due` is the gate, and it must take nothing
+        // and leave the entry `pending` (a claim that moved it to `processing`
+        // would strand it once the operator resumed).
+        let dir = scratch("paused-queue");
+        seed(
+            &dir,
+            &[entry("due", "pending", "2020-01-01T00:00:00+00:00")],
+        );
+        std::fs::write(
+            dir.join(crate::schedule::PAUSE_FILE_NAME),
+            r#"{"paused_at": "2026-01-01T00:00:00+00:00", "reason": "operator"}"#,
+        )
+        .expect("pause marker");
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+
+        assert_eq!(
+            ids(&get_due(&dir, now)),
+            vec!["due"],
+            "the read-only view still lists a paused queue's entries"
+        );
+        assert!(
+            claim_due(&dir, now).expect("claim").is_empty(),
+            "a paused queue claims nothing"
+        );
+        assert_eq!(
+            status_of(&dir, "due"),
+            "pending",
+            "the refused claim must not have moved the entry"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_entry_due_exactly_now_is_due() {
+        // The shipped comparison is `instant <= cutoff`, so the boundary is
+        // INCLUSIVE. A `<` here would delay every entry by one tick.
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let entries = vec![
+            entry(
+                "one-microsecond-late",
+                "pending",
+                "2026-12-01T12:00:00.000001+00:00",
+            ),
+            entry("exactly-now", "pending", "2026-12-01T12:00:00+00:00"),
+            entry(
+                "one-microsecond-early",
+                "pending",
+                "2026-12-01T11:59:59.999999+00:00",
+            ),
+        ];
+        assert_eq!(
+            ids(&due_entries(&entries, now)),
+            vec!["exactly-now", "one-microsecond-early"]
+        );
+    }
+
+    #[test]
+    fn an_empty_store_selects_nothing() {
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        assert!(due_entries(&[], now).is_empty());
+        // …and a store whose every entry is ineligible is the same answer.
+        let entries = vec![
+            entry("future", "pending", "2099-01-01T00:00:00+00:00"),
+            entry("done", "completed", "2020-01-01T00:00:00+00:00"),
+        ];
+        assert!(due_entries(&entries, now).is_empty());
+    }
+
+    #[test]
+    fn get_due_reads_the_store_and_appends_the_local_view() {
+        // The file-backed entry point: the same selection, plus the
+        // `scheduled_time_local` rendering the shipped `_with_local_view` adds.
+        let dir = scratch("get-due");
+        seed(
+            &dir,
+            &[
+                entry("due", "pending", "2020-01-01T00:00:00+00:00"),
+                entry("future", "pending", "2099-01-01T00:00:00+00:00"),
+                entry("paused", "paused", "2020-01-01T00:00:00+00:00"),
+            ],
+        );
+        let now = "2026-12-01T12:00:00+00:00"
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+        let due = get_due(&dir, now);
+        assert_eq!(ids(&due), vec!["due"]);
+        assert!(
+            due[0].get("scheduled_time_local").is_some(),
+            "the local view is part of the document: {due:?}"
+        );
+        // A read-only view: the store is byte-identical afterwards.
+        let before = std::fs::read_to_string(dir.join(SCHEDULE_FILE_NAME)).expect("store");
+        let _ = get_due(&dir, now);
+        let after = std::fs::read_to_string(dir.join(SCHEDULE_FILE_NAME)).expect("store");
+        assert_eq!(before, after, "get_due must not write");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
