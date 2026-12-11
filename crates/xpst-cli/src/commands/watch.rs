@@ -81,9 +81,12 @@ pub fn run(
     let env = |name: &str| std::env::var(name).ok();
 
     // A watch loop with no destination can never publish anything: refuse at
-    // startup instead of looping forever on an empty run.
-    let targets = match resolve_run_targets(&view, &config_dir, &env) {
-        Ok(targets) => targets,
+    // startup instead of looping forever on an empty run. The refusal is the
+    // shipped ROUTE refusal; the destination set is the CONNECTED set, because
+    // the shipped `check_and_post` iterates `engine._platforms` (every
+    // initialised uploader) and `_process_video` has no content refusal.
+    let (targets, connected) = match resolve_run_targets(&view, &config_dir, &env) {
+        Ok(resolved) => resolved,
         Err((_code, reason)) => {
             // The shipped `watch` calls `_refuse_unless_routed` with
             // `as_json=False`, so the refusal is the three plain lines on
@@ -234,23 +237,45 @@ pub fn run(
 
             let state = xpst_state::status::effective_state(&config_dir);
             let new_videos = SourceService::filter_new(fetched, &state, &targets);
-            // The anti-bot gate, asked once per cycle: the shipped
-            // `Scheduler._run_check` → `check_and_post` → `_process_video`
-            // reaches `upload_to_platform` with `ignore_window=False`, so
-            // outside 08:00–23:00 local every destination fails with `Outside
-            // posting hours (8am-11pm), deferred` and nothing is queued.
-            //
-            // A destination `_content_refusal` settles first (`engine.py:143`)
-            // is refused with its own sentence and never reaches the gate.
-            let unsupported = xpst_publish::candidates::unsupported_video_destinations(&targets);
-            let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
-                &env,
-                &targets,
-                &targets,
-                &[],
-                &unsupported,
-            );
             for video in &new_videos {
+                // The anti-bot gate, asked PER CANDIDATE with the destinations
+                // that are still missing: the shipped `Scheduler._run_check` →
+                // `check_and_post` → `_process_video` settles
+                // `state.is_video_posted` per destination BEFORE it builds an
+                // uploader (`engine.py:726`), so an already-live destination is
+                // an `already_posted` no-op (`published`) and never reaches the
+                // gate. Asking it with an EMPTY already-posted set stamped the
+                // gate's deferral onto a destination the shipped engine reports
+                // as `OK` — B44's defect, fixed for `run`/`xpst_run` and left
+                // here.
+                let already_posted = already_posted_for(&state, &video.video_id, &targets);
+                // **`watch` has no content refusal either.** The shipped
+                // `_process_video` hands every destination to
+                // `upload_to_platform`, which asks the gate FIRST and only then
+                // encodes — so a text-only destination gets the gate's deferral
+                // outside the window and the encoder's own
+                // `Encoding failed: Unknown platform: <p>` inside it.
+                let unsupported: Vec<String> = Vec::new();
+                let window_refusal = xpst_publish::candidates::batch_window_refusal_with(
+                    &env,
+                    &targets,
+                    &connected,
+                    &already_posted,
+                    &unsupported,
+                );
+                let window_refusal = window_refusal.map(|refusal| {
+                    if xpst_publish::window::PostingWindow::local(xpst_publish::now(&env)).is_open()
+                    {
+                        xpst_publish::candidates::with_encoding_failures(
+                            refusal,
+                            &targets,
+                            &connected,
+                            &already_posted,
+                        )
+                    } else {
+                        refusal
+                    }
+                });
                 // The loop publishes through the SAME composition root `run`
                 // uses: download the candidate, compose the request, call
                 // `publish_live_with`. A download failure is reported and the
@@ -267,9 +292,23 @@ pub fn run(
                             &video.caption,
                         )),
                     },
-                    None => xpst_publish::candidates::publish_candidate(
-                        &batch, &service, video, &targets, &downloads,
-                    ),
+                    None => {
+                        let run = xpst_publish::candidates::publish_candidate(
+                            &batch, &service, video, &targets, &downloads,
+                        );
+                        match run.outcome {
+                            Some(outcome) => xpst_publish::candidates::CandidateRun {
+                                outcome: Some(xpst_publish::candidates::with_encoding_failures(
+                                    outcome,
+                                    &targets,
+                                    &connected,
+                                    &already_posted,
+                                )),
+                                ..run
+                            },
+                            None => run,
+                        }
+                    }
                 };
                 if !quiet {
                     if let Some(error) = &run.download_error {
@@ -319,6 +358,27 @@ pub fn run(
         }
         std::thread::sleep(std::time::Duration::from_secs_f64(sleep_s.max(1.0)));
     }
+}
+
+/// The destinations the shipped `_process_video` settles BEFORE the anti-bot
+/// gate: `state.is_video_posted` per destination (`engine.py:726`), so an
+/// already-live destination is an `already_posted` no-op (`published`) and never
+/// reaches `upload_to_platform`.
+///
+/// The Rust loop passed an EMPTY set, so outside the window a live post was
+/// stamped with the gate's deferral — B44's defect, fixed for `run`/`xpst_run`
+/// and left here. The local-surface row cannot see it (the shipped `watch` runs
+/// `_check_crash_recovery` before its first cycle, and on a partially-posted
+/// record that prompt consumes the cycle), so
+/// `the_gate_is_asked_with_the_destinations_the_record_still_misses` is the
+/// guard.
+fn already_posted_for(state: &Value, video_id: &str, targets: &[String]) -> Vec<String> {
+    let missing = xpst_publish::candidates::still_missing(state, video_id, targets);
+    targets
+        .iter()
+        .filter(|platform| !missing.contains(platform))
+        .cloned()
+        .collect()
 }
 
 /// `Scheduler._needs_catch_up()`: has the machine been asleep past the window?
@@ -451,6 +511,60 @@ mod tests {
                 "sample {sample} out of band"
             );
         }
+    }
+
+    /// The gate's already-posted set is the destinations the record still
+    /// MISSES, not an empty list.
+    ///
+    /// The shipped `_process_video` settles `state.is_video_posted` per
+    /// destination BEFORE it builds an uploader (`engine.py:726`), so an
+    /// already-live destination is an `already_posted` no-op (`published`) and
+    /// never reaches the anti-bot gate. The Rust loop passed `&[]`, so outside
+    /// the window a live post was stamped with the gate's deferral — B44's
+    /// defect, fixed for `run`/`xpst_run` and left here.
+    ///
+    /// The local-surface row cannot see it: the shipped `watch` runs
+    /// `_check_crash_recovery` before its first cycle, and on a partially-posted
+    /// record that prompt consumes the cycle (the text row strips it as a named
+    /// divergence), so the row compares the banner only. This test is the guard.
+    #[test]
+    fn the_gate_is_asked_with_the_destinations_the_record_still_misses() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-watch-already-posted-{}-{}",
+            std::process::id(),
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        std::fs::write(
+            dir.join("state.json"),
+            serde_json::json!({
+                "version": 2,
+                "posted_videos": {
+                    "111": {
+                        "source_url": "",
+                        "source_platform": "",
+                        "caption": "",
+                        "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+                        "downloaded_at": "2026-12-01T00:00:00.000000",
+                        "last_attempt": "2026-12-01T00:00:00.000000",
+                        "content_hash": null,
+                        "errors": {},
+                    }
+                },
+                "content_hashes": {},
+                "health": {"total_processed": 1, "platforms": {}},
+            })
+            .to_string(),
+        )
+        .expect("seed state.json");
+        let state = xpst_state::status::effective_state(&dir);
+        let targets = vec!["youtube".to_string(), "x".to_string()];
+        assert_eq!(
+            already_posted_for(&state, "111", &targets),
+            vec!["youtube".to_string()],
+            "the gate must be told youtube is already posted"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

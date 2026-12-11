@@ -755,6 +755,26 @@ BATCH_PARTIAL_CONFIG = (
 
 BATCH_PARTIAL_CALLS = [("xpst_run", {})]
 
+#: The `batch_run_video_and_text` scenario's config: a VIDEO destination
+#: (YouTube) beside a TEXT-ONLY one (Bluesky). The shipped `check_and_post`
+#: iterates `engine._platforms` — every initialised uploader — and
+#: `_process_video` has no `_content_refusal`, so Bluesky is an ATTEMPT that
+#: fails in the encoder (`Encoding failed: Unknown platform: bluesky`). The Rust
+#: `xpst_run` served the video route as its destination set, so Bluesky was
+#: missing from the wire document entirely.
+BATCH_VIDEO_AND_TEXT_CONFIG = (
+    "version: 4\n"
+    "video:\n  download_dir: <PROFILE>/downloads\n"
+    "accounts:\n"
+    "  youtube:\n    enabled: true\n"
+    "  x:\n    enabled: false\n"
+    "  instagram:\n    enabled: false\n"
+    "  tiktok:\n    enabled: false\n    username: someone\n"
+    "  bluesky:\n    enabled: true\n"
+)
+
+BATCH_VIDEO_AND_TEXT_CALLS = [("xpst_run", {})]
+
 # The knowledge workspace the KB tools read. `_xpst_home()` is `XPST_HOME`, else
 # `~/.xpst`, and `HOME` is the scratch profile — so the workspace is
 # `<profile>/.xpst/knowledge/default`. Seeding it here is what makes `kb_areas`
@@ -1708,6 +1728,25 @@ SCENARIOS = [
         "calls": BATCH_PARTIAL_CALLS,
     },
     {
+        "name": "batch_run_video_and_text",
+        "env": {
+            "XPST_MCP_ALLOW_MUTATIONS": "1",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+            "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+            "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+            "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+            "XPST_NOW_MS": BATCH_CLOCK_MS,
+        },
+        "seed": {
+            "config.yaml": BATCH_VIDEO_AND_TEXT_CONFIG,
+            "bin/ffprobe": BATCH_FFPROBE_STUB,
+            "bin/yt-dlp": BATCH_YTDLP_STUB,
+        },
+        "executable": ["bin/ffprobe", "bin/yt-dlp"],
+        "calls": BATCH_VIDEO_AND_TEXT_CALLS,
+    },
+    {
         "name": "auth_status_x_oauth1_and_self_hosted_pds",
         "env": {},
         "dead_endpoints": True,
@@ -2022,6 +2061,16 @@ def requests_for(scenario: str) -> list[dict]:
             )
     elif scenario == "batch_run_partial":
         for index, (tool, arguments) in enumerate(BATCH_PARTIAL_CALLS, start=795):
+            steps.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments},
+                }
+            )
+    elif scenario == "batch_run_video_and_text":
+        for index, (tool, arguments) in enumerate(BATCH_VIDEO_AND_TEXT_CALLS, start=798):
             steps.append(
                 {
                     "jsonrpc": "2.0",

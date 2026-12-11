@@ -64,6 +64,27 @@ fn call_at(ctx: &ToolContext, tool: &str, args: &Value, now_ms: i64) -> Value {
     result.unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// Run `body` with `XPST_YTDLP_PATH` pointing at `path`, restoring the previous
+/// value.
+///
+/// The variable is process-wide, so the guard serialises the tests that set it.
+/// Without it two tests that each seed their own scripted `yt-dlp` raced, and
+/// the loser dialled the real TikTok (`Unable to extract secondary user ID`).
+fn with_ytdlp<T>(path: &Path, body: impl FnOnce() -> T) -> T {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_YTDLP_PATH").ok();
+    std::env::set_var("XPST_YTDLP_PATH", path);
+    let result = body();
+    match previous {
+        Some(value) => std::env::set_var("XPST_YTDLP_PATH", value),
+        None => std::env::remove_var("XPST_YTDLP_PATH"),
+    }
+    result
+}
+
 /// Run `body` with `XPST_ALLOW_LIVE_PUBLISH=1` set, restoring the previous value.
 ///
 /// The batch tools refuse a live publish unless the switch is on (a bare
@@ -1204,14 +1225,12 @@ fn run_proceeds_on_a_profile_whose_only_destination_cannot_publish_video() {
             .expect("chmod yt-dlp");
     }
 
-    let previous = std::env::var("XPST_YTDLP_PATH").ok();
-    std::env::set_var("XPST_YTDLP_PATH", &ytdlp);
-    let payload =
-        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()));
-    match previous {
-        Some(value) => std::env::set_var("XPST_YTDLP_PATH", value),
-        None => std::env::remove_var("XPST_YTDLP_PATH"),
-    }
+    // `XPST_YTDLP_PATH` is process-wide, so the guard serialises the tests that
+    // set it: two tests that each point it at their own stub raced, and the
+    // loser dialled the real TikTok.
+    let payload = with_ytdlp(&ytdlp, || {
+        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()))
+    });
 
     assert_ne!(
         payload["status"], "refused",
@@ -1245,4 +1264,73 @@ fn inside_instant() -> i64 {
         .expect("12:00 exists on 2026-12-09 in every zone this test runs in")
         .timestamp()
         .as_millisecond()
+}
+
+/// `xpst_run`'s destination set is the CONNECTED set, not the video route.
+///
+/// The shipped `check_and_post` iterates `engine._platforms` — every initialised
+/// uploader — and `_process_video` has no `_content_refusal`, so a text-only
+/// destination beside a video one is an ATTEMPT that fails in the encoder
+/// (`Encoding failed: Unknown platform: <p>`). The tool served the video route,
+/// so Bluesky was missing from the wire document entirely.
+#[test]
+fn run_attempts_a_text_only_destination_beside_a_video_one() {
+    let dir = profile("run_video_and_text");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: true\n\
+         \x20 x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n\
+         \x20 tiktok:\n    enabled: false\n    username: someone\n\
+         \x20 bluesky:\n    enabled: true\n\
+         video:\n  download_dir: PROFILE/downloads\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+    std::fs::create_dir_all(dir.join("bin")).expect("bin dir");
+    let ytdlp = dir.join("bin/yt-dlp");
+    std::fs::write(
+        &ytdlp,
+        "#!/bin/sh\n\
+         for arg in \"$@\"; do\n  if [ \"$arg\" = \"--dump-json\" ]; then LIST=1; fi\ndone\n\
+         if [ -n \"$LIST\" ]; then\n\
+         \x20 echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n\
+         \x20 exit 0\nfi\n\
+         prev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then OUT=\"$arg\"; fi\n  prev=\"$arg\"\ndone\n\
+         if [ -n \"$OUT\" ]; then\n  i=0\n  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > \"$OUT\"\n  exit 0\nfi\nexit 0\n",
+    )
+    .expect("seed yt-dlp");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ytdlp, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod yt-dlp");
+    }
+
+    // `XPST_YTDLP_PATH` is process-wide, so the guard serialises the tests that
+    // set it: two tests that each point it at their own stub raced, and the
+    // loser dialled the real TikTok.
+    let payload = with_ytdlp(&ytdlp, || {
+        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()))
+    });
+
+    let rows = payload["results"][0]["results"]
+        .as_object()
+        .unwrap_or_else(|| panic!("the row carries its destinations: {payload}"));
+    assert_eq!(
+        rows.keys().collect::<Vec<_>>(),
+        vec!["youtube", "bluesky"],
+        "the connected set, not the video route: {payload}"
+    );
+    assert_eq!(
+        rows["bluesky"]["error"],
+        json!("Encoding failed: Unknown platform: bluesky"),
+        "the encoder's own sentence for a text-only destination: {payload}"
+    );
+    assert_eq!(
+        payload["exit_code"],
+        json!(1),
+        "a failed destination is a failed run: {payload}"
+    );
 }

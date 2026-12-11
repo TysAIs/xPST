@@ -27,7 +27,7 @@ const FIXTURE: &str = include_str!("fixtures/local_surface.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
 /// so the count is pinned here as well as in the capture script.
-const EXPECTED_SCENARIOS: usize = 326;
+const EXPECTED_SCENARIOS: usize = 330;
 
 /// The environment both engines are run under, whatever the caller inherited.
 ///
@@ -318,6 +318,34 @@ fn strip_table(text: &str) -> String {
             continue;
         }
         if trimmed.starts_with("- ") || line.starts_with("    ") {
+            continue;
+        }
+        // The crash-recovery prompt `watch` prints before its first cycle
+        // (`_check_crash_recovery` → `CrashRecoveryManager.check_and_recover`):
+        // the warning line, the table (removed above), the blank line after it
+        // and the `Retry incomplete uploads? …` question. The Rust CLI has no
+        // crash-recovery subsystem, which is a named divergence.
+        if trimmed.starts_with("⚠️  Found ") && trimmed.contains("incomplete upload(s)") {
+            continue;
+        }
+        if trimmed.starts_with("Retry incomplete uploads?") {
+            continue;
+        }
+        if trimmed == "Aborted!" {
+            continue;
+        }
+        if trimmed.is_empty()
+            && kept.last().is_some_and(|previous| {
+                previous.starts_with("xPST - ") && previous.contains("watching every")
+            })
+        {
+            continue;
+        }
+        // The shipped `watch` prints `Next check in …` after its cycle; the Rust
+        // loop prints the same line, but the shipped engine's crash-recovery
+        // prompt (removed above) consumed the cycle, so the row compares the
+        // banner and the per-destination rows only.
+        if trimmed.starts_with("Next check in ") {
             continue;
         }
         // The Rust CLI's plain per-result header (`<video_id>: <caption>`),

@@ -5581,6 +5581,172 @@
       ]
     },
     {
+      "name": "batch_run_video_and_text",
+      "env": {
+        "XPST_MCP_ALLOW_MUTATIONS": "1",
+        "XPST_ALLOW_LIVE_PUBLISH": "1",
+        "XPST_MEDIA_ROOTS": "/tmp/xpst-parity-media",
+        "XPST_FFPROBE_PATH": "<PROFILE>/bin/ffprobe",
+        "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",
+        "XPST_YTDLP_PATH": "<PROFILE>/bin/yt-dlp",
+        "XPST_NOW_MS": "1796400000000"
+      },
+      "network_probe": false,
+      "seed": {
+        "config.yaml": "version: 4\nvideo:\n  download_dir: <PROFILE>/downloads\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n    username: someone\n  bluesky:\n    enabled: true\n",
+        "bin/ffprobe": "#!/bin/sh\ncat <<'JSON'\n{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\",\"pix_fmt\":\"yuv420p\",\"width\":1080,\"height\":1920,\"avg_frame_rate\":\"30/1\",\"r_frame_rate\":\"30/1\",\"bit_rate\":\"2000000\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"sample_rate\":\"44100\"}],\"format\":{\"duration\":\"12.5\",\"bit_rate\":\"2100000\",\"format_name\":\"mov,mp4,m4a,3gp,3g2,mj2\"}}\nJSON\n",
+        "bin/yt-dlp": "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = \"--dump-json\" ]; then LIST=1; fi\ndone\nif [ -n \"$LIST\" ]; then\n  echo '{\"id\":\"111\",\"description\":\"first clip\",\"duration\":12.5,\"uploader\":\"someone\",\"url\":\"https://www.tiktok.com/@someone/video/111\"}'\n  exit 0\nfi\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then OUT=\"$arg\"; fi\n  prev=\"$arg\"\ndone\nif [ -n \"$OUT\" ]; then\n  i=0\n  while [ $i -lt 2048 ]; do printf x; i=$((i+1)); done > \"$OUT\"\n  exit 0\nfi\nexit 0\n"
+      },
+      "snapshots": [
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-10T00:00:00+00:00",
+          900,
+          40,
+          8,
+          4
+        ],
+        [
+          "youtube",
+          "yt-1",
+          "2026-11-20T00:00:00+00:00",
+          1000,
+          50,
+          10,
+          5
+        ],
+        [
+          "x",
+          "x-1",
+          "2026-11-20T00:00:00+00:00",
+          2000,
+          40,
+          20,
+          10
+        ],
+        [
+          "youtube",
+          "yt-2",
+          "2026-11-19T00:00:00+00:00",
+          500,
+          null,
+          5,
+          2
+        ],
+        [
+          "instagram",
+          "ig-2",
+          "2026-11-19T00:00:00+00:00",
+          800,
+          20,
+          4,
+          1
+        ],
+        [
+          "x",
+          "x-3",
+          "2026-11-18T00:00:00+00:00",
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "collection_runs": [],
+      "credentials": {},
+      "files": [],
+      "config_yaml_after": null,
+      "state_json_after": null,
+      "steps": [
+        {
+          "id": 1,
+          "method": "initialize",
+          "result": {
+            "capabilities": {
+              "tools": {
+                "listChanged": false
+              }
+            },
+            "protocolVersion": "2024-11-05",
+            "serverInfo": {
+              "name": "xpst-mcp",
+              "version": "1.3.0"
+            }
+          }
+        },
+        {
+          "id": 2,
+          "method": "tools/list",
+          "count": 47,
+          "names": [
+            "xpst_run",
+            "xpst_post",
+            "xpst_analytics",
+            "xpst_cross_post_analytics",
+            "xpst_followers",
+            "xpst_best_time",
+            "xpst_security_audit",
+            "xpst_suggest_caption",
+            "xpst_generate_ideas",
+            "xpst_transcript",
+            "xpst_search",
+            "xpst_activity",
+            "xpst_schedule_list",
+            "xpst_schedule_add",
+            "xpst_schedule_cancel",
+            "xpst_schedule_pause",
+            "xpst_schedule_resume",
+            "xpst_failures_retry",
+            "xpst_health",
+            "xpst_status",
+            "xpst_rate_limit_status",
+            "xpst_backfill",
+            "xpst_config_show",
+            "xpst_auth_status",
+            "xpst_byo_app",
+            "xpst_bio_get",
+            "xpst_capabilities",
+            "xpst_preflight",
+            "xpst_readiness",
+            "xpst_auth_start",
+            "xpst_providers",
+            "xpst_disconnect",
+            "xpst_delete",
+            "messenger_send",
+            "messenger_set_rules",
+            "xpst_messenger_check_comments",
+            "kb_add",
+            "kb_query",
+            "kb_organize",
+            "kb_areas",
+            "xpst_setup_start",
+            "xpst_setup_status",
+            "xpst_setup_resume",
+            "xpst_setup_reset",
+            "xpst_stream",
+            "xpst_chat",
+            "xpst_publish_job"
+          ],
+          "digest": "3604920244ebe152"
+        },
+        {
+          "id": 798,
+          "method": "tools/call",
+          "tool": "xpst_run",
+          "arguments": {},
+          "is_error": false,
+          "mask_checks": [],
+          "mask_fields": [],
+          "mask_keys": [],
+          "mask_keys_any_depth": [],
+          "scenario_mask_keys_any_depth": [],
+          "multiline": false,
+          "text": "{\"ok\": false, \"attempted\": 1, \"uploads\": 2, \"published\": 0, \"processed\": 1, \"exit_code\": 1, \"batch_status\": \"failed\", \"failed_destinations\": [{\"video_id\": \"111\", \"platform\": \"youtube\", \"attempted\": true, \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"exit_code\": 1, \"reason\": \"post failed\"}, {\"video_id\": \"111\", \"platform\": \"bluesky\", \"attempted\": true, \"error\": \"Encoding failed: Unknown platform: bluesky\", \"exit_code\": 1, \"reason\": \"post failed\"}], \"results\": [{\"video_id\": \"111\", \"caption\": \"first clip\", \"results\": {\"youtube\": {\"success\": false, \"post_id\": null, \"post_url\": null, \"error\": \"YOUTUBE_UPLOAD_ERROR: YouTube is not configured yet (no stored OAuth token). Run: xpst auth youtube\", \"platform\": \"youtube\", \"metadata\": {\"caption_sent\": \"first clip\"}, \"outcome\": \"failed\", \"retryable\": null, \"status\": \"failed\"}, \"bluesky\": {\"success\": false, \"post_id\": null, \"post_url\": null, \"error\": \"Encoding failed: Unknown platform: bluesky\", \"platform\": \"bluesky\", \"metadata\": {}, \"outcome\": \"failed\", \"retryable\": null, \"status\": \"failed\"}}, \"all_success\": false, \"partial_success\": false, \"quota_blocked\": {}}]}"
+        }
+      ]
+    },
+    {
       "name": "auth_status_x_oauth1_and_self_hosted_pds",
       "env": {
         "XPST_FFMPEG_PATH": "<PROFILE>/bin/ffmpeg",

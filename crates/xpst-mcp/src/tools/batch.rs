@@ -112,17 +112,16 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
             .unwrap_or_default(),
         });
     }
-    // The run's targets are the connected accounts that accept video — the
-    // shipped `check_and_post` iterates `engine._platforms` (every initialised
-    // uploader), and `filter_new` asks whether a video is new for ANY of them.
-    // A Bluesky-only profile therefore runs with `targets = ["bluesky"]` and
-    // reports the content refusal per destination.
-    let resolution = xpst_core::preflight::resolve_targets(&connected, None, false, Some("video"));
-    let targets = if resolution.targets.is_empty() {
-        connected.clone()
-    } else {
-        resolution.targets
-    };
+    // The run's targets are the CONNECTED set — the shipped `check_and_post`
+    // iterates `engine._platforms` (every initialised uploader), and
+    // `_process_video` has no `_content_refusal`, so a text-only destination
+    // beside a video one is an ATTEMPT that fails in the encoder
+    // (`Encoding failed: Unknown platform: <p>`). Serving the video route
+    // dropped that destination from the wire document entirely, and made
+    // `filter_new` call a video that is live on YouTube and still missing on
+    // Bluesky "fully posted" — `nothing_to_do` where the shipped handler reports
+    // a partial failure.
+    let targets = connected.clone();
 
     let service = SourceService::new(view.clone(), &config_dir);
     let actual_max = if catch_up { 20 } else { max_posts };
