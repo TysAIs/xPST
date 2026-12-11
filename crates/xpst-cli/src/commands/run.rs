@@ -248,18 +248,37 @@ pub fn run(
     };
     let mut results: Vec<Value> = Vec::new();
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
-    // The anti-bot gate, asked once per cycle: the shipped `_process_video`
-    // reaches `upload_to_platform` with `ignore_window=False`, so outside
-    // 08:00–23:00 local every destination of every candidate fails with
-    // `Outside posting hours (8am-11pm), deferred` and NOTHING is queued. The
-    // Rust engine used to defer (queue a schedule entry) here, which is the
-    // manual surfaces' behaviour, not the batch one.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The connected set: the destinations that actually have an uploader. The
+    // shipped `_process_video` asks `state.is_video_posted` per destination
+    // BEFORE it builds an uploader (`engine.py:726`), so a destination that
+    // already carries the post is an `already_posted` no-op and never reaches
+    // `upload_to_platform` — and therefore never reaches the anti-bot gate. The
+    // gate is asked per candidate with the destinations that are STILL missing,
+    // which is the shipped order; asking it once with the whole requested set
+    // stamped a gate failure onto a destination that was already live.
+    let connected = xpst_core::preflight::connected_destinations(&host);
+    let state_for_gate = xpst_state::status::effective_state(&config_dir);
     for video in &new_videos {
         // The download is the source's own step: a yt-dlp listing carries no
         // media path, so publishing the item URL would fail every destination
         // with `REMOTE_MEDIA_UNSUPPORTED`. A download that fails is a
         // per-candidate failure, reported and counted — never a silent skip.
+        let missing =
+            xpst_publish::candidates::still_missing(&state_for_gate, &video.video_id, &targets);
+        // The destinations the shipped `_process_video` settles BEFORE the gate
+        // (`state.is_video_posted`, `engine.py:726`): an already-live destination
+        // is an `already_posted` no-op and never reaches `upload_to_platform`.
+        let already_posted: Vec<String> = targets
+            .iter()
+            .filter(|platform| !missing.contains(platform))
+            .cloned()
+            .collect();
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+        );
         let run = match &window_refusal {
             Some(refusal) => xpst_publish::candidates::CandidateRun {
                 video_id: video.video_id.clone(),

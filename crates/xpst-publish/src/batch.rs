@@ -394,6 +394,19 @@ pub fn result_from_live(video_id: &str, outcome: &LiveOutcome) -> BatchResult {
                 destination,
                 xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(_)
             );
+            // `attempted()` also drops a row whose `metadata.state` is
+            // `skipped_unconnected` (R3: the account is not connected, nothing
+            // was attempted there, and it is not a failure). The CLI entry does
+            // not carry `metadata`, so the outcome's own plan verdict is asked —
+            // without it a batch whose only row was a requested-but-unconnected
+            // destination counted as an attempt and exited 1 where Python
+            // exited 0.
+            row.skipped_unconnected = matches!(
+                destination,
+                xpst_pipeline::outcome::DestinationOutcome::Refused(refused)
+                    if refused.plan_state
+                        == Some(xpst_core::plan::DestinationState::SkippedUnconnected)
+            );
             rows.push(row);
         }
     }
@@ -637,6 +650,136 @@ mod tests {
         assert_eq!(by_id["none"], &vec!["youtube".to_string(), "x".to_string()]);
         // The fully posted record is not a candidate at all.
         assert!(!by_id.contains_key("full"));
+    }
+
+    /// The gate's rows are built from the REQUESTED set, and a destination that
+    /// is already live or not connected is never stamped with the gate's
+    /// sentence.
+    ///
+    /// The shipped `_process_video` walks its destinations in order and settles
+    /// `state.is_video_posted` (`engine.py:726`) and the missing uploader
+    /// (`engine.py:832-836`) BEFORE `upload_to_platform` asks the anti-bot gate.
+    /// Asking the gate with the whole requested set reported an already-live
+    /// destination FAILED and dropped an unconnected one entirely.
+    #[test]
+    fn the_gate_settles_already_posted_and_unconnected_destinations_first() {
+        // 02:00 in the PROCESS's own zone, so the window is closed whatever zone
+        // the runner is in (a hardcoded epoch is a zone-dependent test).
+        let outside = jiff::civil::date(2026, 12, 9)
+            .at(2, 0, 0, 0)
+            .to_zoned_datetime(crate::window::local_zone())
+            .expect("02:00 exists on 2026-12-09 in every zone this test runs in")
+            .timestamp()
+            .as_millisecond()
+            .to_string();
+        let env = move |name: &str| (name == "XPST_NOW_MS").then(|| outside.clone());
+        let targets = vec![
+            "youtube".to_string(),
+            "x".to_string(),
+            "threads".to_string(),
+        ];
+        let connected = vec!["youtube".to_string(), "x".to_string()];
+        let already_posted = vec!["youtube".to_string()];
+        let refusal = crate::candidates::batch_window_refusal_for(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+        )
+        .expect("the window is closed at 02:00 local");
+        let LiveOutcome::Published { report, states, .. } = &refusal else {
+            panic!("a gate refusal is a Published outcome with failed rows");
+        };
+        let words: Vec<(&str, &str)> = states
+            .iter()
+            .map(|state| {
+                (
+                    state["platform"].as_str().unwrap_or(""),
+                    state["state"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                ("youtube", "posted"),
+                ("x", "failed"),
+                ("threads", "skipped_unconnected"),
+            ],
+            "the gate must not stamp an already-live or unconnected destination"
+        );
+        // The already-posted row is an `already_posted` no-op, not an attempt.
+        let youtube = report
+            .entries()
+            .iter()
+            .find(|entry| entry.platform == "youtube")
+            .expect("youtube has a row");
+        assert!(!youtube.attempted_this_run);
+        assert!(matches!(
+            youtube.outcome,
+            Some(xpst_pipeline::outcome::DestinationOutcome::SkippedDuplicate(_))
+        ));
+        // The unconnected row carries the shipped `skipped_unconnected_result`
+        // sentence, not the gate's.
+        let threads = report
+            .entries()
+            .iter()
+            .find(|entry| entry.platform == "threads")
+            .expect("threads has a row");
+        assert!(!threads.attempted_this_run);
+        let Some(xpst_pipeline::outcome::DestinationOutcome::Refused(refused)) = &threads.outcome
+        else {
+            panic!("an unconnected destination is a plan refusal");
+        };
+        assert_eq!(
+            refused.detail,
+            "SKIPPED_UNCONNECTED: threads is not connected, so nothing was published there. \
+             Connect it with `xpst connect threads`."
+        );
+        assert_eq!(
+            refused.plan_state,
+            Some(xpst_core::plan::DestinationState::SkippedUnconnected)
+        );
+    }
+
+    /// A batch row for a requested-but-unconnected destination is a SKIP, not an
+    /// attempt: the batch verdict reads it as `skipped` and exits 0.
+    ///
+    /// `attempted()` drops a row whose `metadata.state` is `skipped_unconnected`
+    /// (R3). `Row::from_entry` never set the flag, so the `skipped` branch of
+    /// `batch_outcome` was unreachable in production and a batch whose only row
+    /// was an unconnected destination exited 1 where Python exited 0.
+    #[test]
+    fn an_unconnected_row_is_a_skip_not_an_attempt() {
+        let outcome = LiveOutcome::Published {
+            composition: Box::new(crate::compose::Composition::window_refusal(&[
+                "threads".to_string()
+            ])),
+            report: Box::new(xpst_pipeline::pipeline::PlanReport::from_entries(
+                "plan",
+                vec![xpst_pipeline::pipeline::DestinationReport::from_outcome(
+                    "threads",
+                    crate::candidates::skipped_unconnected_outcome("threads"),
+                )],
+            )),
+            states: Vec::new(),
+            status: "skipped".to_owned(),
+            video_id: "v".to_owned(),
+            caption: String::new(),
+            captions: std::collections::BTreeMap::new(),
+            rate_limits: Vec::new(),
+            cooldown_write_error: None,
+            now_ms: 0,
+        };
+        let result = result_from_live("v", &outcome);
+        assert_eq!(result.rows.len(), 1);
+        assert!(result.rows[0].skipped_unconnected);
+        assert!(result.attempts().is_empty());
+        assert_eq!(post_exit_code(&result, None), EXIT_SUCCESS);
+        let verdict = batch_outcome(std::slice::from_ref(&result));
+        assert_eq!(verdict["status"], "skipped");
+        assert_eq!(verdict["exit_code"], EXIT_SUCCESS);
+        assert_eq!(verdict["skipped_unconnected"], 1);
     }
 }
 

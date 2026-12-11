@@ -143,11 +143,12 @@ pub fn run(
 
     let mut results: Vec<Value> = Vec::new();
     let mut outcomes: Vec<LiveOutcome> = Vec::new();
-    // The anti-bot gate, asked once: the shipped `engine.backfill` →
-    // `post_manual` reaches `upload_to_platform` with `ignore_window=False`, so
-    // outside 08:00–23:00 local every destination fails with `Outside posting
-    // hours (8am-11pm), deferred` and nothing is queued.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The connected set: the destinations that actually have an uploader. The
+    // shipped `engine.backfill` → `post_manual(missing_platforms)` records a row
+    // per REQUESTED platform and asks whether an uploader exists, so a
+    // requested-but-unconnected destination is `skipped_unconnected_result` — a
+    // neutral skip, never a gate failure and never a silent drop.
+    let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
@@ -165,6 +166,17 @@ pub fn run(
             }
             continue;
         }
+        // The anti-bot gate, asked PER CANDIDATE with that candidate's own
+        // `missing` set — the shipped `engine.backfill` → `post_manual(
+        // missing_platforms)` shape (`engine.py:1370-1371`). Asking it once with
+        // the REQUESTED target set stamped a gate failure onto a destination the
+        // record was already posted to, where the shipped engine skips it.
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+            &env,
+            &candidate.missing,
+            &connected,
+            &[],
+        );
         if let Some(refusal) = &window_refusal {
             // The shipped `engine.backfill` appends `post_manual`'s own
             // `CrossPostResult`, whose `video_id` is the FILE-derived key

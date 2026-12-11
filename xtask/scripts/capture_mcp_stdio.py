@@ -1681,6 +1681,35 @@ def scrub_profile(text: str, profile: Path) -> str:
     return text
 
 
+def mask_state_clock_keys(text: str) -> str:
+    """Replace the three WALL-CLOCK keys in a recorded `state.json` with `<CLOCK>`.
+
+    `health.last_check` is `datetime.now()` in the shipped engine, so a capture
+    that recorded it would never re-capture byte-identically. The Rust replay
+    (`crates/xpst-cli/tests/mcp_stdio.rs::mask_keys`) masks the same three keys
+    before it compares, so masking here keeps the fixture reproducible without
+    weakening the assertion — every other byte of the document is still compared.
+    """
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in ("last_check", "last_wake_check", "last_error_at") and item is not None:
+                    value[key] = "<CLOCK>"
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(payload)
+    return json.dumps(payload)
+
+
 def fnv1a64(text: str) -> str:
     value = 0xCBF29CE484222325
     for byte in text.encode("utf-8"):
@@ -2221,6 +2250,12 @@ def run_scenario(python: str, scenario: dict) -> dict:
     state_path = profile / "state.json"
     if scenario.get("record_state") and state_path.is_file():
         state_after = scrub_profile(state_path.read_text(encoding="utf-8"), profile)
+        # The three clock keys are WALL-CLOCK stamps (`health.last_check` is
+        # `datetime.now()`), so a capture that recorded them would never
+        # re-capture byte-identically. The Rust replay masks the same three
+        # before it compares, so masking here keeps the fixture reproducible
+        # without weakening the assertion.
+        state_after = mask_state_clock_keys(state_after)
 
     recorded_env = dict(scenario["env"])
     recorded_env["XPST_FFMPEG_PATH"] = "<PROFILE>/bin/ffmpeg"

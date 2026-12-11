@@ -27,6 +27,22 @@ fn call(ctx: &ToolContext, tool: &str, args: Value) -> Value {
         .unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// An instant that is 02:00 in the PROCESS's own zone, so the posting window is
+/// closed whatever zone the runner is in.
+///
+/// A hardcoded epoch is a zone-dependent test: `1_796_808_000_000` is 02:20 in
+/// `America/Denver` (closed) but 09:20 in `UTC` (OPEN), which is how the
+/// per-candidate gate test went red on a UTC CI runner while passing locally.
+fn outside_instant() -> i64 {
+    let zone = xpst_publish::window::local_zone();
+    jiff::civil::date(2026, 12, 9)
+        .at(2, 0, 0, 0)
+        .to_zoned_datetime(zone)
+        .expect("02:00 exists on 2026-12-09 in every zone this test runs in")
+        .timestamp()
+        .as_millisecond()
+}
+
 /// [`call`] with the clock pinned through `XPST_NOW_MS`.
 ///
 /// The live path reads the clock from the environment (the posting window, the
@@ -1109,7 +1125,10 @@ fn backfill_asks_the_gate_with_each_candidates_own_missing_set() {
     std::fs::create_dir_all(dir.join("downloads")).expect("downloads dir");
     std::fs::write(dir.join("downloads/half.mp4"), vec![0u8; 64]).expect("seed media");
 
-    // 02:00 local in a fixed zone: outside 08:00-23:00, so the gate answers.
+    // 02:00 in the PROCESS's own zone: outside 08:00-23:00 whatever zone the
+    // runner is in. A hardcoded epoch is a zone-dependent test — `1_796_808_000_000`
+    // is 02:20 in `America/Denver` (closed) but 09:20 in `UTC` (OPEN), which is
+    // how this test went red on a UTC CI runner while passing locally.
     // The live-publish guard is a per-process switch, so it is set for the
     // duration of the call and restored afterwards.
     let payload = with_live_publish_allowed(|| {
@@ -1117,7 +1136,7 @@ fn backfill_asks_the_gate_with_each_candidates_own_missing_set() {
             &ctx(&dir),
             "xpst_backfill",
             &json!({"platforms": ["youtube", "x"]}),
-            1_796_808_000_000,
+            outside_instant(),
         )
     });
     let results = payload["results"]

@@ -485,8 +485,15 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
     // The window's precondition is the shipped engine's `posting_targets`: a
     // destination the plan decided against is never queued, because a queue entry
     // for a destination that cannot take the content can only fail when it fires.
+    //
+    // A BATCH surface is the exception, and it is the shipped one: `post_manual`
+    // records a row per REQUESTED platform and asks whether an uploader exists
+    // (`engine.py:832-836`), so a request whose every destination is unconnected
+    // still produces a `CrossPostResult` with `skipped_unconnected_result` rows —
+    // a document, not a `-plan` placeholder. The manual surfaces keep the plan
+    // document (`post` reports the plan it evaluated).
     let posting_targets = composition.route_plan.posting_destinations();
-    if posting_targets.is_empty() {
+    if posting_targets.is_empty() && context.defer_outside_window {
         let states = plan_states(&composition);
         let status = outcome_state(&states);
         return LiveOutcome::NothingToPublish {
@@ -908,6 +915,14 @@ pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest)
         Ok(report) => report,
         Err(error) => return publish_error(error),
     };
+    // `merge_plan_destinations`: every destination the plan decided against is
+    // reported with its canonical state, so a requested-but-unconnected
+    // destination is a row (R3) rather than a silent drop. The shipped
+    // `post_manual` reaches the same document from the other side — it records a
+    // row per requested platform and asks whether an uploader exists — and the
+    // batch commands serve `_result_to_dict` over that result.
+    let mut report = report;
+    crate::candidates::merge_plan_destinations(&mut report, &composition);
 
     let states = destination_states(&report, &composition, &gate, context.now_ms);
     let status = outcome_state(&states);

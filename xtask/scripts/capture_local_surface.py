@@ -254,6 +254,55 @@ BACKFILL_STATE = json.dumps(
     indent=2,
 )
 
+#: `backfill`/`run` OUTSIDE the posting window with a PARTIALLY posted record:
+#: `111` is already live on YouTube and still missing X. The shipped
+#: `engine.backfill` → `post_manual(missing_platforms)` asks the anti-bot gate
+#: per candidate with the record's OWN missing set, and `_process_video` settles
+#: `state.is_video_posted` BEFORE the gate — so YouTube is `published` (an
+#: `already_posted` no-op) and only X carries the gate's sentence. The Rust
+#: engine asked the gate once with the REQUESTED set, which reported YouTube
+#: FAILED for a post that was already live.
+RUN_PARTIAL_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "111": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "",
+            "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
+#: `backfill --platforms youtube,threads` where threads is NOT connected: the
+#: shipped `post_manual` records a row per REQUESTED platform and asks whether an
+#: uploader exists, so threads is `skipped_unconnected_result` (R3: a row, not a
+#: silent drop) and the batch exits 0. The Rust engine dropped the row entirely
+#: and exited 1.
+BACKFILL_UNCONNECTED_STATE = {
+    "version": 2,
+    "posted_videos": {
+        "111": {
+            "source_url": "",
+            "source_platform": "",
+            "caption": "",
+            "posted_to": {"youtube": {"id": "yt-1", "url": "https://youtu.be/yt-1"}},
+            "downloaded_at": "2026-12-01T00:00:00.000000",
+            "last_attempt": "2026-12-01T00:00:00.000000",
+            "content_hash": None,
+            "errors": {},
+        }
+    },
+    "content_hashes": {},
+    "health": {"total_processed": 1, "platforms": {}},
+}
+
 #: `get_due()`'s selection: a future entry, a completed one, an unparseable
 #: stamp, and two due entries whose store order is the REVERSE of their
 #: scheduled order. The two due ones must come back in store order.
@@ -6161,6 +6210,65 @@ SCENARIOS = [
         "compare": "stdout",
     },
     {
+        # The same gate on `backfill`, with a PARTIALLY posted record: `111` is
+        # already live on YouTube and still missing X. The shipped
+        # `engine.backfill` → `post_manual(missing_platforms)` asks the gate per
+        # candidate with the record's OWN missing set (`engine.py:1370-1371`), so
+        # YouTube is an `already_posted` no-op (`published`) and only X carries
+        # the gate's sentence. The Rust engine asked the gate ONCE with the
+        # REQUESTED set, which reported YouTube FAILED for a post that was
+        # already live — a whole-document divergence no row could see, because
+        # every batch row seeded an EMPTY `posted_videos`.
+        "name": "backfill_outside_the_window_asks_each_candidates_own_missing_set",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube,x"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_PARTIAL_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
+        # A requested-but-unconnected destination is a ROW, not a silent drop
+        # (R3). The shipped `post_manual` records a row per requested platform
+        # and asks whether an uploader exists (`engine.py:832-836`), so threads
+        # is `skipped_unconnected_result` and the batch exits 0. The Rust engine
+        # built rows only for the destinations the plan produced, so threads
+        # vanished from the document and the batch exited 1.
+        "name": "backfill_reports_a_requested_but_unconnected_destination",
+        "batch_clock": True,
+        "allow_nonzero": True,
+        "argv": ["backfill", "--json", "--platforms", "youtube,threads"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "downloads/111.mp4": "x" * 64,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": BACKFILL_UNCONNECTED_STATE},
+        "executable": ["bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
+        "compare": "stdout",
+    },
+    {
         # The same gate on `failures retry`: the shipped
         # `execute_failure_retry` → `post_manual` reaches `upload_to_platform`
         # with `ignore_window=False`, so the retry reports `attempted: true`,
@@ -6258,6 +6366,40 @@ SCENARIOS = [
         "network_probe": True,
         "mask": ["network.detail"],
         "files_absent": ["schedule.json"],
+        "compare": "stdout",
+    },
+    {
+        # `run` OUTSIDE the window with a PARTIALLY posted record: `111` is
+        # already live on YouTube and still missing X. The shipped
+        # `_process_video` asks `state.is_video_posted` per destination BEFORE it
+        # builds an uploader (`engine.py:726`), so YouTube is an `already_posted`
+        # no-op (`published`) and only X reaches the anti-bot gate. The Rust
+        # engine asked the gate once with the whole requested set, which reported
+        # YouTube FAILED for a post that was already live — invisible to
+        # `run_already_posted_destination_is_a_noop`, which pins the clock INSIDE
+        # the window (where both engines agree).
+        "name": "run_outside_the_window_settles_an_already_posted_destination",
+        "window_clock": True,
+        "allow_nonzero": True,
+        "argv": ["run", "--json"],
+        "seed": {
+            "config.yaml": RUN_TWO_DESTINATIONS_SOURCE_CONFIG,
+            "bin/yt-dlp": YTDLP_ONE_ENTRY,
+            "bin/ffprobe": FFPROBE_STUB,
+            "bin/ffmpeg": FFMPEG_STUB,
+        },
+        "seed_json": {"state.json": RUN_PARTIAL_STATE},
+        "executable": ["bin/yt-dlp", "bin/ffprobe", "bin/ffmpeg"],
+        "env": {
+            "XPST_YTDLP_PATH": "PROFILE/bin/yt-dlp",
+            "XPST_FFPROBE_PATH": "PROFILE/bin/ffprobe",
+            "XPST_FFMPEG_PATH": "PROFILE/bin/ffmpeg",
+            "XPST_ALLOW_LIVE_PUBLISH": "1",
+        },
+        "network_probe": True,
+        "mask": ["network.detail"],
+        "files_absent": ["schedule.json"],
+        "mask_file_keys": ["last_check", "last_wake_check", "last_error_at"],
         "compare": "stdout",
     },
     {

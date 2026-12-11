@@ -145,15 +145,32 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
     };
-    // The anti-bot gate, asked once: the shipped `check_and_post` →
-    // `_process_video` reaches `upload_to_platform` with `ignore_window=False`,
-    // so outside 08:00–23:00 local every destination fails with `Outside
-    // posting hours (8am-11pm), deferred` and nothing is queued.
-    let window_refusal = xpst_publish::candidates::batch_window_refusal(&env, &targets);
+    // The anti-bot gate, asked PER CANDIDATE with the destinations that are
+    // still missing. The shipped `_process_video` asks `state.is_video_posted`
+    // per destination BEFORE it builds an uploader (`engine.py:726`), so a
+    // destination that already carries the post is an `already_posted` no-op and
+    // never reaches `upload_to_platform` — and therefore never reaches the gate.
+    // Asking it once with the whole requested set stamped a gate failure onto a
+    // destination that was already live.
     for video in &new_videos {
         // The download is the source's own step (a yt-dlp listing carries no
         // media path); a download that fails is a per-candidate failure, so the
         // tool reports it instead of publishing the item URL.
+        let missing = xpst_publish::candidates::still_missing(&state, &video.video_id, &targets);
+        // The destinations the shipped `_process_video` settles BEFORE the gate
+        // (`state.is_video_posted`, `engine.py:726`): an already-live destination
+        // is an `already_posted` no-op and never reaches `upload_to_platform`.
+        let already_posted: Vec<String> = targets
+            .iter()
+            .filter(|platform| !missing.contains(platform))
+            .cloned()
+            .collect();
+        let window_refusal = xpst_publish::candidates::batch_window_refusal_for(
+            &env,
+            &targets,
+            &connected,
+            &already_posted,
+        );
         batch_runs.push(match &window_refusal {
             Some(refusal) => {
                 // The shipped `check_and_post` → `_process_video` → the engine's
@@ -362,15 +379,21 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     // set — the shipped `engine.backfill` → `post_manual(missing_platforms)`
     // shape. Asking it once with the REQUESTED target set stamped a gate failure
     // onto a candidate that was already posted to every requested destination,
-    // where the shipped engine skips it (`engine.py:1370-1371`).
+    // where the shipped engine skips it (`engine.py:1370-1371`). A
+    // requested-but-unconnected destination is `skipped_unconnected_result`
+    // (R3), never a gate failure.
+    let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
         let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
         if !video_path.exists() {
             continue;
         }
-        if let Some(refusal) =
-            xpst_publish::candidates::batch_window_refusal(&env, &candidate.missing)
-        {
+        if let Some(refusal) = xpst_publish::candidates::batch_window_refusal_for(
+            &env,
+            &candidate.missing,
+            &connected,
+            &[],
+        ) {
             // `post_manual` ends with `self.state.save()`, so a candidate the
             // gate refused still materialises `state.json` with the facts it
             // already had (and a legacy `health` section gains `sources` at the
