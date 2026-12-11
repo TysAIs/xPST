@@ -4919,7 +4919,7 @@
       "credentials": {},
       "files": [],
       "config_yaml_after": null,
-      "state_json_after": "{\"version\": 2, \"posted_videos\": {\"ttclip\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"tt\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null}, \"ttfail\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"failed once\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null, \"errors\": {\"youtube\": {\"error\": \"boom\"}}}}, \"health\": {\"total_processed\": 2, \"last_check\": \"2026-12-11T02:25:34.657546\", \"last_wake_check\": null, \"platforms\": {}, \"sources\": {}}, \"content_hashes\": {}}",
+      "state_json_after": "{\"version\": 2, \"posted_videos\": {\"ttclip\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"tt\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null}, \"ttfail\": {\"source_url\": \"\", \"source_platform\": \"tiktok\", \"caption\": \"failed once\", \"posted_to\": {}, \"downloaded_at\": \"2026-12-01T00:00:00.000000\", \"last_attempt\": \"2026-12-01T00:00:00.000000\", \"content_hash\": null, \"errors\": {\"youtube\": {\"error\": \"boom\"}}}}, \"health\": {\"total_processed\": 2, \"last_check\": \"<CLOCK>\", \"last_wake_check\": null, \"platforms\": {}, \"sources\": {}}, \"content_hashes\": {}}",
       "steps": [
         {
           "id": 1,

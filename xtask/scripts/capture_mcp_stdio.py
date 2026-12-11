@@ -2220,7 +2220,17 @@ def run_scenario(python: str, scenario: dict) -> dict:
     state_after = None
     state_path = profile / "state.json"
     if scenario.get("record_state") and state_path.is_file():
+        # The batch tools stamp `health.last_check` from the WALL CLOCK, so the
+        # document is not reproducible byte for byte across two captures. The
+        # stamp is masked here (the same three keys the Rust replay masks) and
+        # the rest of the document — the records, the `health` key order, the
+        # `content_hashes` the load-time `_ensure_state_keys` appends — is
+        # compared exactly.
         state_after = scrub_profile(state_path.read_text(encoding="utf-8"), profile)
+        for key in ("last_check", "last_wake_check", "last_error_at"):
+            state_after = re.sub(
+                rf'("{key}": )"[^"]*"', rf'\1"<CLOCK>"', state_after
+            )
 
     recorded_env = dict(scenario["env"])
     recorded_env["XPST_FFMPEG_PATH"] = "<PROFILE>/bin/ffmpeg"
