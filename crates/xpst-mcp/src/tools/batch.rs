@@ -131,11 +131,14 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         // reports it rather than claiming there was nothing to post. (The
         // shipped `fetch_new_videos` swallows the exception and returns `[]`,
         // which is why a dead source used to look like an empty cycle — issue
-        // #296. This is the recorded divergence.)
+        // #296. This is the recorded divergence.) The failure is STRUCTURED
+        // (`SOURCE_FAILED` + the source + the reason) so an agent can tell it
+        // from an empty cycle and branch on it.
         FetchOutcome::Failed { error, .. } => {
-            return Err(ToolError::Handler {
-                message: format!("{source} source failed: {error}"),
-            })
+            return Err(ToolError::SourceFailed {
+                source_name: source.clone(),
+                error,
+            });
         }
         // An UNCONFIGURED source is not a failure — the shipped engine logs it
         // and returns an empty list, so the run reports `nothing_to_do`.
@@ -163,6 +166,10 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
     let downloads = download_dir(&view, &env);
     let owner = format!("xpst-mcp:{}", std::process::id());
+    // The adapter factory `xpst_post` builds — the live one unless a caller
+    // injected a scripted transport. Every candidate publishes through it, so
+    // there is no second publish path.
+    let adapters = ctx.adapters();
     let batch = xpst_publish::candidates::BatchContext {
         runtime: None,
         view: &view,
@@ -171,6 +178,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         host: &host,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
+        adapters: Some(&adapters),
     };
     // The anti-bot gate, asked PER CANDIDATE with the destinations that are
     // still missing. The shipped `_process_video` asks `state.is_video_posted`
@@ -418,7 +426,11 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
 
     let targets: Vec<String> = match &platforms {
         Some(names) if !names.is_empty() => names.clone(),
-        _ => xpst_core::preflight::connected_destinations(&host),
+        // The engine's own insertion order (`list(engine._platforms.keys())`),
+        // shared with the CLI — NOT `PUBLISH_DESTINATIONS`' order.
+        _ => xpst_publish::batch::batch_destinations(|platform| {
+            xpst_core::preflight::PreflightHost::enabled(&host, platform)
+        }),
     };
 
     if dry_run {
@@ -442,6 +454,8 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
 
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
     let owner = format!("xpst-mcp:{}", std::process::id());
+    // The same factory `xpst_post` builds (see `run`).
+    let adapters = ctx.adapters();
     let batch = xpst_publish::candidates::BatchContext {
         runtime: None,
         view: &view,
@@ -450,6 +464,7 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
         host: &host,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::MCP,
+        adapters: Some(&adapters),
     };
     // The anti-bot gate, asked PER CANDIDATE with that candidate's own `missing`
     // set — the shipped `engine.backfill` → `post_manual(missing_platforms)`
@@ -460,10 +475,16 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
     // (R3), never a gate failure.
     let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
-        let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
-        if !video_path.exists() {
-            continue;
-        }
+        // The shipped `engine.backfill` file rule, shared with the CLI
+        // (`xpst_publish::batch::resolve_backfill_target`): `<download_dir>/
+        // <video_id>.mp4`, one extension, no search. A record whose file is gone
+        // is a typed per-target failure the shipped engine warns about and
+        // skips — never a guessed path.
+        let video_path =
+            match xpst_publish::batch::resolve_backfill_target(&downloads, &candidate.video_id) {
+                Ok(path) => path,
+                Err(_) => continue,
+            };
         if let Some(refusal) = xpst_publish::candidates::batch_window_refusal_with(
             &env,
             &candidate.missing,
@@ -667,7 +688,7 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
             materialise_state(&config_dir);
             refusal
         }
-        None => publish(&view, &config_dir, &env, &host, &request),
+        None => publish(ctx, &view, &config_dir, &env, &host, &request),
     };
     let document = xpst_publish::report::live_mcp(&outcome);
     let row = document
@@ -705,7 +726,13 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
 }
 
 /// Drive one publish from the synchronous handler.
+///
+/// The adapter factory is [`ToolContext::adapters`] — the same one `xpst_post`
+/// builds (the live `build_live_adapter` unless a caller injected a scripted
+/// transport), so a missing credential is still the uploader's own
+/// per-destination failure and there is no second publish path.
 fn publish(
+    ctx: &ToolContext,
     view: &xpst_surface::config_view::ConfigView,
     config_dir: &std::path::Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -722,10 +749,7 @@ fn publish(
         }
     };
     let owner = format!("xpst-mcp:{}", std::process::id());
-    let adapters =
-        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
-            xpst_publish::live::build_live_adapter(view, config_dir, platform)
-        };
+    let adapters = ctx.adapters();
     let context = LiveContext {
         host,
         config_dir,

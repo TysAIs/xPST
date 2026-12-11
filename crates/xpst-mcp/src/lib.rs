@@ -41,7 +41,7 @@ pub use error::ToolError;
 pub use registry::{registry, Consent, Implementation, Registry, Render, ToolEntry};
 pub use server::{XpstMcp, SUPPORTED_PROTOCOL_VERSIONS};
 pub use store::StorePaths;
-pub use tools::ToolContext;
+pub use tools::{Adapters, ToolContext};
 
 use rmcp::ServiceExt;
 

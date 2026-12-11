@@ -262,6 +262,7 @@ pub fn run(
         host: &host,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
     let mut results: Vec<Value> = Vec::new();
     let mut batch_runs: Vec<xpst_publish::candidates::CandidateRun> = Vec::new();
@@ -579,6 +580,7 @@ fn run_bidirectional(
         host,
         owner: &owner,
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
 
     let mut results: Vec<Value> = Vec::new();

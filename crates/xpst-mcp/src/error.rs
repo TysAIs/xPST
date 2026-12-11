@@ -57,10 +57,47 @@ pub enum ToolError {
     #[error("{message}")]
     Reported { message: String },
 
+    /// A batch tool's source could not be ASKED for candidates.
+    ///
+    /// The shipped `fetch_new_videos` swallows the exception and returns `[]`,
+    /// so a dead source used to look like an empty cycle (issue #296). The batch
+    /// tools report it instead — and as a STRUCTURED failure, not a bare
+    /// sentence: an agent has to be able to tell "the source is broken" from
+    /// "there was nothing new", and to branch on which source and why.
+    ///
+    /// The wire body is the JSON document (`isError: true`), so the discriminant
+    /// survives the transport; `Display` renders the same document, which is what
+    /// a caller that only reads text sees.
+    // The field is `source_name`, not `source`: `thiserror` treats a field
+    // literally named `source` as the error's cause and demands `StdError`.
+    #[error("{}", source_failure_document(source_name, error))]
+    SourceFailed { source_name: String, error: String },
+
     /// Refused by the consent tier, not by the tool.
     #[error("{message}")]
     ConsentDenied { tool: String, message: String },
 }
+
+/// The document a [`ToolError::SourceFailed`] serves.
+///
+/// `code` is the stable string an agent branches on; `source` and `error` say
+/// which source and why. The shape mirrors the batch payloads (`ok`/`status`/
+/// `error`) so one parser reads both.
+fn source_failure_document(source_name: &str, error: &str) -> String {
+    json!({
+        "ok": false,
+        "status": "source_failed",
+        "error": {
+            "code": SOURCE_FAILED,
+            "source": source_name,
+            "message": format!("{source_name} source failed: {error}"),
+        },
+    })
+    .to_string()
+}
+
+/// The error code a source failure carries.
+pub const SOURCE_FAILED: &str = "SOURCE_FAILED";
 
 impl ToolError {
     /// Stable, machine-readable discriminant.
@@ -73,6 +110,7 @@ impl ToolError {
             ToolError::InvalidArguments { .. } => "invalid_arguments",
             ToolError::Handler { .. } => "handler_error",
             ToolError::Reported { .. } => "reported_error",
+            ToolError::SourceFailed { .. } => SOURCE_FAILED,
             ToolError::ConsentDenied { .. } => "consent_denied",
         }
     }
@@ -87,7 +125,8 @@ impl ToolError {
             ToolError::NotFound { .. }
             | ToolError::Malformed { .. }
             | ToolError::Handler { .. }
-            | ToolError::Reported { .. } => None,
+            | ToolError::Reported { .. }
+            | ToolError::SourceFailed { .. } => None,
         }
     }
 

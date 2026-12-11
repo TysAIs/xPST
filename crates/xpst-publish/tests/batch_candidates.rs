@@ -218,6 +218,7 @@ fn a_candidate_is_downloaded_before_it_is_published() {
         host: &host,
         owner: "batch-test",
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
     let run = publish_candidate(
         &batch,
@@ -331,6 +332,7 @@ fn a_failed_attempt_is_recorded_in_state_json() {
         host: &host,
         owner: "batch-test",
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
     let run = publish_candidate(
         &batch,
@@ -436,6 +438,7 @@ exit 1\n",
         host: &host,
         owner: "batch-test",
         shape: xpst_publish::compose::PlanShape::CLI,
+        adapters: None,
     };
     let run = publish_candidate(
         &batch,

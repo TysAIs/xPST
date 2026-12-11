@@ -65,6 +65,13 @@ xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
 # The follower tests seed the ledger through the shipped store, so the schema is
 # the engine's rather than a hand-written CREATE TABLE.
 xpst-store = { path = "../xpst-store" }
+# The batch-tool tests drive the real publish path with a scripted transport
+# (`FakePublisher`) instead of a credential, so `xpst_run`/`xpst_backfill`/
+# `xpst_failures_retry` are proven end to end with no socket and no real account.
+xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
+# `DestinationPublisher` is an `async_trait`, so the test's forwarding publisher
+# needs the macro — the same version the pipeline crate uses.
+async-trait = "0.1"
 
 [lints]
 workspace = true

@@ -56,6 +56,36 @@ pub struct BatchContext<'a> {
     pub owner: &'a str,
     /// The surface's plan shape (`CLI` or `MCP`).
     pub shape: PlanShape,
+    /// The adapter factory this run publishes through, or `None` for the live
+    /// one ([`crate::live::build_live_adapter`]).
+    ///
+    /// The batch surfaces build the SAME factory the manual ones do — a missing
+    /// credential is still the uploader's own per-destination failure — and
+    /// `None` is that factory. A test injects its own so a batch publish can be
+    /// driven end to end with no credential, no socket and no real account:
+    /// without this seam the only way to exercise `xpst_run`/`xpst_backfill`/
+    /// `xpst_failures_retry` was to seed a credential and hope the provider
+    /// failed before it dialled out.
+    pub adapters: Option<&'a AdapterFactory<'a>>,
+}
+
+/// The adapter factory a batch publish publishes through.
+///
+/// One alias, because the trait-object spelling is long enough that a second
+/// hand-written copy drifts.
+pub type AdapterFactory<'a> =
+    dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> + 'a;
+
+/// The adapter factory a batch publish uses when the caller injects none.
+///
+/// [`crate::live::build_live_adapter`] — the ONE place both live surfaces read a
+/// credential, so the CLI and the MCP tools cannot drift apart about which
+/// credential a destination needs (or about refreshing YouTube's token).
+pub fn live_adapters<'a>(
+    view: &'a ConfigView,
+    config_dir: &'a Path,
+) -> impl Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> + 'a {
+    move |platform: &str| crate::live::build_live_adapter(view, config_dir, platform)
 }
 
 /// What one candidate's publish did.
@@ -1056,7 +1086,7 @@ pub fn publish_candidate(
                 media_path: None,
                 download_error: Some(error),
                 outcome: None,
-            }
+            };
         }
     };
     let request = request_for(video, &media, targets);
@@ -1093,10 +1123,11 @@ pub fn publish_request(context: &BatchContext<'_>, request: &PostRequest) -> Liv
             handle
         }
     };
-    let adapters =
-        |platform: &str| -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> {
-            crate::live::build_live_adapter(context.view, context.config_dir, platform)
-        };
+    let live_adapters = live_adapters(context.view, context.config_dir);
+    let adapters: &AdapterFactory<'_> = match context.adapters {
+        Some(injected) => injected,
+        None => &live_adapters,
+    };
     let live = LiveContext {
         host: context.host,
         config_dir: context.config_dir,
@@ -1106,7 +1137,7 @@ pub fn publish_request(context: &BatchContext<'_>, request: &PostRequest) -> Liv
         account: &account,
         owner: context.owner,
         shape: context.shape,
-        adapters: &adapters,
+        adapters,
         defer_outside_window: false,
     };
     drive(context.runtime, || publish_live_with(&live, request))

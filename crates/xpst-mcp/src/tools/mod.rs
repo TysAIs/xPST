@@ -57,13 +57,38 @@ use crate::store::StorePaths;
 pub struct ToolContext {
     pub paths: StorePaths,
     config: OnceLock<Result<ConfigView, String>>,
+    /// The adapter factory the batch tools publish through, when a caller
+    /// injects one.
+    ///
+    /// `None` is the live factory ([`xpst_publish::live::build_live_adapter`]),
+    /// which is what the server uses. A test injects a scripted one so
+    /// `xpst_run` / `xpst_backfill` / `xpst_failures_retry` can be driven end to
+    /// end — the same `publish_live_with` path, the same document — with no
+    /// credential, no socket and no real account. Without the seam the only way
+    /// to exercise those tools was to seed a credential and rely on the provider
+    /// failing before it dialled out, which is a test of the provider, not of the
+    /// tool.
+    adapters: Option<Adapters>,
 }
+
+/// The adapter factory the batch tools publish through.
+///
+/// One alias, because the trait-object spelling is long enough that a second
+/// hand-written copy drifts.
+pub type AdapterFactory<'a> =
+    dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> + 'a;
+
+/// The injected adapter factory, boxed so [`ToolContext`] stays `Send + Sync`.
+pub type Adapters = Box<
+    dyn Fn(&str) -> Option<Box<dyn xpst_pipeline::provider::DestinationPublisher>> + Send + Sync,
+>;
 
 impl std::fmt::Debug for ToolContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ToolContext")
             .field("paths", &self.paths)
             .field("config_loaded", &self.config.get().is_some())
+            .field("adapters_injected", &self.adapters.is_some())
             .finish()
     }
 }
@@ -73,6 +98,40 @@ impl ToolContext {
         Self {
             paths,
             config: OnceLock::new(),
+            adapters: None,
+        }
+    }
+
+    /// The same context with a scripted adapter factory.
+    ///
+    /// The factory is asked once per destination the plan would publish to, and
+    /// its answer is what the composition root publishes through — so a test
+    /// drives the real `publish_live_with` path with a fake transport.
+    #[must_use]
+    pub fn with_adapters(mut self, adapters: Adapters) -> Self {
+        self.adapters = Some(adapters);
+        self
+    }
+
+    /// The adapter factory the batch tools must publish through.
+    ///
+    /// The injected one when a caller set it, otherwise the live factory — the
+    /// SAME [`xpst_publish::live::build_live_adapter`] `xpst_post` builds, so a
+    /// missing credential is still the uploader's own per-destination failure
+    /// and the batch tools cannot drift from the manual one.
+    pub fn adapters(&self) -> Box<AdapterFactory<'_>> {
+        match &self.adapters {
+            Some(injected) => Box::new(move |platform: &str| injected(platform)),
+            None => {
+                let view = self.config().ok();
+                let config_dir = self.paths.config_dir().to_path_buf();
+                Box::new(move |platform: &str| match view {
+                    Some(view) => {
+                        xpst_publish::live::build_live_adapter(view, &config_dir, platform)
+                    }
+                    None => None,
+                })
+            }
         }
     }
 
