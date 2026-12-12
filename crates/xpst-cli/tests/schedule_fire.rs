@@ -29,7 +29,6 @@ use xpst_cli::commands::schedule_run::{fire_claimed, FireContext};
 use xpst_pipeline::fake::FakePublisher;
 use xpst_pipeline::intent::{DeliveryKey, DestinationIntent};
 use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOutcome};
-use xpst_publish::window::PostingWindow;
 use xpst_surface::config_view::ConfigView;
 use xpst_surface::preflight::Host;
 
@@ -89,8 +88,18 @@ const ONE_DESTINATION_CONFIG: &str = "version: 4\naccounts:\n  youtube:\n    ena
 /// X and Bluesky: two TEXT destinations, so a two-entry batch is not paced.
 const TWO_DESTINATION_CONFIG: &str = "version: 4\naccounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: true\n    auth_mode: api_v2\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n  bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n";
 
+/// YouTube only: a VIDEO-only destination, so a text entry is a content
+/// refusal rather than a credential failure.
+const YOUTUBE_ONLY_CONFIG: &str = "version: 4\naccounts:\n  youtube:\n    enabled: true\n  x:\n    enabled: false\n  instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n";
+
 /// 2026-12-04T16:00:00Z — 09:00 in America/Denver, INSIDE the 8–23 window.
 const INSIDE_WINDOW_MS: i64 = 1_796_400_000_000;
+
+/// 2026-12-04T09:00:00Z — 02:00 in America/Denver, OUTSIDE the 8–23 window.
+///
+/// The anti-bot gate only answers outside the window, so the two tests that
+/// pin the gate's per-destination rows (B61, B62) use this clock.
+const OUTSIDE_WINDOW_MS: i64 = 1_796_374_800_000;
 
 fn view(dir: &Path) -> ConfigView {
     let document = xpst_config::ConfigDocument::read(&dir.join("config.yaml"))
@@ -141,13 +150,26 @@ fn fire(
     entries: &[Value],
     adapters: &dyn Fn(&str) -> Option<Box<dyn DestinationPublisher>>,
 ) -> (i32, String) {
+    fire_at(profile, entries, adapters, INSIDE_WINDOW_MS)
+}
+
+/// [`fire`] with the comparison clock pinned to `now_ms`.
+///
+/// The posting window is a property of the clock, so a test that needs the
+/// anti-bot gate to answer (B61/B62) pins an instant OUTSIDE 08:00–23:00 local.
+fn fire_at(
+    profile: &Profile,
+    entries: &[Value],
+    adapters: &dyn Fn(&str) -> Option<Box<dyn DestinationPublisher>>,
+    now_ms: i64,
+) -> (i32, String) {
     profile.write(
         "schedule.json",
         &xpst_config::output::python_pretty_json(&Value::Array(entries.to_vec())),
     );
     let config = view(&profile.dir);
-    let env = |name: &str| match name {
-        "XPST_NOW_MS" => Some(INSIDE_WINDOW_MS.to_string()),
+    let env = move |name: &str| match name {
+        "XPST_NOW_MS" => Some(now_ms.to_string()),
         _ => None,
     };
     let host = Host::new(&config, &profile.dir, &env);
@@ -156,10 +178,6 @@ fn fire(
         .build()
         .expect("a runtime");
     let now = xpst_publish::now(&env);
-    assert!(
-        PostingWindow::local(now).is_open(),
-        "the fixture clock must be inside the posting window"
-    );
     let context = FireContext {
         view: &config,
         config_dir: &profile.dir,
@@ -337,4 +355,148 @@ fn a_missing_adapter_is_the_uploaders_own_failure_not_a_preflight_refusal() {
         error.contains("X_API_V2_NOT_CONFIGURED"),
         "the shipped missing-credential sentence, not a preflight refusal: {error}"
     );
+}
+
+// ── B61/B62/B63: route, unconnected, verdict ───────────────────────────────
+//
+// These three are the schedule-fire defects the tranche-7 review found. Each
+// one is a different question about the SAME fire, so each gets its own test
+// rather than a shared fixture.
+
+/// B61 — the content refusal is asked with the ENTRY's own route.
+///
+/// The shipped `post_text` asks `_content_refusal(platform, "text")` and
+/// `post_manual_image` asks `"image"`. Asking about video for every route found
+/// nothing to refuse, so a text entry to a video-only destination reported no
+/// row at all: the entry was `failed` with an empty `error` and
+/// `post_results: {}`, exit 1. The shipped engine refuses it with the format
+/// sentence and exits 10.
+#[test]
+fn a_text_entry_to_a_video_only_destination_is_a_format_refusal() {
+    let profile = Profile::new("text-to-video-only");
+    profile.write("config.yaml", YOUTUBE_ONLY_CONFIG);
+    // No adapter is ever asked: `_content_refusal` settles before
+    // `upload_to_platform`, so a factory that answers nothing is the honest
+    // one — if the refusal were missed, the missing adapter would be the row
+    // and the sentence would be a credential error instead.
+    let adapters = |_: &str| -> Option<Box<dyn DestinationPublisher>> { None };
+
+    let mut entry = text_entry("e-text-video");
+    entry["platforms"] = json!(["youtube"]);
+    // Outside the window: the gate is the thing that would otherwise stamp a
+    // deferral, so this is where the route decides which row comes out.
+    let (code, _) = fire_at(&profile, &[entry], &adapters, OUTSIDE_WINDOW_MS);
+
+    assert_eq!(code, 10, "a content refusal is EXIT_PLATFORM_UNAVAILABLE");
+    let entry = entry_by_id(&profile.dir, "e-text-video");
+    assert_eq!(entry["status"], json!("failed"));
+    let error = entry["error"].as_str().expect("an error sentence");
+    assert!(
+        error.contains("UNSUPPORTED_FORMAT: youtube cannot publish text posts"),
+        "the refusal names the TEXT format, not video: {error}"
+    );
+    assert_eq!(
+        entry["post_results"]["youtube"]["success"],
+        json!(false),
+        "the refused destination is a row: {entry}"
+    );
+}
+
+/// B62 — a requested-but-unconnected destination is a FAILED fire, not a
+/// requeue — and the batch still exits 0.
+///
+/// The shipped `post_manual` records `skipped_unconnected_result` and never
+/// reaches the gate, so the entry is a failed fire (`all_success` is
+/// `all(is_published)` over every row, the skip included) while the batch exits
+/// 0 because nothing was attempted and nothing failed. The Rust engine passed
+/// the REQUESTED set as the connected set, stamped the gate's deferral on the
+/// entry and REQUEUED it.
+///
+/// This is also the case that separates `all_success` from the exit code: a
+/// verdict read from the exit code makes this a `completed` entry with no error.
+#[test]
+fn an_unconnected_destination_is_a_failed_fire_not_a_requeue() {
+    let profile = Profile::new("unconnected");
+    profile.write("config.yaml", ONE_DESTINATION_CONFIG);
+    // No adapter is asked: the destination is not connected, so the shipped
+    // `post_manual` settles it as a skip before any uploader is built.
+    let adapters = |_: &str| -> Option<Box<dyn DestinationPublisher>> { None };
+
+    let mut entry = text_entry("e-unconnected");
+    entry["platforms"] = json!(["threads"]);
+    // Outside the window, where the Rust engine passed the REQUESTED set as the
+    // connected set, stamped the gate's deferral on the entry and requeued it.
+    let (code, _) = fire_at(&profile, &[entry], &adapters, OUTSIDE_WINDOW_MS);
+
+    assert_eq!(
+        code, 0,
+        "nothing was attempted at threads and nothing failed, so the batch exits 0"
+    );
+    let entry = entry_by_id(&profile.dir, "e-unconnected");
+    assert_eq!(
+        entry["status"],
+        json!("failed"),
+        "an unconnected row is not published, so the entry is a failed fire: {entry}"
+    );
+    assert!(
+        entry.get("claimed_at").is_none(),
+        "a failed fire is not left claimed: {entry}"
+    );
+    let error = entry["error"].as_str().expect("an error sentence");
+    assert!(
+        error.contains("threads: SKIPPED_UNCONNECTED"),
+        "the skip's own sentence names the destination: {error}"
+    );
+    assert_eq!(
+        entry["post_results"]["threads"]["metadata"]["state"],
+        json!("skipped_unconnected"),
+        "the unconnected destination is the skip, not the gate's deferral: {entry}"
+    );
+}
+
+/// B63 — `all_success` is read from the ROWS, not from the batch exit code.
+///
+/// A partial fire (one published, one failed) is a failed entry whose `error`
+/// names only the destination that failed — the shipped `error_msg` is
+/// `"; ".join(f"{p}: {ur.error}" for p, ur in result.results.items() if not
+/// ur.success)`. Reading the exit code instead made a partial fire a
+/// `completed` entry with no error.
+#[test]
+fn a_partial_fire_is_a_failed_entry_naming_only_the_failed_row() {
+    let profile = Profile::new("partial");
+    profile.write("config.yaml", TWO_DESTINATION_CONFIG);
+    let x = Arc::new(FakePublisher::publishing("x"));
+    let bluesky = Arc::new(
+        FakePublisher::scripted("bluesky").then(ProviderOutcome::permanent(
+            "BLUESKY_PUBLISH_FAILED",
+            "bluesky rejected the post",
+        )),
+    );
+    let (x_shared, bsky_shared) = (Arc::clone(&x), Arc::clone(&bluesky));
+    let adapters = move |platform: &str| -> Option<Box<dyn DestinationPublisher>> {
+        match platform {
+            "x" => Some(Box::new(Shared(Arc::clone(&x_shared)))),
+            "bluesky" => Some(Box::new(Shared(Arc::clone(&bsky_shared)))),
+            _ => None,
+        }
+    };
+
+    let mut entry = text_entry("e-partial");
+    entry["platforms"] = json!(["x", "bluesky"]);
+    let (code, _) = fire(&profile, &[entry], &adapters);
+
+    assert_ne!(code, 0, "a partial fire is a failed batch");
+    let entry = entry_by_id(&profile.dir, "e-partial");
+    assert_eq!(entry["status"], json!("failed"));
+    let error = entry["error"].as_str().expect("an error sentence");
+    assert!(
+        error.contains("bluesky: bluesky rejected the post"),
+        "the failing row is named: {error}"
+    );
+    assert!(
+        !error.contains("x: "),
+        "the published row is not named as a failure: {error}"
+    );
+    assert_eq!(entry["post_results"]["x"]["success"], json!(true));
+    assert_eq!(entry["post_results"]["bluesky"]["success"], json!(false));
 }

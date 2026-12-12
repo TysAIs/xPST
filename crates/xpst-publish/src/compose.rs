@@ -277,12 +277,22 @@ impl Composition {
     /// destination set (the batch rule reads the rows, not the plan).
     #[must_use]
     pub fn window_refusal(targets: &[String]) -> Self {
+        Self::window_refusal_for(targets, "video")
+    }
+
+    /// [`Self::window_refusal`] for a batch candidate publishing `content_type`.
+    ///
+    /// The route is the entry's own (`post_text` asks `_content_refusal` about
+    /// `"text"`), so the document a refused fire renders names the format the
+    /// entry actually carries — a text entry to a video-only destination is a
+    /// TEXT refusal, not a video one.
+    pub fn window_refusal_for(targets: &[String], content_type: &str) -> Self {
         Self {
-            detected_content_type: "video".to_owned(),
+            detected_content_type: content_type.to_owned(),
             resolution: preflight::TargetResolution {
                 targets: targets.to_vec(),
                 source: "explicit".to_owned(),
-                content_type: Some("video".to_owned()),
+                content_type: Some(content_type.to_owned()),
                 errors: Vec::new(),
             },
             content_request: ContentRequest {
@@ -296,7 +306,7 @@ impl Composition {
             content_verdict: serde_json::json!({}),
             refusal_blockers: Vec::new(),
             route_plan: RoutePlan {
-                content_type: Some("video".to_owned()),
+                content_type: Some(content_type.to_owned()),
                 source: "explicit".to_owned(),
                 destinations: Vec::new(),
                 errors: Vec::new(),
