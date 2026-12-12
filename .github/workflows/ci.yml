@@ -7,9 +7,83 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Path gate for the Python half of this workflow (plan §7/§8: lean CI).
+  #
+  # The Rust engine is the surface under active development; the Python tree is
+  # the shipped engine it replaces. Running 12 Python legs on a PR that only
+  # touches `crates/**` costs ~11 runner-hours for no signal, so the Python jobs
+  # below are gated on this job's outputs.
+  #
+  # Why a job-level `if:` and not `on.pull_request.paths`: a workflow skipped by
+  # a path filter creates no check run at all, so the twelve `... / Python 3.x`
+  # contexts in the `main` ruleset would sit Pending forever and block every
+  # merge. A job that runs and skips its steps still creates its check run and
+  # reports Success, which is what a required context needs.
+  #
+  # Fail-closed: an output is only `'false'` when the filter ran and matched
+  # nothing. If this job fails, the output is empty, `!= 'false'` holds, and the
+  # full matrix runs — a broken filter can cost runner time, never coverage.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # `python` is the plan's own list. `docker` is that list plus every other
+      # input the image build consumes (the Dockerfile stages copy `ui/`,
+      # `assets/` and `packaging/`), so a Dockerfile- or UI-only change still
+      # smoke-tests the image instead of silently skipping it.
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            python:
+              - 'src/**'
+              - 'tests/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+            docker:
+              - 'src/**'
+              - 'tests/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'Dockerfile'
+              - 'docker-entrypoint.sh'
+              - '.dockerignore'
+              - 'ui/**'
+              - 'assets/**'
+              - 'packaging/**'
+
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: changes
+    # The job itself is NOT gated by `if:` — deliberately. A matrix job skipped
+    # by a job-level `if:` creates ONE check run with the *unexpanded* name
+    # (`${{ matrix.os }} / Python ${{ matrix.python-version }}`), so the twelve
+    # expanded contexts the `main` ruleset requires are never created and sit
+    # Pending forever. Measured on PR #132 run 48915885966.
+    #
+    # So the matrix always expands and every leg always reports; the *steps*
+    # carry the gate. A leg whose steps are all skipped concludes Success, which
+    # is exactly what a required context needs.
+    #
+    # `always()` is load-bearing: without it a failed `changes` job would skip
+    # this one, and a skipped job reports Success — the gate would fail open.
+    # With it, a failed `changes` leaves the output empty, `!= 'false'` holds,
+    # and the full matrix runs.
+    if: always()
     runs-on: ${{ matrix.os }}
+    # One gate expression, evaluated once per leg, referenced by every step.
+    # `needs` IS available in a job-level `env:` block (unlike `runner.*` and
+    # `steps.*`, which are not — see the note in security-scan.yml).
+    env:
+      PYTHON_CHANGED: ${{ needs.changes.outputs.python != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -18,8 +92,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        if: env.PYTHON_CHANGED == 'true'
 
       - uses: actions/setup-python@v7
+        if: env.PYTHON_CHANGED == 'true'
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -28,13 +104,14 @@ jobs:
       # the ubuntu image. macos-latest runners are ARM64 → brew. Windows has no
       # system ffmpeg and is handled after the package install, below.
       - name: Install FFmpeg
-        if: runner.os == 'Linux'
+        if: env.PYTHON_CHANGED == 'true' && runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Install FFmpeg (macOS arm64)
-        if: runner.os == 'macOS'
+        if: env.PYTHON_CHANGED == 'true' && runner.os == 'macOS'
         run: brew install ffmpeg
 
       - name: Install package
+        if: env.PYTHON_CHANGED == 'true'
         shell: bash
         run: |
           python -m pip install --upgrade pip setuptools wheel
@@ -57,7 +134,7 @@ jobs:
       # Deliberately no choco fallback: an unpinned second source would defeat
       # the determinism, and the verification step below makes any failure loud.
       - name: Install FFmpeg (Windows, pinned + checksum-verified)
-        if: runner.os == 'Windows'
+        if: env.PYTHON_CHANGED == 'true' && runner.os == 'Windows'
         shell: bash
         env:
           XPST_MEDIA_BIN_DIR: ${{ runner.temp }}/xpst-media-bin
@@ -84,7 +161,7 @@ jobs:
       # Prove the binaries actually run before the suite depends on them, so a
       # silent no-op install can never reach the tests again.
       - name: Verify FFmpeg (Windows)
-        if: runner.os == 'Windows'
+        if: env.PYTHON_CHANGED == 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -99,15 +176,19 @@ jobs:
           done
 
       - name: Test
+        if: env.PYTHON_CHANGED == 'true'
         run: python -m pytest
 
       - name: Lint
+        if: env.PYTHON_CHANGED == 'true'
         run: ruff check src tests
 
       - name: Type check
+        if: env.PYTHON_CHANGED == 'true'
         run: mypy src/xpst
 
       - name: Security scan (Bandit)
+        if: env.PYTHON_CHANGED == 'true'
         run: bandit -r src/xpst/ -ll
 
       - name: Vulnerability audit
@@ -117,22 +198,25 @@ jobs:
         # advisories that leg cannot fix. Audit on every supported interpreter
         # that can take the fixed build; 3.10's resolved set is still covered by
         # the 3.11-3.13 legs of this same matrix.
-        if: matrix.python-version != '3.10'
+        if: env.PYTHON_CHANGED == 'true' && matrix.python-version != '3.10'
         run: pip-audit
 
       # The personal identifiers that may never be committed are supplied by the
       # repository secret, never by the tree (see .public-safety-denylist).
       - name: Public safety scan
+        if: env.PYTHON_CHANGED == 'true'
         env:
           XPST_PUBLIC_SAFETY_DENYLIST: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST }}
         run: python scripts/scan_public_safety.py --json
 
       - name: Build package
+        if: env.PYTHON_CHANGED == 'true'
         run: |
           python scripts/build_package.py
           python scripts/release_preflight.py --json
 
       - name: CLI smoke
+        if: env.PYTHON_CHANGED == 'true'
         shell: bash
         run: |
           xpst version --json
@@ -140,9 +224,16 @@ jobs:
 
   lockfile:
     name: Lockfile freshness
+    needs: changes
+    # Same shape as `test`: the job always runs so its required context is
+    # always created; the steps carry the gate. See the note on `test`.
+    if: always()
     runs-on: ubuntu-latest
+    env:
+      PYTHON_CHANGED: ${{ needs.changes.outputs.python != 'false' }}
     steps:
       - uses: actions/checkout@v7
+        if: env.PYTHON_CHANGED == 'true'
 
       # uv.lock is generated with this exact uv version, so the committed lock
       # has to be a file this uv agrees with. Bumping this `version` pin means
@@ -155,6 +246,7 @@ jobs:
       # The action major (v7 = node24) is independent of that pin and does not
       # change which uv gets installed.
       - uses: astral-sh/setup-uv@v7
+        if: env.PYTHON_CHANGED == 'true'
         with:
           version: "0.13.4"
           python-version: "3.13"
@@ -163,6 +255,7 @@ jobs:
       # pyproject.toml (e.g. the optional `browser` extra). Without this gate a
       # stale lock is invisible: the matrix installs with pip, never with uv.
       - name: Verify uv.lock matches pyproject.toml
+        if: env.PYTHON_CHANGED == 'true'
         run: |
           if uv lock --check; then
             exit 0
@@ -262,21 +355,37 @@ jobs:
 
   docker:
     name: Docker build smoke
+    needs: changes
+    # Same shape as `test`: the job always runs so its required context is
+    # always created; the steps carry the gate. See the note on `test`.
+    if: always()
     runs-on: ubuntu-latest
+    env:
+      DOCKER_CHANGED: ${{ needs.changes.outputs.docker != 'false' }}
     steps:
       - uses: actions/checkout@v7
+        if: env.DOCKER_CHANGED == 'true'
 
       - name: Build Docker image
+        if: env.DOCKER_CHANGED == 'true'
         run: docker build -t xpst:ci .
 
       - name: Smoke Docker CLI
+        if: env.DOCKER_CHANGED == 'true'
         run: docker run --rm xpst:ci version --json
 
   # Rust engine rebuild, phase P0 (docs/PROPOSAL-RUST-REBUILD.md §5).
   #
-  # This lane is additive: the Python matrix above stays the shipped surface and
-  # is neither replaced nor weakened. It gates the workspace under `crates/` and
-  # `xtask/`, which `src-tauri` is deliberately not a member of.
+  # This lane gates the workspace under `crates/` and `xtask/`, which `src-tauri`
+  # is deliberately not a member of. It is the surface under active development,
+  # so it runs on every PR and is the one job a Rust-only change pays for.
+  #
+  # The four Python-parity gates that used to live here (CLI parity manifest,
+  # local-surface replay, live-post fixture, parity ledger) were removed in M0.1
+  # of the rebuild plan: they compared this engine against the Python engine it
+  # replaces, which is exactly the coupling the rebuild is removing. The Rust
+  # tests that replay the captured fixtures still run in `cargo test --workspace`
+  # above; only the "re-capture from Python and diff" steps are gone.
   rust:
     name: Rust engine (P0 scaffold)
     runs-on: ubuntu-latest
@@ -312,44 +421,6 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace
-
-      # The capture script introspects the real Click tree, so it needs the
-      # Python engine importable. `[mcp]` is required as well: the local-surface
-      # check below replays `mcp list`, and without the extra the Python engine
-      # answers `MCP_EXTRA_MISSING` where the Rust engine serves the registry.
-      #
-      # `cargo xtask parity` compares the *command surface* (not the raw bytes:
-      # provenance names the local commit, and Click's flag-default sentinel
-      # varies by version), so this is the same check a developer runs.
-      - name: CLI parity manifest is current
-        run: |
-          python -m pip install --quiet -e ".[mcp]"
-          XPST_PYTHON=python cargo xtask parity
-
-      # The Rust tests replay checked-in fixtures captured from the Python
-      # engine. This runs the same scenarios against BOTH engines in one go, so
-      # a behaviour change on the Python side is caught here rather than at the
-      # next fixture refresh. `target/debug/xpst` was built by the test step.
-      - name: Local surface matches the Python engine
-        run: |
-          XPST_PYTHON=python python xtask/scripts/capture_local_surface.py \
-            --check-with target/debug/xpst
-
-      # The live `post` path's fixture is captured from the shipped engine
-      # driving `xpst post` in-process against an `httpx.MockTransport` that
-      # emulates the five AT Protocol endpoints. Re-capturing it here proves the
-      # committed fixture is still what the Python engine produces — the same
-      # guard the local-surface fixture has, for the one path a subprocess
-      # harness cannot reach (the transport has to be injected).
-      - name: Live post fixture is current
-        run: |
-          python xtask/scripts/capture_post_live.py --write
-          git diff --exit-code -- crates/xpst-publish/tests/fixtures/python_post_live.json
-
-      # The ledger is generated from the engine's own tables; this fails when
-      # someone implements a command without regenerating the doc.
-      - name: Parity ledger is current
-        run: cargo xtask ledger
 
       - name: Build release binary
         run: cargo build --release -p xpst-cli
