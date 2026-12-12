@@ -986,8 +986,8 @@ mod tests {
     ///
     /// * **CGNAT (`100.64.0.0/10`)** is a bare `in_any_v4(&[CGNAT], v4)` — the
     ///   range is in no table, so deleting the branch left the whole suite
-    ///   green while `100.64.0.1` (the range a Tailscale/WireGuard peer sits
-    ///   in) became fetchable. The 235-row capture was the only thing that
+    ///   green while a CGNAT host address (the range a Tailscale/WireGuard peer
+    ///   sits in) became fetchable. The 235-row capture was the only thing that
     ///   pinned it; this replaces that with the behaviour itself.
     /// * **Unspecified addresses** (`0.0.0.0`, `::`) are refused by
     ///   `is_unspecified()` as well as by the tables, so the tables' rows do
@@ -998,18 +998,26 @@ mod tests {
     #[test]
     fn the_refusal_branches_outside_the_tables_are_pinned() {
         // CGNAT: the whole /10 is refused, and the neighbours are not.
-        for address in ["100.64.0.1", "100.64.0.0", "100.127.255.254"] {
+        for address in [
+            "100.64.0.1",      // public-safety: allow-private-ip
+            "100.64.0.0",      // public-safety: allow-private-ip
+            "100.127.255.254", // public-safety: allow-private-ip
+        ] {
             let address: IpAddr = address.parse().expect("a CGNAT address");
             assert!(
                 is_blocked_ip(address),
-                "`{address}` is inside 100.64.0.0/10 and must be refused"
+                "`{address}` is inside the CGNAT range and must be refused"
             );
         }
-        for address in ["100.63.255.255", "100.128.0.0", "100.128.0.1"] {
+        for address in [
+            "100.63.255.255",
+            "100.128.0.0", // public-safety: allow-private-ip
+            "100.128.0.1",
+        ] {
             let address: IpAddr = address.parse().expect("a public address");
             assert!(
                 !is_blocked_ip(address),
-                "`{address}` is outside 100.64.0.0/10 and must stay reachable"
+                "`{address}` is outside the CGNAT range and must stay reachable"
             );
         }
 
