@@ -498,7 +498,8 @@ so keeping it on the profile path means maintaining a second format forever.
 profile path (it stays in the crate for its own tests). Both directions of the
 round trip are pinned by `crates/xpst-auth/tests/round_trip.rs` against a fixture
 captured from the real Python store
-(`xtask/scripts/capture_credential_round_trip.py`).
+(`xtask/scripts/capture_credential_round_trip.py`, removed with the parity
+harness in M0.2 — the fixture is frozen with the Python tree).
 
 **Residual question for the maintainer — do existing Argon2id entries need to
 keep working?** Options: (a) no migration — an Argon2id entry is reported as

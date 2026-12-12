@@ -88,7 +88,9 @@ cargo xtask size                       # build release and report the binary siz
 ```
 
 The CI job `rust` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the
-same commands. It sits alongside the Python matrix, which is unchanged.
+same commands. It sits alongside the Python matrix, which M0.1 path-gated: the twelve
+legs still report a status for the ruleset, but only run when a `src/**` (or other
+Python) path changes.
 
 ## Command-tree parity
 

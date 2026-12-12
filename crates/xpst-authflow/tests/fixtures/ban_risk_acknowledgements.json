@@ -1,5 +1,5 @@
 {
-  "generated_by": "xtask/scripts/capture_ban_risk_ack.py",
+  "generated_by": "xtask/scripts/capture_ban_risk_ack.py (removed with the parity harness, M0.2; this fixture is frozen)",
   "python": "3.13.16",
   "note": "File bytes written by xpst.auth_path_risk.record_acknowledgement. `expected` is the exact file content, trailing newline included.",
   "cases": [

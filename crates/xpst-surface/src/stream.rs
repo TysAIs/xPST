@@ -8,9 +8,11 @@
 //! Nothing here uploads video or contacts a platform: `destination_status`
 //! reports which platforms can hand an app an ingest key and which are
 //! copy/paste by design, the writers touch the encrypted store, and
-//! `build_relay_config` renders the MediaMTX file. The registry data is captured
+//! `build_relay_config` renders the MediaMTX file. The registry data was captured
 //! from the shipped Python (`xtask/scripts/capture_stream_registry.py`), so a row
-//! that changes there fails the capture instead of drifting here.
+//! that changed there failed the capture instead of drifting here. The script was
+//! removed with the parity harness (M0.2); the resource is frozen with the Python
+//! tree, so a row that changes there is now a hand review.
 //!
 //! Two rules carried over from the Python module:
 //!

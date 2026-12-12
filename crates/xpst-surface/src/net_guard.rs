@@ -14,12 +14,16 @@
 //! hostnames, credentials, ports, the three escape hatches and `resolve=False`.
 //! The fixture and its capture script were removed with the parity harness
 //! (M0.2). The 235-row replay is gone; what replaces it is behavioural, not a
-//! capture: the unit tests below cover each refusal branch, and
+//! capture, and it takes two tests because the guard has two kinds of branch.
 //! `every_blocklist_table_row_is_refused` walks `IPV4_PRIVATE`,
 //! `IPV4_RESERVED`, `IPV4_MULTICAST`, `IPV6_PRIVATE`, `IPV6_RESERVED`,
 //! `IPV6_MULTICAST`, `METADATA_ADDRESSES`, `BLOCKED_HOSTNAMES` and
 //! `NFKC_DELIMITERS` (plus both exception tables) so a row that is present but
-//! wrong, or a guard branch that stops honouring a table, fails a test.
+//! wrong, or a guard branch that stops honouring a table, fails a test. The
+//! branches that consult no table are pinned by
+//! `the_refusal_branches_outside_the_tables_are_pinned`: CGNAT
+//! (`100.64.0.0/10`, refused by a bare `in_any_v4(&[CGNAT], …)`), the
+//! unspecified addresses, and the `fec0::/10` acceptance below.
 //!
 //! **Coverage that is genuinely gone:** the tables are no longer checked against
 //! the Python constants, and nothing pins their *contents*. A row deleted from a
@@ -64,7 +68,8 @@
 //! * **Deprecated site-local IPv6 (`fec0::/10`) is ALLOWED**, because Python
 //!   allows it: it is in neither `_private_networks` nor `_reserved_networks`.
 //!   Reproduced rather than fixed — the wire contract is the shipped one — and
-//!   pinned by the `ipv6-fec0::1` row so a future Python fix is visible.
+//!   pinned by `the_refusal_branches_outside_the_tables_are_pinned` so a future
+//!   Python fix is visible.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -176,9 +181,12 @@ const IPV6_LINK_LOCAL: [&str; 1] = ["fe80::/10"];
 
 /// The codepoints whose NFKC expansion contains `/`, `?`, `#`, `@` or `:`.
 ///
-/// Captured by `capture_net_guard.py` scanning U+0080–U+2FFFF, and asserted
-/// against the fixture. `_checknetloc` normalises the whole netloc and refuses
-/// when a delimiter appears; only these codepoints can introduce one.
+/// Captured by `capture_net_guard.py` scanning U+0080–U+2FFFF and asserted
+/// against the fixture; both were removed with the parity harness (M0.2), so the
+/// table is frozen and `every_blocklist_table_row_is_refused` pins that each row
+/// still makes the netloc malformed. `_checknetloc` normalises the whole netloc
+/// and refuses when a delimiter appears; only these codepoints can introduce
+/// one.
 const NFKC_DELIMITERS: [(char, &str); 19] = [
     ('\u{2047}', "??"),
     ('\u{2048}', "?!"),
@@ -968,6 +976,58 @@ mod tests {
             );
             let url = format!("http://a{character}b.example/x");
             assert_eq!(blocked(&url), "Malformed URL", "`{character}` was accepted");
+        }
+    }
+
+    /// The refusal branches the tables cannot reach, pinned by behaviour.
+    ///
+    /// `every_blocklist_table_row_is_refused` walks the tables, so it can only
+    /// see a branch that consults one. Three branches do not:
+    ///
+    /// * **CGNAT (`100.64.0.0/10`)** is a bare `in_any_v4(&[CGNAT], v4)` — the
+    ///   range is in no table, so deleting the branch left the whole suite
+    ///   green while `100.64.0.1` (the range a Tailscale/WireGuard peer sits
+    ///   in) became fetchable. The 235-row capture was the only thing that
+    ///   pinned it; this replaces that with the behaviour itself.
+    /// * **Unspecified addresses** (`0.0.0.0`, `::`) are refused by
+    ///   `is_unspecified()` as well as by the tables, so the tables' rows do
+    ///   not prove the branch is reachable.
+    /// * **Deprecated site-local IPv6 (`fec0::/10`) is ALLOWED** — the recorded
+    ///   divergence from the module doc. Nothing in a table can pin an
+    ///   *acceptance*, so it is asserted here.
+    #[test]
+    fn the_refusal_branches_outside_the_tables_are_pinned() {
+        // CGNAT: the whole /10 is refused, and the neighbours are not.
+        for address in ["100.64.0.1", "100.64.0.0", "100.127.255.254"] {
+            let address: IpAddr = address.parse().expect("a CGNAT address");
+            assert!(
+                is_blocked_ip(address),
+                "`{address}` is inside 100.64.0.0/10 and must be refused"
+            );
+        }
+        for address in ["100.63.255.255", "100.128.0.0", "100.128.0.1"] {
+            let address: IpAddr = address.parse().expect("a public address");
+            assert!(
+                !is_blocked_ip(address),
+                "`{address}` is outside 100.64.0.0/10 and must stay reachable"
+            );
+        }
+
+        // Unspecified addresses, in both families.
+        for address in ["0.0.0.0", "::"] {
+            let address: IpAddr = address.parse().expect("an unspecified address");
+            assert!(is_blocked_ip(address), "`{address}` must be refused");
+        }
+
+        // The recorded divergence: deprecated site-local IPv6 is ALLOWED,
+        // because the shipped Python allows it. A future Python fix that
+        // refuses it must show up as a red test here.
+        for address in ["fec0::1", "feff:ffff::1"] {
+            let address: IpAddr = address.parse().expect("a site-local address");
+            assert!(
+                !is_blocked_ip(address),
+                "`{address}` is deprecated site-local IPv6 and is allowed by the shipped engine"
+            );
         }
     }
 }

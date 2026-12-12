@@ -332,12 +332,12 @@ fn safe_human_action(
     let action_id_value = value
         .and_then(|map| map.get("action_id"))
         .cloned()
-        .unwrap_or(Value::String(default_id));
+        .unwrap_or_else(|| Value::String(default_id));
     let action_id = safe_identifier(Some(&action_id_value), "action_id")?;
     let kind_value = value
         .and_then(|map| map.get("kind"))
         .cloned()
-        .unwrap_or(Value::String("connect".to_string()));
+        .unwrap_or_else(|| Value::String("connect".to_string()));
     let kind = safe_identifier(Some(&kind_value), "action kind")?;
     let label = format!("Connect {capability} as {}", role.replace('_', " "));
     let url = safe_url(value.and_then(|map| map.get("url")));

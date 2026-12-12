@@ -23,10 +23,11 @@ use crate::paths;
 
 /// The document the Python engine writes on first run.
 ///
-/// Generated, not hand-written: `xtask/scripts/capture_default_config.py` runs
+/// Generated, not hand-written: `xtask/scripts/capture_default_config.py` ran
 /// the shipped `DEFAULT_CONFIG` through the same `yaml.safe_dump` the engine
 /// uses, and the output is byte-identical to the file a fresh `xpst status`
-/// leaves behind.
+/// leaves behind. The script was removed with the parity harness (M0.2); the
+/// resource is frozen with the Python tree.
 pub const DEFAULT_CONFIG_YAML: &str = include_str!("resources/default_config.yaml");
 
 /// Why the config could not be resolved.

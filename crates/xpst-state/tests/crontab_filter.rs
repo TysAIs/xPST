@@ -1,16 +1,14 @@
 //! `_crontab_without_xpst` parity, row by row.
 //!
-//! The fixture is captured by `xtask/scripts/capture_crontab_filter.py`, which
-//! calls the shipped filter — so this test holds the Rust port to what the
+//! The fixture was captured by `xtask/scripts/capture_crontab_filter.py`, which
+//! called the shipped filter — so this test holds the Rust port to what the
 //! Python engine does, not to what the filter looks like it should do. The
 //! quirk it pins: `skip_next` swallows the line *after* a marker or an xPST
 //! command, so a command with no marker also removes the entry below it.
 //!
-//! Regenerate with:
-//!
-//! ```text
-//! PYTHONPATH=src python xtask/scripts/capture_crontab_filter.py   # removed with the harness (M0.2)
-//! ```
+//! The capture script was removed with the parity harness (M0.2), so the fixture
+//! is frozen with the Python tree and there is no regeneration path until the
+//! Python engine is deleted at M3.
 
 use serde_json::Value;
 

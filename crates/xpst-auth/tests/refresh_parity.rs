@@ -1,9 +1,11 @@
 //! `refresh-tokens` parity: the port against a capture of the shipped Python.
 //!
 //! `crates/xpst-auth/src/refresh.rs` is a port of `src/xpst/token_refresh.py`.
-//! The fixture is produced by `xtask/scripts/capture_refresh_tokens.py`, which
-//! imports the REAL module and records its own answers — so this test fails
-//! when the port drifts, not when a reading of the source drifts.
+//! The fixture was produced by `xtask/scripts/capture_refresh_tokens.py`, which
+//! imported the REAL module and recorded its own answers — so this test failed
+//! when the port drifted, not when a reading of the source drifted. The script
+//! was removed with the parity harness (M0.2); the fixture is frozen with the
+//! Python tree, so a drift is now a hand review.
 //!
 //! Three things are compared:
 //!

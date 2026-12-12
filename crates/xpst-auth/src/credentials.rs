@@ -355,7 +355,8 @@ fn fernet_encrypt(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, Stri
 ///
 /// Exists so the checked-in round-trip fixture can pin the exact bytes the
 /// shipped Python store reads back (`tests/round_trip.rs`, captured by
-/// `xtask/scripts/capture_credential_round_trip.py`). Production writes go
+/// `xtask/scripts/capture_credential_round_trip.py` before the parity harness
+/// was removed in M0.2). Production writes go
 /// through [`CredentialStore::store`], which draws both from the OS — a
 /// deterministic IV is a fixture tool, never a runtime path.
 #[doc(hidden)]

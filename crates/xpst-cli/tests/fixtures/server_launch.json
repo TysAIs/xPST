@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "captured_from": "src/xpst/cli.py::dashboard / ::ui",
-  "note": "Produced by xtask/scripts/capture_server_launch.py: each scenario spawns the real Python command, waits for the port, probes the routes, sends the signal and records the exit code, stdout and stderr. Machine-specific values are masked (see the script's docstring).",
+  "note": "Produced by xtask/scripts/capture_server_launch.py (removed with the parity harness, M0.2; this fixture is frozen): each scenario spawned the real Python command, waited for the port, probed the routes, sent the signal and recorded the exit code, stdout and stderr. Machine-specific values are masked (see the script's docstring).",
   "environment": {
     "TZ": "UTC",
     "LC_ALL": "C",

@@ -3,10 +3,12 @@
 //! Parity target: `src/xpst/byo.py` (`BYO_PLATFORMS`, `resolve_byo_app`,
 //! `byo_status_for_platform`, `mask_app_id`).
 //!
-//! The registry is captured, not transcribed: `xtask/scripts/capture_byo_platforms.py`
-//! runs the shipped Python and writes `resources/byo_platforms.json`, because a
+//! The registry was captured, not transcribed: `xtask/scripts/capture_byo_platforms.py`
+//! ran the shipped Python and wrote `resources/byo_platforms.json`, because a
 //! wrong `store_id_key` in a hand-copied table reads as "no app configured"
-//! forever and nothing would catch it.
+//! forever and nothing would catch it. The script was removed with the parity
+//! harness (M0.2); the resource is frozen with the Python tree, so a wrong row
+//! is now a hand review rather than a failed capture.
 //!
 //! Credential resolution order is Python's: the encrypted store first, then the
 //! config fields (with the `XPST_*_APP_ID`/`_APP_SECRET` environment overrides

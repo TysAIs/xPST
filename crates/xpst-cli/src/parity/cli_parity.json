@@ -5,9 +5,9 @@
   "git_ref": "d32fe4c",
   "source": "src/xpst/cli.py",
   "framework": "click",
-  "captured_by": "xtask/scripts/capture_python_cli.py"
+  "captured_by": "xtask/scripts/capture_python_cli.py (removed with the parity harness, M0.2; this manifest is frozen)"
  },
- "note": "Generated contract: the Rust engine must expose every command path and flag listed here. Do not hand-edit; re-run the capture script. `captured_from` is provenance only and is excluded from parity comparisons, which look at `commands` alone.",
+ "note": "Generated contract: the Rust engine must expose every command path and flag listed here. Do not hand-edit; the capture script was removed with the parity harness (M0.2), so this manifest is frozen and `xpst-cli --test parity` is the only guard. `captured_from` is provenance only and is excluded from parity comparisons, which look at `commands` alone.",
  "command_count": 103,
  "commands": [
   {

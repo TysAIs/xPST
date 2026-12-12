@@ -10,8 +10,9 @@
 //! So the corpus below was captured from the **real PyYAML** — every row's
 //! `json_raw` / `json_masked` is byte-for-byte what `json.dumps(...,
 //! default=str, ensure_ascii=False)` produced for `yaml.safe_load` of that
-//! document, recorded by `xtask/scripts/capture_yaml_compat.py` — and this test
-//! holds the Rust reader to it. Rows whose `outcome` is `error` must still be
+//! document, recorded by `xtask/scripts/capture_yaml_compat.py` (removed with the
+//! parity harness in M0.2, so the corpus is frozen) — and this test holds the
+//! Rust reader to it. Rows whose `outcome` is `error` must still be
 //! refused. Nothing here is a hand-written expectation.
 //!
 //! Two refusals are the Rust reader's own, and the capture script records them
