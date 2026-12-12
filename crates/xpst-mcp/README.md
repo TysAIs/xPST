@@ -160,8 +160,9 @@ of scope for this crate.
 - `xpst_readiness`'s `python` row reports the Rust engine instead of a Python
   version (a Rust binary has no interpreter to version). The row keeps its id,
   label, severity and `ok`, so the summary and the blocking list are unaffected;
-  the protocol fixture masks `message`/`details` for that one row, exactly as
-  `local_surface.json` does.
+  the protocol fixture masked `message`/`details` for that one row, exactly as
+  `local_surface.json` did before both fixtures were removed with the parity
+  harness (M0.2).
 - The Python server initializes its engine at startup, which creates
   `credentials/` and `backups/` before the first tool call; the Rust server has
   no engine. The protocol fixture seeds those two folders so the readiness
