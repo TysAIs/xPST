@@ -13,9 +13,17 @@
 //!    question is asked of the key and not of the value.
 //! 2. **Which file to re-post.** `<download_dir>/<video_id>.mp4`, and a record
 //!    whose file is gone is skipped with a warning — never posted from a
-//!    guessed path.
+//!    guessed path. The rule lives in `xpst_publish::batch::resolve_backfill_target`
+//!    so the MCP tool resolves the same file.
 //! 3. **The limit applies AFTER the source filter**, so `--source` cannot
 //!    silently consume the candidate budget with records from other sources.
+//!
+//! **The destination set is the engine's insertion order.** `engine.backfill`
+//! defaults to `list(self._platforms.keys())`, which is
+//! `xpst_publish::batch::BATCH_DESTINATION_ORDER` — NOT
+//! `xpst_core::content::PUBLISH_DESTINATIONS` (that one puts rumble before
+//! bluesky). The order is the order `missing_platforms` lists destinations in,
+//! so it is byte-compared.
 //!
 //! **`--dry-run` is a different document.** The shipped dry run lists
 //! `{video_id, missing_platforms}` over the first `limit` records and never
@@ -29,6 +37,7 @@ use std::path::Path;
 use clap::ArgMatches;
 use serde_json::{json, Value};
 use xpst_config::output::{write_python_json_value, write_text};
+use xpst_core::preflight::PreflightHost;
 use xpst_publish::live::{publish_live_with, LiveContext, LiveOutcome};
 use xpst_publish::request::PostRequest;
 use xpst_surface::preflight::Host;
@@ -67,10 +76,12 @@ pub fn run(
     let host = Host::new(&view, &config_dir, &env);
 
     // The destination set: an explicit `--platforms` wins; otherwise every
-    // connected destination (the shipped `list(engine._platforms.keys())`).
+    // destination the engine would initialise, in the engine's own insertion
+    // order (`list(engine._platforms.keys())`). The order is load-bearing — it
+    // is the order `missing_platforms` lists destinations in.
     let targets: Vec<String> = match &requested {
         Some(names) if !names.is_empty() => names.clone(),
-        _ => xpst_core::preflight::connected_destinations(&host),
+        _ => xpst_publish::batch::batch_destinations(|platform| host.enabled(platform)),
     };
 
     // The live-publish guard: `backfill` re-posts on its own, so it is off by
@@ -150,22 +161,20 @@ pub fn run(
     // neutral skip, never a gate failure and never a silent drop.
     let connected = xpst_core::preflight::connected_destinations(&host);
     for candidate in &candidates {
-        let video_path = downloads.join(format!("{}.mp4", candidate.video_id));
-        if !video_path.exists() {
-            // The shipped engine warns and skips: a record whose file is gone
-            // cannot be re-posted, and guessing a path would post the wrong
-            // video.
-            if !quiet && !json_mode {
-                let _ = write_text(
-                    out,
-                    &format!(
-                        "Video file not found for backfill: {}\n",
-                        candidate.video_id
-                    ),
-                );
-            }
-            continue;
-        }
+        // The shipped `engine.backfill` file rule: `<download_dir>/<video_id>.mp4`,
+        // one extension, no search. A record whose file is gone is a typed
+        // per-target failure — the shipped engine warns and skips it, and
+        // guessing a path would post the wrong video.
+        let video_path =
+            match xpst_publish::batch::resolve_backfill_target(&downloads, &candidate.video_id) {
+                Ok(path) => path,
+                Err(failure) => {
+                    if !quiet && !json_mode {
+                        let _ = write_text(out, &format!("{}\n", failure.message()));
+                    }
+                    continue;
+                }
+            };
         // The anti-bot gate, asked PER CANDIDATE with that candidate's own
         // `missing` set — the shipped `engine.backfill` → `post_manual(
         // missing_platforms)` shape (`engine.py:1370-1371`). Asking it once with
