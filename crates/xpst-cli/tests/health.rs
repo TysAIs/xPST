@@ -114,23 +114,19 @@ fn the_payload_carries_every_block_the_shipped_command_does() {
         .keys()
         .map(String::as_str)
         .collect();
-    // The block SET, not its order: `serde_json` sorts keys now that the
-    // byte-parity harness (and its `preserve_order` feature) is gone, so the
-    // Python insertion order is no longer the contract. A block added or
-    // dropped still fails here.
     assert_eq!(
-        sorted(keys),
+        keys,
         vec![
-            "circuit_breakers",
-            "network",
-            "platforms",
-            "quotas",
-            "rate_limit_cooldowns",
-            "sessions",
             "sources",
+            "platforms",
+            "circuit_breakers",
             "state",
+            "quotas",
+            "sessions",
+            "rate_limit_cooldowns",
+            "network",
         ],
-        "a block was added or dropped"
+        "a block was added, dropped or reordered"
     );
 }
 
@@ -242,17 +238,17 @@ fn every_provider_is_reported_including_the_disabled_ones() {
     let platforms = payload["platforms"].as_object().expect("platforms");
     let names: Vec<&str> = platforms.keys().map(String::as_str).collect();
     assert_eq!(
-        sorted(names),
+        names,
         vec![
-            "bluesky",
-            "facebook",
-            "instagram",
-            "messenger",
-            "rumble",
-            "threads",
-            "tiktok",
-            "x",
             "youtube",
+            "x",
+            "instagram",
+            "bluesky",
+            "tiktok",
+            "threads",
+            "messenger",
+            "facebook",
+            "rumble",
         ],
         "the local source is excluded and every other provider is present"
     );
@@ -272,7 +268,7 @@ fn the_sessions_block_reports_presence_and_age() {
     let payload = profile.build();
     let sessions = payload["sessions"].as_object().expect("sessions");
     let names: Vec<&str> = sessions.keys().map(String::as_str).collect();
-    assert_eq!(sorted(names), vec!["instagram", "x", "youtube"]);
+    assert_eq!(names, vec!["youtube", "x", "instagram"]);
     assert_eq!(payload["sessions"]["x"]["present"], Value::from(true));
     assert_eq!(payload["sessions"]["x"]["age_days"], Value::from(0));
     assert_eq!(
@@ -321,13 +317,13 @@ fn the_quota_block_is_the_status_document() {
         .map(String::as_str)
         .collect();
     assert_eq!(
-        sorted(keys),
+        keys,
         vec![
             "daily_limit",
-            "hourly_limit",
+            "used_today",
             "remaining",
-            "used_this_hour",
-            "used_today"
+            "hourly_limit",
+            "used_this_hour"
         ]
     );
     assert_eq!(youtube["daily_limit"], Value::from(5));
@@ -360,16 +356,16 @@ fn the_tiktok_source_row_is_the_shipped_document() {
         .map(String::as_str)
         .collect();
     assert_eq!(
-        sorted(keys),
+        keys,
         vec![
-            "cookies_available",
             "source",
-            "status",
-            "username",
-            "username_configured",
             "yt_dlp_installed",
-            "yt_dlp_path",
             "yt_dlp_version",
+            "yt_dlp_path",
+            "username_configured",
+            "username",
+            "cookies_available",
+            "status",
         ]
     );
     assert_eq!(tiktok["source"], Value::from("tiktok"));
@@ -403,7 +399,7 @@ fn the_network_block_is_the_documented_document() {
     let payload = profile.build();
     let network = payload["network"].as_object().expect("network");
     let keys: Vec<&str> = network.keys().map(String::as_str).collect();
-    assert_eq!(sorted(keys), vec!["detail", "error", "online"]);
+    assert_eq!(keys, vec!["online", "detail", "error"]);
     assert!(network["online"].is_boolean());
 }
 
@@ -424,25 +420,14 @@ fn the_mcp_document_omits_the_two_blocks_python_never_adds() {
         .map(String::as_str)
         .collect();
     assert_eq!(
-        sorted(keys),
+        keys,
         vec![
-            "circuit_breakers",
+            "sources",
             "platforms",
+            "circuit_breakers",
+            "state",
             "quotas",
             "rate_limit_cooldowns",
-            "sources",
-            "state",
         ]
     );
-}
-
-/// The key set of a JSON object, sorted.
-///
-/// `serde_json` renders a `BTreeMap` now that the byte-parity harness and its
-/// `preserve_order` feature are gone (M0.2), so a document's key ORDER is no
-/// longer the contract — only which keys it carries. These tests compare the
-/// sorted set so a block added or dropped still fails.
-fn sorted(mut keys: Vec<&str>) -> Vec<&str> {
-    keys.sort_unstable();
-    keys
 }

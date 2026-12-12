@@ -186,10 +186,8 @@ fn plan_id_for(context: &RequestContext<'_>, seed: &str) -> String {
 
 fn digest_for(inputs: &Value) -> String {
     // `plan_service.py` hashes `json.dumps(value, sort_keys=True,
-    // separators=(",", ":"))`. `serde_json::Map` is a `BTreeMap` (sorted) now
-    // that the byte-parity harness and its `preserve_order` feature are gone
-    // (M0.2), so the explicit sort is belt-and-braces — it keeps the digest
-    // contract visible and survives a future feature flip.
+    // separators=(",", ":"))`; `preserve_order` keeps insertion order, so the
+    // sort is explicit or the digest stops matching the Python engine.
     let mut document = inputs.clone();
     xpst_core::json::sort_keys_recursive(&mut document);
     sha256_hex(&serde_json::to_string(&document).unwrap_or_default())

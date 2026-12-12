@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn the_unknown_platform_payload_carries_pythons_keys() {
+    fn the_unknown_platform_payload_keeps_pythons_key_order() {
         let outcome = DisconnectOutcome {
             success: false,
             platform: Value::String("nope".to_string()),
@@ -290,19 +290,10 @@ mod tests {
             error: Some("Unknown platform: nope".to_string()),
         };
         let payload = xpst_config::output::to_json(&outcome.to_payload());
-        let mut keys: Vec<&str> = payload
-            .as_object()
-            .expect("object")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        // The key SET, not the order: `serde_json` renders a sorted map now that
-        // the byte-parity harness and its `preserve_order` feature are gone
-        // (M0.2), so Python's insertion order is no longer the contract.
-        keys.sort_unstable();
+        let keys: Vec<&String> = payload.as_object().expect("object").keys().collect();
         assert_eq!(
             keys,
-            ["disabled", "error", "platform", "removed", "success"]
+            ["success", "platform", "removed", "disabled", "error"]
         );
     }
 }

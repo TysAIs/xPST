@@ -56,9 +56,7 @@ use crate::{exit, flag, leaf_string, GlobalOptions};
 
 // The payload is a `serde_json` document (the canonical entries are), so these
 // builders are the `serde_json` twins of `crate::output`'s `xpst_config` ones.
-// `serde_json::Map` is a `BTreeMap` (sorted keys) now that the byte-parity
-// harness and its `preserve_order` feature are gone (M0.2), so the payload
-// renders alphabetically; the block SET is the contract here, not its order.
+// `serde_json` is built with `preserve_order`, so insertion order is Python's.
 
 /// An insertion-ordered JSON object.
 fn object(entries: Vec<(&str, Value)>) -> Value {

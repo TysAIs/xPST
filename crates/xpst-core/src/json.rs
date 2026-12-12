@@ -1,8 +1,8 @@
 //! JSON helpers shared by the engine's file writers.
 //!
-//! `serde_json::Map` is a `BTreeMap` (sorted keys) now that the byte-parity
-//! harness and its `preserve_order` feature are gone (M0.2). Python's
-//! `json.dumps(..., sort_keys=True)` is the same contract, and the
+//! `serde_json` is built with `preserve_order` (workspace `Cargo.toml`), so a
+//! [`serde_json::Map`] keeps insertion order. Python's
+//! `json.dumps(..., sort_keys=True)` is the opposite contract, and the
 //! documents that use it (`devices.json`, `ban_risk_acknowledgements.json`, the
 //! MCP tool text) are byte-compared with the shipped engine, so the sort has to
 //! be explicit.

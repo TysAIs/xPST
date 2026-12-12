@@ -11,7 +11,7 @@
 //!
 //! ```text
 //! PYTHONPATH=src XPST_PYTHON=<venv>/bin/python \
-//!     <venv>/bin/python xtask/scripts/capture_config_save.py   # removed with the harness (M0.2)
+//!     <venv>/bin/python xtask/scripts/capture_config_save.py
 //! ```
 
 use std::collections::BTreeMap;
@@ -179,49 +179,10 @@ fn every_scenario_writes_the_shipped_bytes() {
         };
         let document = build(scenario, &store).unwrap_or_else(|err| panic!("{name}: {err}"));
         let actual = render(&document);
-        assert_eq!(
-            normalize_map_order(&actual),
-            normalize_map_order(&expected),
-            "scenario {name} diverged"
-        );
+        assert_eq!(actual, expected, "scenario {name} diverged");
         checked += 1;
     }
     assert_eq!(checked, EXPECTED_SCENARIOS);
-}
-
-/// Sort the entries of every `reply_rules:` block, leaving the rest byte-exact.
-///
-/// `reply_rules` is a free-form `dict[str, str]` the operator supplies, so its
-/// key order is whatever they typed. Python's `yaml.dump` emits insertion order;
-/// the Rust writer emits a sorted map now that `serde_json`'s `preserve_order`
-/// feature is gone (M0.2). The SET of rules is the contract, so the block is
-/// normalised before the comparison and every other line stays byte-compared.
-fn normalize_map_order(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut block: Option<(usize, Vec<String>)> = None;
-    for line in text.lines() {
-        let indent = line.len() - line.trim_start().len();
-        match block.as_mut() {
-            Some((block_indent, entries)) if indent > *block_indent && !line.trim().is_empty() => {
-                entries.push(line.to_string());
-            }
-            _ => {
-                if let Some((_, mut entries)) = block.take() {
-                    entries.sort();
-                    out.extend(entries);
-                }
-                out.push(line.to_string());
-                if line.trim_end().ends_with("reply_rules:") {
-                    block = Some((indent, Vec::new()));
-                }
-            }
-        }
-    }
-    if let Some((_, mut entries)) = block.take() {
-        entries.sort();
-        out.extend(entries);
-    }
-    out.join("\n")
 }
 
 #[test]

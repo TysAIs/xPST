@@ -1,8 +1,7 @@
 //! Byte parity for the six analytics-backed read routes.
 //!
-//! The fixture under `tests/fixtures/analytics/` was captured by
-//! `xtask/scripts/capture_analytics_routes.py` (removed with the parity harness
-//! in M0.2) from the REAL Python dashboard:
+//! The fixture under `tests/fixtures/analytics/` is captured by
+//! `xtask/scripts/capture_analytics_routes.py` from the REAL Python dashboard:
 //! a fictional `state.json` plus an `analytics.db` created by Python's
 //! `AnalyticsStore`, driven through `TestClient` with the clock pinned to
 //! `2026-11-20T12:00:00Z`. `expected/<route>.json` is the response body
@@ -10,11 +9,10 @@
 //!
 //! This test copies the fixture into a scratch directory (the store opens and
 //! may touch the file), serves the same requests from the Rust router with the
-//! same pinned clock, and compares the bodies as parsed documents. It compared
-//! them byte for byte until M0.2 removed `serde_json`'s `preserve_order`
-//! feature: the Rust renderer now sorts keys, so the Python capture's key order
-//! is no longer reproducible — but every key and value still is, which is what
-//! a client that parses the body actually sees.
+//! same pinned clock, and compares the bodies byte for byte. A shape-only
+//! comparison would pass while a client that parses the body still saw a
+//! different document, which is exactly what the CLI `--json` parity work
+//! already refuses to accept.
 
 mod common;
 
@@ -110,14 +108,9 @@ async fn every_analytics_route_matches_the_python_body_byte_for_byte() {
             "{name} ({path}) status differs from the capture"
         );
         let want = expected(name);
-        // Compared as a parsed document, not as bytes: `serde_json` renders a
-        // sorted map now that the byte-parity harness and its `preserve_order`
-        // feature are gone (M0.2), so the Python capture's key ORDER is no
-        // longer the contract. Every key and every value still is.
-        let want: Value = serde_json::from_slice(&want).expect("captured body is JSON");
-        let got: Value = serde_json::from_slice(&body).expect("served body is JSON");
         assert_eq!(
-            got, want,
+            String::from_utf8_lossy(&body),
+            String::from_utf8_lossy(&want),
             "{name} ({path}) body differs from the Python capture"
         );
         checked += 1;
@@ -210,12 +203,7 @@ async fn the_default_outcome_request_is_the_recorded_report() {
     let state = pinned_state(&dir, 1_795_176_000_000);
     let (status, body) = get_bytes(state, "/api/analytics/outcomes?live=0").await;
     assert_eq!(status, StatusCode::OK);
-    // The recorded report as a document, not as bytes — see the note on
-    // `every_analytics_route_matches_the_python_body_byte_for_byte`.
-    let want: Value =
-        serde_json::from_slice(&expected("analytics_outcomes")).expect("captured report is JSON");
-    let got: Value = serde_json::from_slice(&body).expect("served report is JSON");
-    assert_eq!(got, want);
+    assert_eq!(body, expected("analytics_outcomes"));
 }
 
 /// An unknown video id is Python's `404 {"detail": …}`, not an empty document.

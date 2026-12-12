@@ -53,8 +53,8 @@ pub fn run(
 /// The document is loaded through [`xpst_state::status::effective_state`] — the
 /// same tolerant loader `status` and `failures list` use, including the in-memory
 /// v1 migration — and written back with Python's `json.dump` separators and the
-/// key order the file on disk carried (see [`ordered_document`]), so the written
-/// file is byte-identical to the Python engine's.
+/// key order it was read in (`serde_json` is built with `preserve_order`), so the
+/// written file is byte-identical to the Python engine's.
 pub fn clear(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,
@@ -180,66 +180,9 @@ fn save_state(dir: &Path, document: &Value) -> Result<(), String> {
         }
         let _ = std::fs::copy(&path, dir.join("state.json.forensic"));
     }
-    let text = xpst_config::python_style_json(&ordered_document(&path, document))
+    let text = xpst_config::python_style_json(&crate::output::from_json(document))
         .map_err(|error| format!("cannot render state: {error}"))?;
     crate::fsutil::write_private(&path, text.as_bytes())
-}
-
-/// The mutated document, in the key order the file on disk carried.
-///
-/// `serde_json` sorts object keys now that the byte-parity harness and its
-/// `preserve_order` feature are gone (M0.2), so a document that came through
-/// [`xpst_state::status::effective_state`] has lost the order the file had. The
-/// shipped `StateStore._atomic_write` writes the dict it mutated, so a
-/// `failures clear` that reordered the operator's `state.json` would be a
-/// whole-file difference for the same facts — and the one writer in this crate
-/// that does not go through `StateManager` (whose `State::key_order` keeps the
-/// order) is this one.
-///
-/// The file is re-read into the insertion-ordered [`xpst_config::Value`] for
-/// its order alone; keys the file did not carry (a migration's additions) keep
-/// the document's own order and go last, which is `setdefault`'s append.
-fn ordered_document(path: &Path, document: &Value) -> xpst_config::Value {
-    let reference = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<xpst_config::Value>(&text).ok());
-    match &reference {
-        Some(reference) => reorder_like(document, reference),
-        None => crate::output::from_json(document),
-    }
-}
-
-/// Rebuild `document` in `reference`'s key order, recursively.
-fn reorder_like(document: &Value, reference: &xpst_config::Value) -> xpst_config::Value {
-    use xpst_config::Value as Out;
-    match (document, reference) {
-        (Value::Object(map), Out::Mapping(order)) => {
-            let mut out = xpst_config::Mapping::new();
-            let mut emitted: Vec<&str> = Vec::new();
-            for (key, value) in order.iter() {
-                let Some(name) = key.as_str() else { continue };
-                if let Some(entry) = map.get(name) {
-                    out.insert(Out::String(name.to_string()), reorder_like(entry, value));
-                    emitted.push(name);
-                }
-            }
-            for (name, entry) in map {
-                if emitted.contains(&name.as_str()) {
-                    continue;
-                }
-                out.insert(Out::String(name.clone()), reorder_like(entry, &Out::Null));
-            }
-            Out::Mapping(out)
-        }
-        (Value::Array(items), Out::Sequence(order)) => Out::Sequence(
-            items
-                .iter()
-                .enumerate()
-                .map(|(index, item)| reorder_like(item, order.get(index).unwrap_or(&Out::Null)))
-                .collect(),
-        ),
-        (other, _) => crate::output::from_json(other),
-    }
 }
 
 fn render_text(queue: &[Value]) -> String {
