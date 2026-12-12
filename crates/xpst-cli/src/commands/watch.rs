@@ -152,6 +152,22 @@ pub fn run(
         );
     }
 
+    // The interrupt channel: the shipped loop's `except KeyboardInterrupt`
+    // prints `Stopped by user` and breaks, and its `time.sleep` is interrupted
+    // by the signal rather than run to completion. A Rust `thread::sleep` is
+    // NOT interrupted by a signal, so the handler is installed here and the
+    // sleep waits on the channel instead — otherwise Ctrl+C would sit out the
+    // whole interval (15 minutes by default) before the loop noticed.
+    //
+    // Installed BEFORE the pidfile is taken, because Python's SIGINT handling
+    // exists from process start: a Ctrl+C that lands between `acquire_pidfile`
+    // and the first `time.sleep` raises `KeyboardInterrupt` there too. With the
+    // handler installed after the acquire, that window killed the process with
+    // the default SIGINT action (exit by signal, no `Stopped by user`, pidfile
+    // left behind) — `a_concurrent_invocation_is_refused_while_the_loop_holds_
+    // the_lock` interrupts as soon as the pidfile appears and caught it.
+    let interrupts = Interrupts::install();
+
     // The single-instance guard, held for the whole loop.
     let _guard = match Pidfile::acquire(&config_dir) {
         Ok(guard) => guard,
@@ -166,6 +182,16 @@ pub fn run(
             return exit::GENERAL;
         }
     };
+
+    // A Ctrl+C that arrived while the guard was being taken is honoured before
+    // the first cycle, so an immediate interrupt is a clean stop rather than a
+    // full cycle followed by one.
+    if interrupts.pending() {
+        if !quiet {
+            let _ = write_text(out, "\nStopped by user\n");
+        }
+        return exit::SUCCESS;
+    }
 
     let downloads = download_dir(&view, &env);
     let host = Host::new(&view, &config_dir, &env);
@@ -182,13 +208,8 @@ pub fn run(
             return exit::GENERAL;
         }
     };
-    // The interrupt channel: the shipped loop's `except KeyboardInterrupt`
-    // prints `Stopped by user` and breaks, and its `time.sleep` is interrupted
-    // by the signal rather than run to completion. A Rust `thread::sleep` is
-    // NOT interrupted by a signal, so the handler is installed here and the
-    // sleep waits on the channel instead — otherwise Ctrl+C would sit out the
-    // whole interval (15 minutes by default) before the loop noticed.
-    let interrupts = Interrupts::install();
+    // The interrupt channel was installed BEFORE the pidfile (see above), so a
+    // Ctrl+C that lands while the guard is being taken is already queued.
     let owner = format!("xpst-cli:{}", std::process::id());
     let batch = xpst_publish::candidates::BatchContext {
         runtime: Some(&runtime),
@@ -471,23 +492,31 @@ impl Interrupts {
         {
             use std::sync::mpsc;
             let (sender, receiver) = mpsc::channel::<()>();
-            // `tokio::signal` needs a runtime; this one is tiny and lives for
-            // the process, so the handler outlives every cycle.
+            // `tokio::signal` needs a runtime, and `signal()` REGISTERS the
+            // handler when it is called — so the runtime is built and entered
+            // here, on the caller's thread, and only the `recv()` loop moves to
+            // the worker. Spawning the thread first and registering inside it
+            // left a window where a SIGINT still had the default action (kill
+            // the process, no `Stopped by user`, pidfile left behind), which is
+            // exactly what an interrupt issued as soon as the pidfile appeared
+            // hit.
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return Self { receiver: None };
+            };
+            let stream = {
+                let _entered = runtime.enter();
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+            };
+            let Ok(mut interrupt) = stream else {
+                return Self { receiver: None };
+            };
             let installed = std::thread::Builder::new()
                 .name("xpst-watch-signals".to_string())
                 .spawn(move || {
-                    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    else {
-                        return;
-                    };
                     runtime.block_on(async move {
-                        let Ok(mut interrupt) = tokio::signal::unix::signal(
-                            tokio::signal::unix::SignalKind::interrupt(),
-                        ) else {
-                            return;
-                        };
                         while interrupt.recv().await.is_some() {
                             if sender.send(()).is_err() {
                                 return;
@@ -515,6 +544,19 @@ impl Interrupts {
             }
         }
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds.max(1.0)));
+        false
+    }
+
+    /// Whether an interrupt is already queued (a Ctrl+C that landed while the
+    /// pidfile was being taken). Non-blocking: `try_recv` on the same channel
+    /// [`Self::wait`] reads, so the signal is consumed exactly once.
+    fn pending(&self) -> bool {
+        #[cfg(unix)]
+        {
+            if let Some(receiver) = &self.receiver {
+                return receiver.try_recv().is_ok();
+            }
+        }
         false
     }
 }
