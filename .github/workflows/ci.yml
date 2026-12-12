@@ -7,8 +7,65 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Path gate for the Python half of this workflow (plan §7/§8: lean CI).
+  #
+  # The Rust engine is the surface under active development; the Python tree is
+  # the shipped engine it replaces. Running 12 Python legs on a PR that only
+  # touches `crates/**` costs ~11 runner-hours for no signal, so the Python jobs
+  # below are gated on this job's outputs.
+  #
+  # Why a job-level `if:` and not `on.pull_request.paths`: a workflow skipped by
+  # a path filter creates no check run at all, so the twelve `... / Python 3.x`
+  # contexts in the `main` ruleset would sit Pending forever and block every
+  # merge. A job skipped by `if:` still creates its check run and reports
+  # Success, which is what a required context needs.
+  #
+  # Fail-closed: an output is only `'false'` when the filter ran and matched
+  # nothing. If this job fails, the output is empty, `!= 'false'` holds, and the
+  # full matrix runs — a broken filter can cost runner time, never coverage.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # `python` is the plan's own list. `docker` is that list plus every other
+      # input the image build consumes (the Dockerfile stages copy `ui/`,
+      # `assets/` and `packaging/`), so a Dockerfile- or UI-only change still
+      # smoke-tests the image instead of silently skipping it.
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            python:
+              - 'src/**'
+              - 'tests/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+            docker:
+              - 'src/**'
+              - 'tests/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'Dockerfile'
+              - 'docker-entrypoint.sh'
+              - '.dockerignore'
+              - 'ui/**'
+              - 'assets/**'
+              - 'packaging/**'
+
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    needs: changes
+    # `always()` is load-bearing: without it a failed `changes` job would skip
+    # this one, and a skipped job reports Success — the gate would fail open.
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.python != 'false')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -140,6 +197,8 @@ jobs:
 
   lockfile:
     name: Lockfile freshness
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.python != 'false')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -262,6 +321,8 @@ jobs:
 
   docker:
     name: Docker build smoke
+    needs: changes
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.docker != 'false')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -274,9 +335,16 @@ jobs:
 
   # Rust engine rebuild, phase P0 (docs/PROPOSAL-RUST-REBUILD.md §5).
   #
-  # This lane is additive: the Python matrix above stays the shipped surface and
-  # is neither replaced nor weakened. It gates the workspace under `crates/` and
-  # `xtask/`, which `src-tauri` is deliberately not a member of.
+  # This lane gates the workspace under `crates/` and `xtask/`, which `src-tauri`
+  # is deliberately not a member of. It is the surface under active development,
+  # so it runs on every PR and is the one job a Rust-only change pays for.
+  #
+  # The four Python-parity gates that used to live here (CLI parity manifest,
+  # local-surface replay, live-post fixture, parity ledger) were removed in M0.1
+  # of the rebuild plan: they compared this engine against the Python engine it
+  # replaces, which is exactly the coupling the rebuild is removing. The Rust
+  # tests that replay the captured fixtures still run in `cargo test --workspace`
+  # above; only the "re-capture from Python and diff" steps are gone.
   rust:
     name: Rust engine (P0 scaffold)
     runs-on: ubuntu-latest
@@ -312,44 +380,6 @@ jobs:
 
       - name: Tests
         run: cargo test --workspace
-
-      # The capture script introspects the real Click tree, so it needs the
-      # Python engine importable. `[mcp]` is required as well: the local-surface
-      # check below replays `mcp list`, and without the extra the Python engine
-      # answers `MCP_EXTRA_MISSING` where the Rust engine serves the registry.
-      #
-      # `cargo xtask parity` compares the *command surface* (not the raw bytes:
-      # provenance names the local commit, and Click's flag-default sentinel
-      # varies by version), so this is the same check a developer runs.
-      - name: CLI parity manifest is current
-        run: |
-          python -m pip install --quiet -e ".[mcp]"
-          XPST_PYTHON=python cargo xtask parity
-
-      # The Rust tests replay checked-in fixtures captured from the Python
-      # engine. This runs the same scenarios against BOTH engines in one go, so
-      # a behaviour change on the Python side is caught here rather than at the
-      # next fixture refresh. `target/debug/xpst` was built by the test step.
-      - name: Local surface matches the Python engine
-        run: |
-          XPST_PYTHON=python python xtask/scripts/capture_local_surface.py \
-            --check-with target/debug/xpst
-
-      # The live `post` path's fixture is captured from the shipped engine
-      # driving `xpst post` in-process against an `httpx.MockTransport` that
-      # emulates the five AT Protocol endpoints. Re-capturing it here proves the
-      # committed fixture is still what the Python engine produces — the same
-      # guard the local-surface fixture has, for the one path a subprocess
-      # harness cannot reach (the transport has to be injected).
-      - name: Live post fixture is current
-        run: |
-          python xtask/scripts/capture_post_live.py --write
-          git diff --exit-code -- crates/xpst-publish/tests/fixtures/python_post_live.json
-
-      # The ledger is generated from the engine's own tables; this fails when
-      # someone implements a command without regenerating the doc.
-      - name: Parity ledger is current
-        run: cargo xtask ledger
 
       - name: Build release binary
         run: cargo build --release -p xpst-cli
