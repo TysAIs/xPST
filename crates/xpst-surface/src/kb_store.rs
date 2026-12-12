@@ -19,8 +19,6 @@ use std::path::Path;
 
 use xpst_config::{Mapping, Value};
 
-use xpst_config::output::from_json;
-
 /// A store file Python raises out of the loader for: the exception line.
 pub type LoadResult<T> = Result<T, String>;
 
@@ -60,6 +58,12 @@ fn python_type(value: &serde_json::Value) -> &'static str {
 ///
 /// `Ok(None)` means "missing, or quarantined" — both leave the store empty.
 /// `Err` is the exception line Python would print before exiting 1.
+///
+/// The object is decoded straight into the insertion-ordered [`Mapping`] rather
+/// than through `serde_json::Value`: `serde_json` sorts object keys now that the
+/// byte-parity harness and its `preserve_order` feature are gone (M0.2), and the
+/// store's FILE ORDER is behaviour — `kb_query` returns the first `k` matches in
+/// load order, exactly as Python's `dict` iteration does.
 fn read_object(path: &Path) -> LoadResult<Option<Mapping>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -72,8 +76,14 @@ fn read_object(path: &Path) -> LoadResult<Option<Mapping>> {
     };
     match parsed {
         serde_json::Value::Object(_) => {
-            let converted = from_json(&parsed);
-            Ok(Some(converted.as_mapping().cloned().unwrap_or_default()))
+            // Re-decode with an order-preserving deserializer. `serde_json`'s
+            // own `Value` has already lost the order, so the text is parsed
+            // again into `xpst_config::Value`, whose `Mapping` is a `Vec`.
+            let ordered: Value = match serde_json::from_str(&text) {
+                Ok(value) => value,
+                Err(error) => return Ok(quarantine(path, &error.to_string())),
+            };
+            Ok(Some(ordered.as_mapping().cloned().unwrap_or_default()))
         }
         other => Err(format!(
             "AttributeError: '{}' object has no attribute 'items'",

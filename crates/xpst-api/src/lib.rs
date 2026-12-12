@@ -32,8 +32,9 @@
 //! and MCP surfaces render, and `tests/analytics_parity.rs` compares the bodies
 //! byte for byte against a capture from the real Python app over a seeded
 //! fixture (a fictional `state.json` and an `analytics.db` created by Python's
-//! `AnalyticsStore`, clock pinned). Re-capture with
-//! `cargo xtask analytics-routes --write`.
+//! `AnalyticsStore`, clock pinned). The re-capture command
+//! (`cargo xtask analytics-routes --write`) was removed with the parity harness
+//! in M0.2, so the fixture is frozen with the Python tree.
 //!
 //! # Public by design, and nothing else
 //!

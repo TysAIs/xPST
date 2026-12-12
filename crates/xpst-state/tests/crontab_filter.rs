@@ -9,7 +9,7 @@
 //! Regenerate with:
 //!
 //! ```text
-//! PYTHONPATH=src python xtask/scripts/capture_crontab_filter.py
+//! PYTHONPATH=src python xtask/scripts/capture_crontab_filter.py   # removed with the harness (M0.2)
 //! ```
 
 use serde_json::Value;

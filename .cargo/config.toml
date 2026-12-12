@@ -1,4 +1,5 @@
 # `cargo xtask <command>` runs the dev-automation binary in `xtask/`.
-# See crates/README.md: `cargo xtask parity` and `cargo xtask size`.
+# See crates/README.md: `cargo xtask size` (the parity/ledger commands were
+# removed with the parity harness in M0.2).
 [alias]
 xtask = "run --quiet --package xtask --"

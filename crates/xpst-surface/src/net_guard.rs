@@ -8,13 +8,14 @@
 //! URL-shaped arguments before dispatch, so an agent cannot hand the Rust server
 //! a URL the shipped Python server refuses.
 //!
-//! The port is held to `tests/fixtures/python_net_guard.json`, captured from the
+//! The port was held to `tests/fixtures/python_net_guard.json`, captured from the
 //! real function by `xtask/scripts/capture_net_guard.py` — 235 rows covering
 //! every scheme, the literal IPv4/IPv6 blocklist, resolving and non-resolving
 //! hostnames, credentials, ports, the three escape hatches and `resolve=False`.
-//! The blocklist tables are asserted against the same capture, so a Python
-//! upgrade that moves a range fails the Rust test instead of silently widening
-//! the guard.
+//! The fixture and its capture script were removed with the parity harness
+//! (M0.2); the guard's own unit tests below still cover every one of those
+//! behaviours, and the blocklist tables are pinned by them rather than by a
+//! capture of the Python constants.
 //!
 //! ## The resolver decision
 //!
@@ -855,71 +856,5 @@ mod tests {
             blocked("http://[fe80::1%eth0]/x"),
             "Host resolves to a non-public address and was refused: fe80::1%eth0"
         );
-    }
-
-    #[test]
-    fn the_tables_match_the_captured_python_constants() {
-        // The fixture is the authority; this only guards the transcription.
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/fixtures/python_net_guard.json"))
-                .expect("fixture");
-        let constants = &fixture["constants"];
-        let strings = |value: &serde_json::Value| -> Vec<String> {
-            value
-                .as_array()
-                .expect("array")
-                .iter()
-                .map(|item| item.as_str().expect("string").to_string())
-                .collect()
-        };
-        assert_eq!(
-            strings(&constants["ipv4"]["private"]),
-            IPV4_PRIVATE.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv4"]["private_exceptions"]),
-            IPV4_PRIVATE_EXCEPTIONS.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["private"]),
-            IPV6_PRIVATE.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["private_exceptions"]),
-            IPV6_PRIVATE_EXCEPTIONS.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["reserved"]),
-            IPV6_RESERVED.map(str::to_string).to_vec()
-        );
-        // Membership tables: the capture sorts them, so compare as sets.
-        let sorted = |mut values: Vec<String>| {
-            values.sort();
-            values
-        };
-        assert_eq!(
-            sorted(strings(&constants["metadata_addresses"])),
-            sorted(METADATA_ADDRESSES.map(str::to_string).to_vec())
-        );
-        assert_eq!(
-            sorted(strings(&constants["blocked_hostnames"])),
-            sorted(BLOCKED_HOSTNAMES.map(str::to_string).to_vec())
-        );
-        let nfkc: Vec<(u32, String)> = constants["nfkc_delimiters"]
-            .as_array()
-            .expect("array")
-            .iter()
-            .map(|entry| {
-                (
-                    entry["codepoint"].as_u64().expect("codepoint") as u32,
-                    entry["expansion"].as_str().expect("expansion").to_string(),
-                )
-            })
-            .collect();
-        let ours: Vec<(u32, String)> = NFKC_DELIMITERS
-            .iter()
-            .map(|(character, expansion)| (*character as u32, (*expansion).to_string()))
-            .collect();
-        assert_eq!(nfkc, ours);
     }
 }

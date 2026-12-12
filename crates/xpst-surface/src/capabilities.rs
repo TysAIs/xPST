@@ -10,11 +10,12 @@
 //! contract's tables (`DESTINATION_CONTENT_PROFILES`, `CONTENT_TYPES`,
 //! `media.specs.PLATFORM_SPECS`), which is a large data port with no behaviour
 //! of its own; transcribing it into Rust would make a typo invisible. Instead
-//! `xtask/scripts/capture_capabilities.py` runs the shipped Python and writes
+//! `xtask/scripts/capture_capabilities.py` ran the shipped Python and wrote
 //! `resources/capabilities.json` as the exact bytes `json_output()` prints, and
-//! `xtask/scripts/capture_local_surface.py --check-with` diffs the Rust payload
-//! against a live `python -m xpst capabilities --json` on every CI run — so a
-//! Python-side change fails the build until the resource is refreshed.
+//! `xtask/scripts/capture_local_surface.py --check-with` diffed the Rust payload
+//! against a live `python -m xpst capabilities --json` on every CI run. Both
+//! scripts were removed with the parity harness (M0.2); the resource is frozen
+//! with the Python tree, and the test below pins its section set.
 //!
 //! Two renderers read the same bytes: the CLI writes [`DOCUMENT`] verbatim
 //! (compact, Python's `json.dumps` separators, trailing newline), and the MCP
@@ -28,9 +29,12 @@ pub const DOCUMENT: &str = include_str!("resources/capabilities.json");
 
 /// The document as a value, for a surface that nests it in a larger payload.
 ///
-/// `serde_json` is built with `preserve_order`, so the key order the capture
-/// recorded survives the round trip — which is what makes the nested render
-/// byte-identical to Python's.
+/// `serde_json::Map` is a `BTreeMap` (sorted keys) now that the byte-parity
+/// harness and its `preserve_order` feature are gone (M0.2), so the parsed
+/// document's keys come back alphabetical. The CLI writes [`DOCUMENT`] verbatim
+/// (that is the byte-identical path); a surface that nests the parsed value
+/// renders sorted keys, which is what the MCP tool's own `indent=2` payload
+/// carries.
 pub fn document() -> Result<Value, String> {
     serde_json::from_str(DOCUMENT).map_err(|error| format!("embedded capability document: {error}"))
 }
@@ -40,27 +44,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_embedded_document_parses_and_keeps_its_key_order() {
+    fn the_embedded_document_parses_and_carries_every_section() {
         let document = document().expect("the embedded document is valid JSON");
-        let keys: Vec<&str> = document
+        let mut keys: Vec<&str> = document
             .as_object()
             .expect("the document is an object")
             .keys()
             .map(String::as_str)
             .collect();
+        // The section SET, not the order: `serde_json` renders a sorted map now
+        // that the byte-parity harness and its `preserve_order` feature are gone
+        // (M0.2), so the capture's key order is no longer the contract.
+        keys.sort_unstable();
         assert_eq!(
             keys,
             vec![
-                "contract_version",
                 "content_types",
-                "publish_destinations",
-                "platforms",
-                "format_routes",
-                "envelopes",
-                "publish_routes",
+                "contract_version",
                 "declared_but_unimplemented",
+                "envelopes",
+                "format_routes",
+                "platforms",
+                "publish_destinations",
+                "publish_routes",
             ],
-            "the captured document's key order is the parity surface"
+            "a section was added or dropped from the captured document"
         );
         assert_eq!(document["contract_version"], 2);
         assert!(

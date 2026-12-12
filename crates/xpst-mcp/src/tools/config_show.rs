@@ -267,31 +267,39 @@ mod tests {
     fn the_captured_model_carries_every_section_python_serves() {
         let document: Value = serde_json::from_str(MODEL).expect("fixture parses");
         let model = &document["model"];
+        // The section SET, not the order: `serde_json` renders a sorted map now
+        // that the byte-parity harness and its `preserve_order` feature are gone
+        // (M0.2), so the capture's key order is no longer the contract.
+        let mut sections: Vec<String> = model
+            .as_object()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        sections.sort();
         assert_eq!(
-            model
-                .as_object()
-                .map(|map| map.keys().cloned().collect::<Vec<_>>()),
-            Some(vec![
+            sections,
+            vec![
                 "accounts".to_string(),
-                "video".to_string(),
                 "monitoring".to_string(),
-                "schedule".to_string(),
-                "reliability".to_string(),
                 "notifications".to_string(),
-                "rate_limits".to_string()
-            ])
+                "rate_limits".to_string(),
+                "reliability".to_string(),
+                "schedule".to_string(),
+                "video".to_string()
+            ]
         );
         let accounts = model["accounts"].as_object().expect("accounts");
+        let mut platforms: Vec<String> = accounts.keys().cloned().collect();
+        platforms.sort();
         assert_eq!(
-            accounts.keys().cloned().collect::<Vec<_>>(),
+            platforms,
             vec![
-                "tiktok".to_string(),
-                "youtube".to_string(),
-                "x".to_string(),
                 "instagram".to_string(),
-                "threads".to_string(),
+                "local".to_string(),
                 "messenger".to_string(),
-                "local".to_string()
+                "threads".to_string(),
+                "tiktok".to_string(),
+                "x".to_string(),
+                "youtube".to_string()
             ]
         );
         assert_eq!(

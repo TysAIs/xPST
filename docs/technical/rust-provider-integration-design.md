@@ -565,6 +565,6 @@ result lines: 133  passed: 1257  failed: 0
 ```
 
 `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
-warnings`, `cargo xtask parity` and `cargo xtask ledger` are the other gates that
-tree passes. A docs-only branch changes none of them; re-run them on whatever
+warnings`, `cargo xtask parity` and `cargo xtask ledger` were the other gates that
+tree passed (both subcommands were removed with the parity harness in M0.2). A docs-only branch changes none of them; re-run them on whatever
 commit you are reading this at rather than quoting the number above.

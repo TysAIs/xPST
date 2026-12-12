@@ -21,7 +21,7 @@
 //!
 //! ```text
 //! PYTHONPATH=src XPST_PYTHON=<venv>/bin/python \
-//!     python xtask/scripts/capture_server_launch.py
+//!     python xtask/scripts/capture_server_launch.py   # removed with the harness (M0.2)
 //! ```
 //!
 //! and run both engines over the same scenarios (what CI does) with
@@ -34,7 +34,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 const FIXTURE: &str = include_str!("fixtures/server_launch.json");
 
@@ -334,7 +333,13 @@ fn mask_peer_ports(text: &str) -> String {
 struct Probe {
     path: String,
     status: Option<u16>,
-    sha256: Option<String>,
+    /// The body verbatim, when one was read.
+    ///
+    /// The fixture records a digest, but the comparison parses both sides:
+    /// `serde_json` renders a sorted map now that the byte-parity harness and
+    /// its `preserve_order` feature are gone (M0.2), so a JSON body's key ORDER
+    /// is no longer the contract — its content is.
+    body: Option<String>,
 }
 
 /// One GET, recorded as status + body digest.
@@ -346,7 +351,7 @@ fn probe(host: &str, port: u16, path: &str) -> Probe {
             return Probe {
                 path: path.to_string(),
                 status: None,
-                sha256: Some(error.to_string()),
+                body: Some(error.to_string()),
             }
         }
     };
@@ -357,7 +362,7 @@ fn probe(host: &str, port: u16, path: &str) -> Probe {
         return Probe {
             path: path.to_string(),
             status: None,
-            sha256: Some("write failed".to_string()),
+            body: Some("write failed".to_string()),
         };
     }
     let mut raw = Vec::new();
@@ -375,12 +380,22 @@ fn probe(host: &str, port: u16, path: &str) -> Probe {
     Probe {
         path: path.to_string(),
         status,
-        sha256: Some(hex(&Sha256::digest(body.as_bytes()))),
+        body: Some(body),
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+/// Two bodies are the same document.
+///
+/// JSON is compared as a parsed value, so key order does not matter; anything
+/// else is compared byte for byte.
+fn bodies_match(want: &str, got: &str) -> bool {
+    match (
+        serde_json::from_str::<Value>(want),
+        serde_json::from_str::<Value>(got),
+    ) {
+        (Ok(want), Ok(got)) => want == got,
+        _ => want == got,
+    }
 }
 
 /// What one engine did for one scenario.
@@ -751,14 +766,22 @@ fn every_scenario_matches_the_python_engine() {
         }
         for (want, got) in want_bodies.iter().zip(actual.bodies.iter()) {
             let want_status = want["status"].as_u64().map(|code| code as u16);
-            let want_sha = want["sha256"].as_str().map(str::to_string);
-            if want_status != got.status || want_sha != got.sha256 {
+            if want_status != got.status {
                 failures.push(format!(
-                    "{name}: body {} python={want_status:?}/{:?} rust={:?}/{:?}",
-                    got.path,
-                    want_sha.as_deref().map(|sha| &sha[..12.min(sha.len())]),
-                    got.status,
-                    got.sha256.as_deref().map(|sha| &sha[..12.min(sha.len())])
+                    "{name}: body {} status python={want_status:?} rust={:?}",
+                    got.path, got.status
+                ));
+                continue;
+            }
+            // The body is compared by CONTENT, not by digest: a JSON document's
+            // key order is no longer the contract (see `Probe::body`). A body
+            // that is not JSON is still compared byte for byte.
+            let want_body = want["body"].as_str().unwrap_or_default();
+            let got_body = got.body.as_deref().unwrap_or_default();
+            if !bodies_match(want_body, got_body) {
+                failures.push(format!(
+                    "{name}: body {} differs\n--- python ---\n{want_body}\n--- rust ---\n{got_body}",
+                    got.path
                 ));
             }
         }

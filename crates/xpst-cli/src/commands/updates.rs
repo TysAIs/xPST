@@ -205,13 +205,23 @@ mod tests {
     }
 
     #[test]
-    fn the_document_has_the_four_sections_in_order() {
+    fn the_document_has_the_four_sections() {
         let document = components("pip");
-        let keys: Vec<&String> = document.as_object().unwrap().keys().collect();
+        let mut keys: Vec<&str> = document
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        // The section SET, not the order: `serde_json` renders a sorted map now
+        // that the byte-parity harness and its `preserve_order` feature are gone
+        // (M0.2), so `check_update_components`' insertion order is no longer the
+        // contract. A section added or dropped still fails here.
+        keys.sort_unstable();
         assert_eq!(
             keys,
-            vec!["app", "packages", "helpers", "provider_metadata"],
-            "section order drifted from `check_update_components`"
+            vec!["app", "helpers", "packages", "provider_metadata"],
+            "a section was added or dropped"
         );
         assert_eq!(document["app"][0]["update_mode"], json!("pip"));
         assert_eq!(document["packages"], json!([]));

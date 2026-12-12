@@ -390,7 +390,8 @@ pub fn python_style_json(value: &Value) -> Result<String, String> {
 
 /// The captured Python config model: every field of every section with its
 /// default, plus the class name and dataclass defaults of each nested
-/// dataclass. Regenerate with `scripts/capture_mcp_tool_registry.py`; never
+/// dataclass. It was captured with `scripts/capture_mcp_tool_registry.py`
+/// (removed with the parity harness, M0.2) and is frozen with the Python tree; never
 /// edit by hand.
 ///
 /// Two surfaces read it — the MCP `xpst_config_show` tool and the `diagnostics`

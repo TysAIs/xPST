@@ -652,3 +652,45 @@ fn schedule_remove_escapes_control_characters_in_the_written_file() {
     let listed: serde_json::Value = serde_json::from_str(out.trim()).expect("valid JSON");
     assert_eq!(listed[0]["id"], "id-1");
 }
+
+/// `failures clear` rewrites `state.json` in the FILE's own key order.
+///
+/// The shipped `StateStore._atomic_write` writes the dict it mutated, so the
+/// order an operator's file carried survives a clear. `serde_json` sorts object
+/// keys now that the byte-parity harness and its `preserve_order` feature are
+/// gone (M0.2), and this is the one writer that reads through
+/// `status::effective_state` (a `serde_json::Map`) instead of `StateManager`
+/// (whose `State::key_order` keeps the order) — so without the reorder it
+/// rewrote the whole document alphabetically for the same facts.
+#[test]
+fn failures_clear_keeps_the_files_own_key_order() {
+    let fixture = Fixture::new("failures-clear-order");
+    fixture.write("config.yaml", "version: 4\n");
+    // `_empty_state`'s order, with `content_hashes` last: the shape a file that
+    // predates the key has after `_ensure_state_keys`'s `setdefault`.
+    let before = r#"{"version": 2, "posted_videos": {"vid-1": {"platform": "youtube", "post_id": "p1", "errors": {"youtube": {"error": "boom", "count": 2}}}, "vid-2": {"platform": "x", "post_id": "p2"}}, "health": {"platforms": {}, "sources": {}, "total_processed": 0, "last_check": null, "last_wake_check": null}, "content_hashes": {"h1": "vid-1"}}"#;
+    fixture.write("state.json", before);
+
+    let (code, out, err) = run(&["failures", "clear", "--json"], false);
+    assert_eq!(code, 0, "stdout: {out} stderr: {err}");
+
+    let written = std::fs::read_to_string(fixture.profile.join("state.json"))
+        .expect("state.json must still exist");
+    let position = |key: &str| {
+        written
+            .find(&format!("\"{key}\": "))
+            .unwrap_or_else(|| panic!("{key} missing from {written}"))
+    };
+    assert!(
+        position("version") < position("posted_videos")
+            && position("posted_videos") < position("health")
+            && position("health") < position("content_hashes"),
+        "the root order must be the file's, not alphabetical: {written}"
+    );
+    // The mutation still happened: the cleared record lost its `errors` and the
+    // untouched one is intact.
+    let parsed: serde_json::Value = serde_json::from_str(&written).expect("valid JSON");
+    assert!(parsed["posted_videos"]["vid-1"].get("errors").is_none());
+    assert_eq!(parsed["posted_videos"]["vid-2"]["post_id"], "p2");
+    assert_eq!(parsed["content_hashes"]["h1"], "vid-1");
+}

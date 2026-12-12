@@ -37,11 +37,13 @@ Conventions that the schema encodes and the code preserves:
 * No triggers, no foreign keys, no views, no `AUTOINCREMENT`. The vector store's
   `vec0` virtual table is a separate database and not part of this schema.
 
-Parity is proven, not asserted: `tests/schema_parity.rs` drives the real
-`xpst.analytics_store.AnalyticsStore`, then compares `sqlite_master` text,
-`PRAGMA table_info`, index lists and unique constraints in both directions. It
-also has Python migrate a legacy ledger and Rust migrate a byte-identical copy,
-then diffs the two results.
+Parity was proven, not asserted: `tests/schema_parity.rs` drove the real
+`xpst.analytics_store.AnalyticsStore`, then compared `sqlite_master` text,
+`PRAGMA table_info`, index lists and unique constraints in both directions, and
+had Python migrate a legacy ledger while Rust migrated a byte-identical copy.
+It was removed with the parity harness (M0.2). The migration behaviour it
+covered is still pinned by `tests/migrations.rs`, which drives the same legacy
+schema and asserts the resulting fingerprint and version.
 
 ## Migration policy
 

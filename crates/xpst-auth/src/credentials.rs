@@ -503,8 +503,8 @@ mod tests {
     use super::*;
 
     /// A token produced by the shipped Python store, with the secret and salt
-    /// that produced it. Regenerate with
-    /// `xtask/scripts/capture_credential_fixture.py`.
+    /// that produced it. Captured with `xtask/scripts/capture_credential_fixture.py`
+    /// (removed with the parity harness in M0.2), so the fixture is frozen.
     const FIXTURE: &str = include_str!("../tests/fixtures/credential_store.json");
 
     fn fixture() -> serde_json::Value {

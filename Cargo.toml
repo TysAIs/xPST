@@ -55,15 +55,11 @@ authors = ["xPST contributors"]
 # One runtime, per the proposal §2: no OpenSSL, no plugin loader.
 clap = { version = "4", features = ["derive", "wrap_help", "string"] }
 serde = { version = "1", features = ["derive"] }
-# `preserve_order` makes `serde_json::Map` an insertion-ordered map instead of a
-# `BTreeMap`. Python's `json` module keeps dict insertion order, and the shipped
-# engine prints `json.dumps(...)` straight to stdout, so a payload that came
-# through a parsed document (`state.json`, `schedule.json`, `config.yaml`) has to
-# keep the order the file had — otherwise `status --json` and `schedule list
-# --json` cannot be byte-compared with the Python engine even though every field
-# matches. The feature is additive across the graph, so it is declared once here
-# rather than per crate; `indexmap` was already in the dependency graph.
-serde_json = { version = "1", features = ["preserve_order"] }
+# `serde_json::Map` is a `BTreeMap` (sorted keys). The workspace used to force
+# `preserve_order` so payloads could be byte-compared with Python's
+# insertion-ordered `json.dumps`; the byte-parity harness is gone (M0.2), so the
+# feature is dropped and the default sorted map is what the engine renders.
+serde_json = "1"
 # The single-instance guard needs `flock`, and the workspace forbids `unsafe`, so
 # the lock is taken through rustix's safe wrapper instead of `libc`. rustix is
 # already in the graph (tempfile and the terminal-size stack pull it in), so this

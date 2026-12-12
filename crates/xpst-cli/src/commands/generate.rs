@@ -270,21 +270,28 @@ mod tests {
         );
         let rendered = python_pretty_json_cfg(&payload);
         let parsed: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");
-        let keys: Vec<&str> = parsed
+        let mut keys: Vec<&str> = parsed
             .as_object()
             .expect("object")
             .keys()
             .map(String::as_str)
             .collect();
+        // The key SET, not the order: `serde_json` renders a sorted map now that
+        // the byte-parity harness and its `preserve_order` feature are gone
+        // (M0.2), so Python's insertion order is no longer the contract.
+        keys.sort_unstable();
         assert_eq!(
             keys,
-            vec!["video_path", "platform", "char_limit", "suggestions"]
+            vec!["char_limit", "platform", "suggestions", "video_path"]
         );
         assert_eq!(parsed["video_path"], "media/my_clip-final.mp4");
         assert_eq!(parsed["platform"], "x");
         assert_eq!(parsed["char_limit"], 280);
         assert_eq!(parsed["suggestions"].as_array().expect("array").len(), 3);
-        // `indent=2` with Python's separators, not a compact document.
+        // `indent=2` with Python's separators, not a compact document. The
+        // payload is an insertion-ordered `xpst_config::Value`, so the renderer
+        // still emits `video_path` first even though the `serde_json` re-parse
+        // above sorts its keys.
         assert!(rendered.starts_with("{\n  \"video_path\": "));
     }
 

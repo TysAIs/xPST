@@ -154,11 +154,13 @@ pub fn write_python_json(out: &mut dyn Write, value: &crate::Value) -> std::io::
 
 /// [`write_python_json`] for a `serde_json` document.
 ///
-/// `serde_json` is built with `preserve_order` (workspace `Cargo.toml`), so a
-/// document that came from a parsed file keeps the file's key order and a
-/// `json!` literal keeps the order it was written in — which is how the payloads
-/// below are written, in Python's dict-literal order. This is the one renderer
-/// every `--json` command uses.
+/// `serde_json::Map` is a `BTreeMap` (sorted keys) now that the byte-parity
+/// harness and its `preserve_order` feature are gone (M0.2), so a document that
+/// came from a parsed file renders alphabetically and a `json!` literal renders
+/// alphabetically too. A payload whose key order is Python's dict-literal order
+/// is built as [`crate::Value`] instead (see [`write_python_json`]); this
+/// renderer is for the documents whose order is not the contract. This is the
+/// one renderer every `--json` command uses.
 pub fn write_python_json_value(
     out: &mut dyn Write,
     value: &serde_json::Value,
@@ -167,9 +169,10 @@ pub fn write_python_json_value(
 }
 
 /// Convert a `serde_json` document into the insertion-ordered value type.
-/// `serde_json` is built with `preserve_order`, so the document's key order is
-/// already the order Python would print; this conversion keeps it. It exists so
-/// a `serde_json` payload can be rendered with
+/// `serde_json::Map` is a `BTreeMap` (sorted keys) now that the byte-parity
+/// harness and its `preserve_order` feature are gone (M0.2), so this conversion
+/// yields the document's keys in ALPHABETICAL order — not the order Python would
+/// print. It exists so a `serde_json` payload can be rendered with
 /// [`crate::python_style_json`] — Python's `", "` / `": "` separators —
 /// instead of serde's compact form.
 pub fn from_json(value: &serde_json::Value) -> crate::Value {
@@ -195,8 +198,10 @@ pub fn from_json(value: &serde_json::Value) -> crate::Value {
 ///
 /// The inverse of [`from_json`], for the MCP handlers: the payload builders in
 /// `xpst-surface` return [`crate::Value`] (insertion order is the contract), and
-/// the MCP server's handler type is `serde_json::Value`. `serde_json` is built
-/// with `preserve_order`, so the key order survives the conversion.
+/// the MCP server's handler type is `serde_json::Value`. `serde_json::Map` is a
+/// `BTreeMap` (sorted keys) now that the byte-parity harness and its
+/// `preserve_order` feature are gone (M0.2), so the conversion SORTS the keys —
+/// a caller that needs the document's own order keeps it in [`crate::Value`].
 pub fn to_json(value: &crate::Value) -> serde_json::Value {
     use crate::Value as In;
     use serde_json::Value as Json;

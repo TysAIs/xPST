@@ -332,20 +332,38 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
             }
         }
     }
+    // The FILE's own key order, read from an order-preserving parse.
+    //
+    // `serde_json::Value` sorts object keys now that the byte-parity harness and
+    // its `preserve_order` feature are gone (M0.2), so `root.keys()` would hand
+    // back alphabetical order and every rewritten `state.json` would reorder the
+    // operator's document. `xpst_config::Value`'s `Mapping` is a `Vec`, so the
+    // order the file carried survives.
+    let ordered: xpst_config::Value =
+        serde_json::from_str(text).map_err(|err| StateError::Corrupt {
+            path: path.to_string(),
+            message: err.to_string(),
+        })?;
+    let ordered_root = ordered.as_mapping().cloned().unwrap_or_default();
     // The `health` section's own key order, before the typed struct flattens it.
-    let health_order: Vec<String> = root
+    let health_order: Vec<String> = ordered_root
         .get("health")
-        .and_then(Value::as_object)
-        .map(|health| health.keys().cloned().collect())
+        .and_then(xpst_config::Value::as_mapping)
+        .map(|health| {
+            health
+                .iter()
+                .filter_map(|(key, _)| key.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     // The ROOT key order, for the same reason: the shipped `_store.update`
     // mutates the raw dict, so a file that predates `content_hashes` keeps it at
     // the END (`_ensure_state_keys`'s `setdefault`) rather than in
     // `_empty_state`'s position.
-    let root_order: Vec<String> = root
-        .as_object()
-        .map(|document| document.keys().cloned().collect())
-        .unwrap_or_default();
+    let root_order: Vec<String> = ordered_root
+        .iter()
+        .filter_map(|(key, _)| key.as_str().map(str::to_string))
+        .collect();
     let mut state: State = serde_json::from_value(root).map_err(|err| StateError::Corrupt {
         path: path.to_string(),
         message: err.to_string(),
@@ -410,8 +428,8 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
 /// was a different document from the one the shipped engine writes for the same
 /// facts: a reader diffing the two files saw a whole-file difference, and the
 /// local-surface rows could not see it because `assert_files_match` only ran on
-/// `json`-compare rows. The key order is the document's own (`preserve_order`),
-/// so only the separators and the escaping change.
+/// `json`-compare rows. The key order is the document's own (`State::key_order`,
+/// re-read from the file), so only the separators and the escaping change.
 fn write_atomic(path: &Path, state: &State) -> Result<(), StateError> {
     let display = path.display().to_string();
     let value = serde_json::to_value(state).map_err(|err| StateError::Io {

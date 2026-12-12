@@ -10,7 +10,7 @@
 //! Regenerate the fixture with:
 //!
 //! ```text
-//! <venv>/bin/python xtask/scripts/capture_pyyaml_corpus.py
+//! <venv>/bin/python xtask/scripts/capture_pyyaml_corpus.py   # removed with the harness (M0.2)
 //! ```
 
 use xpst_config::pyyaml;

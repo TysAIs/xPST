@@ -63,8 +63,10 @@ fn load(dir: &Path) -> Map<String, Value> {
 /// `_save`: `json.dumps(data, indent=2, sort_keys=True) + "\n"`, `0600`.
 fn save(dir: &Path, data: &Map<String, Value>) -> Result<(), String> {
     // Python writes `json.dumps(data, indent=2, sort_keys=True)`, so the key
-    // order is alphabetical at every level — not the insertion order the
-    // `preserve_order` map keeps.
+    // order is alphabetical at every level. `serde_json::Map` is a `BTreeMap`
+    // (sorted) now that the byte-parity harness and its `preserve_order` feature
+    // are gone (M0.2), so the explicit sort is belt-and-braces — it keeps the
+    // contract visible and survives a future feature flip.
     let mut document = Value::Object(data.clone());
     xpst_core::json::sort_keys_recursive(&mut document);
     let text = crate::output::python_pretty_json(&document);

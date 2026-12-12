@@ -144,22 +144,46 @@ fn config_show_masks_secrets_and_keeps_the_python_projection() {
         json!("***")
     );
     assert_eq!(payload["accounts"]["youtube"]["channel_id"], json!(""));
-    // Nested dataclasses render as Python `repr()` strings.
+    // Nested dataclasses render as Python `repr()` strings. The FIELD ORDER
+    // inside the repr is no longer pinned: it came from the Python dataclass
+    // declaration order, which the Rust renderer reproduced only because
+    // `serde_json` preserved insertion order. With `preserve_order` gone (M0.2)
+    // the fields render sorted, so the assertion is on the repr's shape and its
+    // contents, not their order.
+    let encoding = payload["video"]["encoding_youtube"]
+        .as_str()
+        .unwrap_or_default();
     assert!(
-        payload["video"]["encoding_youtube"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("EncodingConfig(resolution="),
-        "{}",
-        payload["video"]["encoding_youtube"]
+        encoding.starts_with("EncodingConfig(") && encoding.ends_with(')'),
+        "{encoding}"
     );
+    for field in [
+        "resolution=1920",
+        "fps=60",
+        "profile='high'",
+        "pix_fmt='yuv420p'",
+        "bitrate='8M'",
+        "maxrate='10M'",
+        "bufsize='12M'",
+        "gop=15",
+        "two_pass=False",
+        "passthrough=False",
+        "crf=None",
+        "level=None",
+        "hw_encoder=None",
+        "color='bt709'",
+    ] {
+        assert!(
+            encoding.contains(field),
+            "the EncodingConfig repr lost `{field}`: {encoding}"
+        );
+    }
+    let aggregator = payload["accounts"]["tiktok"]["aggregator"]
+        .as_str()
+        .unwrap_or_default();
     assert!(
-        payload["accounts"]["tiktok"]["aggregator"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("TikTokAggregatorConfig("),
-        "{}",
-        payload["accounts"]["tiktok"]["aggregator"]
+        aggregator.starts_with("TikTokAggregatorConfig(") && aggregator.ends_with(')'),
+        "{aggregator}"
     );
     assert!(
         payload.get("unrelated_section").is_none(),
@@ -693,15 +717,22 @@ fn capabilities_serves_the_offline_catalog_and_the_content_contract() {
         .iter()
         .find(|row| row["name"] == json!("youtube"))
         .expect("youtube");
+    let mut projected: Vec<&str> = youtube
+        .as_object()
+        .expect("row")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    projected.sort_unstable();
     assert_eq!(
-        youtube.as_object().expect("row").keys().collect::<Vec<_>>(),
+        projected,
         vec![
-            "name",
-            "display_name",
-            "roles",
             "capabilities",
-            "state",
-            "docs_url"
+            "display_name",
+            "docs_url",
+            "name",
+            "roles",
+            "state"
         ],
         "the tool's projection is six fields, not the CLI's whole catalog entry"
     );
@@ -1318,9 +1349,11 @@ fn run_attempts_a_text_only_destination_beside_a_video_one() {
     let rows = payload["results"][0]["results"]
         .as_object()
         .unwrap_or_else(|| panic!("the row carries its destinations: {payload}"));
+    let mut destinations: Vec<&str> = rows.keys().map(String::as_str).collect();
+    destinations.sort_unstable();
     assert_eq!(
-        rows.keys().collect::<Vec<_>>(),
-        vec!["youtube", "bluesky"],
+        destinations,
+        vec!["bluesky", "youtube"],
         "the connected set, not the video route: {payload}"
     );
     assert_eq!(

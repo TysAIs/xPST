@@ -167,9 +167,21 @@ fn messenger_set_rules_writes_the_coerced_map() {
 
     let config = std::fs::read_to_string(dir.join("config.yaml")).expect("config");
     assert!(config.contains("    auto_reply: true\n"), "{config}");
+    // The map's ENTRIES, not their order: the writer renders a sorted map now
+    // that `serde_json`'s `preserve_order` is gone (M0.2), so `'*'` sorts before
+    // `price` where Python's insertion order put `price` first. Both keys and
+    // both coerced values are still pinned.
     assert!(
-        config.contains("    reply_rules:\n      price: '5'\n      '*': Thanks\n"),
-        "{config}"
+        config.contains("    reply_rules:\n"),
+        "the reply_rules block is missing: {config}"
+    );
+    assert!(
+        config.contains("      price: '5'\n"),
+        "the coerced `price` entry is missing: {config}"
+    );
+    assert!(
+        config.contains("      '*': Thanks\n"),
+        "the `*` entry is missing: {config}"
     );
     // The whole-file rewrite drops the field `save()` never serializes.
     assert!(!config.contains("comment_reply_enabled"), "{config}");
