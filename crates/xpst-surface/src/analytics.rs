@@ -33,7 +33,8 @@
 //!   pins that order so the wire body is reproducible instead of a property of
 //!   the query plan.
 //!
-//! Recorded divergences (see `docs/technical/rust-parity-ledger.md`):
+//! Recorded divergences (the ledger that used to list them was removed with the
+//! parity harness in M0.2):
 //!
 //! * YouTube ownership is always `unverifiable` here. On a profile that holds a
 //!   YouTube token Python verifies the channel's uploads playlist and shows its

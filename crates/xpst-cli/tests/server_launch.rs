@@ -3,10 +3,11 @@
 //! `dashboard` and `ui` are long-running servers, so a one-shot stdout compare
 //! cannot prove parity. This is a **process harness**: each scenario in
 //! `fixtures/server_launch.json` was produced by *running* the shipped Python
-//! command (`xtask/scripts/capture_server_launch.py`) — spawn, wait for the
-//! port to accept, probe the routes it names, send the scenario's signal, record
-//! the exit code, stdout and stderr. This test replays the same scenario against
-//! the Rust binary and requires the same answer.
+//! command (`xtask/scripts/capture_server_launch.py`, removed with the parity
+//! harness in M0.2) — spawn, wait for the port to accept, probe the routes it
+//! names, send the scenario's signal, record the exit code, stdout and stderr.
+//! This test replays the same scenario against the Rust binary and requires the
+//! same answer.
 //!
 //! What is compared, per scenario:
 //!
@@ -17,15 +18,8 @@
 //!   (log stamp, pid, peer port, the port the harness picked, the profile path);
 //! * every probed route's status and body digest.
 //!
-//! Regenerate the fixture with:
-//!
-//! ```text
-//! PYTHONPATH=src XPST_PYTHON=<venv>/bin/python \
-//!     python xtask/scripts/capture_server_launch.py
-//! ```
-//!
-//! and run both engines over the same scenarios (what CI does) with
-//! `--check-with target/debug/xpst`.
+//! The fixture is frozen now that the capture script is gone; there is no
+//! regeneration path until the Python engine is deleted at M3.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -39,7 +33,8 @@ use sha2::{Digest, Sha256};
 const FIXTURE: &str = include_str!("fixtures/server_launch.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
-/// so the count is pinned here as well as in the capture script.
+/// so the count is pinned here as well as in the capture script (removed with
+/// the parity harness in M0.2).
 const EXPECTED_SCENARIOS: usize = 21;
 
 /// How long to wait for the socket to accept before giving up.
@@ -77,7 +72,7 @@ fn binary() -> &'static str {
 
 /// The scratch profile both engines are pointed at.
 ///
-/// The capture script uses the same fixed path (`PROFILE_PATH`): a random name
+/// The capture script used the same fixed path (`PROFILE_PATH`): a random name
 /// would appear in the "Created default config at" line and every scenario
 /// would differ for a reason that has nothing to do with the engine. It is
 /// short enough that Rich does not wrap it (a wrapped path cannot be masked as
@@ -165,7 +160,7 @@ fn contract_stderr(text: &str) -> String {
 
 /// Replace every machine-specific value with its placeholder.
 ///
-/// The same masks the capture script applies, in the same order: the profile
+/// The same masks the capture script applied, in the same order: the profile
 /// path (and its basename, and the wrapped continuation), the log stamp, the
 /// pids, the peer port, the port the harness picked.
 fn mask(text: &str, port: u16, profile: &Path) -> String {

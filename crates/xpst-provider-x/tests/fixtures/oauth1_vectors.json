@@ -96,6 +96,6 @@
       "url": "https://api.twitter.com/2/tweets"
     }
   ],
-  "generated_by": "scripts/capture_x_oauth1_vectors.py",
+  "generated_by": "scripts/capture_x_oauth1_vectors.py (removed with the parity harness, M0.2; this fixture is frozen)",
   "reference": "RFC 5849 section 3.4, HMAC-SHA1"
 }

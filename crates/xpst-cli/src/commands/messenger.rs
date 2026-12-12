@@ -9,7 +9,7 @@
 //! field as the fallback, exactly as Python does, and only a masked preview
 //! leaves the process.
 //!
-//! **Divergence, recorded in the ledger note:** text mode is plain rather than
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** text mode is plain rather than
 //! Rich; `--json` is the parity surface. A non-string `page_access_token`
 //! crashes Python in `_mask_token`; the Rust engine treats it as absent (see
 //! `config_view`'s divergence list).

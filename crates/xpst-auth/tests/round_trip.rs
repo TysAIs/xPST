@@ -5,8 +5,9 @@
 //! Rust engine has to read them — and write tokens the Python engine reads
 //! back. Both directions are load-bearing, and neither is provable by
 //! inspection, so this test replays a fixture captured by
-//! `xtask/scripts/capture_credential_round_trip.py`, which drives the REAL
-//! `xpst.utils.credentials.CredentialStore`:
+//! `xtask/scripts/capture_credential_round_trip.py` (removed with the parity
+//! harness in M0.2; the fixture is frozen with the Python tree), which drove the
+//! REAL `xpst.utils.credentials.CredentialStore`:
 //!
 //! 1. [`python_written_entries_decrypt_in_rust`] — the Python store wrote the
 //!    entries; the Rust store must decrypt them to the recorded values.

@@ -13,7 +13,7 @@
 //! the `xpst preflight` / `xpst verify-media` commands and the `xpst_preflight`
 //! MCP tool.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * `verify_media`'s loudness check is not ported (it needs an ffmpeg `ebur128`
 //!   pass). `preflight` always plans with `check_loudness=false`, so no row here

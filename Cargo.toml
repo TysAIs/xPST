@@ -63,6 +63,13 @@ serde = { version = "1", features = ["derive"] }
 # --json` cannot be byte-compared with the Python engine even though every field
 # matches. The feature is additive across the graph, so it is declared once here
 # rather than per crate; `indexmap` was already in the dependency graph.
+#
+# M0.2 deletes the byte-parity harness but KEEPS this feature: dropping it turns
+# every `serde_json` document into a sorted one, so every writer that round-trips
+# an operator's file (`state.json`, `schedule.json`) rewrites it alphabetically
+# below the root. That is a behaviour change on the live posting path, not a
+# cleanup — see `crates/xpst-state/tests/order_invariant.rs`, which fails if the
+# feature is ever removed again.
 serde_json = { version = "1", features = ["preserve_order"] }
 # The single-instance guard needs `flock`, and the workspace forbids `unsafe`, so
 # the lock is taken through rustix's safe wrapper instead of `libc`. rustix is

@@ -373,8 +373,10 @@ pub fn idea_variants(topic: &str, count: usize) -> Vec<IdeaVariant> {
 ///   drive off the first component, so `C:clip.mp4` has the name `clip.mp4`
 ///   and `C:` has the name `""`.
 ///
-/// The grid in `tests/fixtures/python_caption_seed.json` is captured from the
-/// shipped interpreter (both flavours) and replayed by `tests/caption_seed.rs`.
+/// The grid in `tests/fixtures/python_caption_seed.json` was captured from the
+/// shipped interpreter (both flavours) and replayed by `tests/caption_seed.rs`;
+/// both were removed with the parity harness (M0.2), so the cases below are the
+/// remaining coverage.
 pub fn caption_seed_from_path(video_path: &str) -> String {
     caption_seed_from_path_with(video_path, cfg!(windows))
 }
@@ -489,9 +491,10 @@ mod tests {
         assert_eq!(char_limit("nope"), 2200);
     }
 
-    /// The four shapes `Path::file_stem` gets wrong. The full grid is replayed
-    /// from the captured fixture in `tests/caption_seed.rs`; these are the
-    /// cases a reader needs to see named.
+    /// The four shapes `Path::file_stem` gets wrong. The full grid used to be
+    /// replayed from the captured fixture in `tests/caption_seed.rs` (removed
+    /// with the parity harness, M0.2); these are the cases a reader needs to see
+    /// named, and they are now the only coverage of the seed.
     #[test]
     fn the_seed_is_pythons_stem_not_rusts_file_stem() {
         assert_eq!(caption_seed_from_path_with("clip.", false), "clip.");

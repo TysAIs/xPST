@@ -14,8 +14,9 @@ use xpst_cli::run_with_io;
 /// `contract` exercises argument parsing, and a command that is implemented
 /// writes to whatever profile it resolves. Without this, the `schedule add` row
 /// appended a real entry to `~/.xpst/schedule.json` the moment that command was
-/// ported — the exact defect the local-surface harness avoids by running the
-/// binary as a subprocess with `XPST_CONFIG_DIR` set. One directory per test
+/// ported — the exact defect the local-surface harness avoided by running the
+/// binary as a subprocess with `XPST_CONFIG_DIR` set (the harness was removed in
+/// M0.2; this helper is what keeps the property). One directory per test
 /// process, created once, so parallel tests cannot race on the value.
 fn scratch_profile() {
     static ONCE: std::sync::Once = std::sync::Once::new();

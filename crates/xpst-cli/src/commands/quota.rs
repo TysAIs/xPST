@@ -7,7 +7,7 @@
 //! command's own projection: the detailed per-platform rows plus the text
 //! renderer.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders a plain table
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders a plain table
 //! instead of Rich's box table (`--json` is the parity surface), and a
 //! `last_reset` that is not ISO-8601 is treated as "no reset" where Python
 //! raises `ValueError`.

@@ -9,7 +9,7 @@
 //! still reports counts and growth from the ledger, which is what this module
 //! ports.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * The live fetch is not ported: `live_counts` is always empty, so `count` is
 //!   the stored snapshot and `growth` is measured against the stored history.

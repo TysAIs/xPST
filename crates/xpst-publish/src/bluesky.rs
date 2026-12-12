@@ -32,7 +32,7 @@
 //! recovery is to publish again — a duplicate. This adapter supplies a
 //! content-derived TID instead. The observable difference is that posting the
 //! same text twice is one record rather than two, which is the trade the design
-//! chose (and the reason `rkey.rs` exists). It is recorded in the ledger note.
+//! chose (and the reason `rkey.rs` exists). It is recorded in the parity ledger, removed in M0.2.
 
 use async_trait::async_trait;
 use xpst_pipeline::intent::{DeliveryKey, DestinationIntent};

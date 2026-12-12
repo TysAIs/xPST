@@ -3,9 +3,9 @@
 //! `XUploader._check_health_api_v2` signs `GET /2/users/me` with
 //! `authlib.integrations.httpx_client.AsyncOAuth1Client`. The Rust probe has to
 //! produce the same `Authorization` header, so the arithmetic is pinned against
-//! `xtask/scripts/capture_x_oauth1_vectors.py`, which computes it straight from
-//! Python's `hmac`/`hashlib` (RFC 5849 §3.4) — not against this implementation's
-//! own output.
+//! `xtask/scripts/capture_x_oauth1_vectors.py` (removed with the parity harness in
+//! M0.2), which computed it straight from Python's `hmac`/`hashlib`
+//! (RFC 5849 §3.4) — not against this implementation's own output.
 //!
 //! The first case is the RFC's own worked example, whose expected signature is
 //! published in RFC 5849 §3.4.1. If that passes, the arithmetic is right; the

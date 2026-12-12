@@ -6,11 +6,12 @@
 //! so a second copy here would be a second opinion about whether an account can
 //! post — exactly the defect the Python module was written to end.
 //!
-//! The *data* (provider identities, manifests, config defaults) is captured from
-//! the shipped Python by `xtask/scripts/capture_provider_registry.py`; the
-//! *behaviour* is ported here and held to the shipped engine by
-//! `tests/local_surface.rs`, which diffs whole `--json` payloads against a live
-//! `python -m xpst …` on the same scratch profile.
+//! The *data* (provider identities, manifests, config defaults) was captured
+//! from the shipped Python by `xtask/scripts/capture_provider_registry.py`
+//! (removed with the parity harness in M0.2, so the data is frozen); the
+//! *behaviour* is ported here and pinned by this module's own unit tests. The
+//! `tests/local_surface.rs` replay that diffed whole `--json` payloads against a
+//! live `python -m xpst …` went with the harness.
 //!
 //! Nothing here opens a socket: this is the offline view, so every live-derived
 //! fact is `None` ("not probed") rather than `false`.
@@ -96,7 +97,8 @@ pub fn registry() -> Result<Registry, String> {
 /// Each adapter's `manifest` switches on the configured route (Instagram
 /// session vs Graph API, X cookies vs API v2, TikTok local/browser/aggregator,
 /// YouTube auto/shorts/long, Rumble key vs manual handoff). The capture script
-/// records one manifest per route; this is the same decision, in Rust.
+/// (removed with the parity harness in M0.2) recorded one manifest per route;
+/// this is the same decision, in Rust.
 pub fn destination_variant(name: &str, view: &ConfigView) -> &'static str {
     match name {
         "instagram" => {
@@ -720,7 +722,8 @@ mod tests {
     #[test]
     fn every_route_key_has_a_captured_manifest() {
         // A route the capture script never recorded would make the command
-        // silently fall back to a different manifest, so assert each key.
+        // silently fall back to a different manifest, so assert each key. The
+        // script is gone (M0.2); the frozen fixture is the record.
         let registry = registry().expect("registry parses");
         for (name, keys) in [
             ("instagram", ["session", "graph_api"].as_slice()),

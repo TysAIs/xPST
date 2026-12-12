@@ -1,7 +1,8 @@
 //! The checked-in command-tree parity manifest.
 //!
-//! `cli_parity.json` is generated from the Python engine's Click tree by
-//! `xtask/scripts/capture_python_cli.py` and is the **contract** for P0: the
+//! `cli_parity.json` was generated from the Python engine's Click tree by
+//! `xtask/scripts/capture_python_cli.py` (removed with the parity harness in
+//! M0.2, so the manifest is frozen) and is the **contract** for P0: the
 //! Rust binary must expose every command path, flag and alias it lists, with
 //! the same help text. The manifest is compiled into the binary so the shipped
 //! `xpst --help` cannot drift from the checked-in list at runtime, and
@@ -19,9 +20,6 @@ use serde::Deserialize;
 
 /// Raw manifest, compiled in.
 const MANIFEST_JSON: &str = include_str!("cli_parity.json");
-
-/// Per-command audit of whether the Python path calls the network.
-const PYTHON_NETWORK_JSON: &str = include_str!("python_network.json");
 
 #[derive(Debug, Deserialize)]
 pub struct Manifest {
@@ -196,72 +194,6 @@ pub fn all_paths() -> Vec<String> {
         .collect();
     paths.sort();
     paths
-}
-
-/// One row of the per-command network audit.
-#[derive(Debug, Deserialize)]
-pub struct NetworkEntry {
-    /// Space-joined command path.
-    pub path: String,
-    /// `none`, `yes` or `possible`.
-    pub network: String,
-    /// The call or module that decided the classification.
-    pub evidence: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct NetworkDocument {
-    pub schema_version: u32,
-    pub source: String,
-    pub entries: Vec<NetworkEntry>,
-}
-
-impl NetworkDocument {
-    fn validate(&self) -> Result<(), String> {
-        if self.schema_version != 1 {
-            return Err(format!(
-                "unsupported python_network.json schema_version {}",
-                self.schema_version
-            ));
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for entry in &self.entries {
-            if !matches!(entry.network.as_str(), "none" | "yes" | "possible") {
-                return Err(format!(
-                    "`{}` has network `{}`; expected none, yes or possible",
-                    entry.path, entry.network
-                ));
-            }
-            if entry.evidence.trim().is_empty() {
-                return Err(format!("`{}` has no evidence", entry.path));
-            }
-            if !seen.insert(entry.path.as_str()) {
-                return Err(format!("`{}` is classified twice", entry.path));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The network audit, parsed and validated once per process.
-pub fn python_network() -> &'static NetworkDocument {
-    static NETWORK: OnceLock<NetworkDocument> = OnceLock::new();
-    NETWORK.get_or_init(|| {
-        let parsed: NetworkDocument = serde_json::from_str(PYTHON_NETWORK_JSON)
-            .expect("python_network.json is checked in and must parse");
-        parsed
-            .validate()
-            .expect("python_network.json is checked in and must be self-consistent");
-        parsed
-    })
-}
-
-/// The audit row for one command path.
-pub fn network_for(path: &str) -> Option<&'static NetworkEntry> {
-    python_network()
-        .entries
-        .iter()
-        .find(|entry| entry.path == path)
 }
 
 #[cfg(test)]

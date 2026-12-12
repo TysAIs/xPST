@@ -26,9 +26,11 @@
 //! Scope is deliberately read-only. Nothing here refreshes a token, performs
 //! HTTP, mutates a credential, or reads a clock — a caller supplies `now`. The
 //! Python engine remains the executable specification until the phase that
-//! owns the probes lands, so `tests/fixture_parity.rs` asserts every row
-//! captured from it (`tests/fixtures/auth_truth_table.json`, produced by
-//! `scripts/capture_auth_truth_table.py`) is reproduced exactly.
+//! owns the probes lands. The row-by-row replay of the captured truth table
+//! (`tests/fixture_parity.rs`, over `tests/fixtures/auth_truth_table.json` from
+//! `scripts/capture_auth_truth_table.py`) was removed with the parity harness
+//! (M0.2), so the canonical/badge/probe behaviour is now covered by this crate's
+//! own unit tests rather than by a capture of the Python rows.
 
 pub mod auth_path_risk;
 pub mod badges;

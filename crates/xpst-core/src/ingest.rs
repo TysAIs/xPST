@@ -4,9 +4,11 @@
 //! *separate* registry from the publish envelope ([`crate::envelope`]): the
 //! envelope is the platform's documented ceiling that a sender enforces, while
 //! an ingest spec is the local rule set a preflight compares a probed file
-//! against (containers, codec, long edge, still-image limits). Both are pinned
-//! row by row against `crates/xpst-core/tests/fixtures/route_plan.json`, which
-//! is captured by running the Python tables.
+//! against (containers, codec, long edge, still-image limits). Both used to be
+//! pinned row by row against `crates/xpst-core/tests/fixtures/route_plan.json`,
+//! captured by running the Python tables; that fixture and its replay were
+//! removed with the parity harness (M0.2), so the tables are now pinned only by
+//! this crate's own unit tests.
 //!
 //! Nothing here reads a file or touches the network: a caller supplies the
 //! measurement, this module supplies the numbers to judge it with.

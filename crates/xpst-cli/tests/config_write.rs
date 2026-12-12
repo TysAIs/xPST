@@ -4,8 +4,9 @@
 //! about the file as well as the payload: a `config set` that reports success
 //! and writes the wrong document is worse than one that fails.
 //!
-//! The byte-level parity with the Python engine lives in
-//! `tests/local_surface.rs` (captured from `python -m xpst`) and in
+//! The byte-level parity with the Python engine lived in
+//! `tests/local_surface.rs` (captured from `python -m xpst`, removed with the
+//! parity harness in M0.2) and still lives in
 //! `crates/xpst-config/tests/pyyaml_parity.rs` (captured from PyYAML). This
 //! file pins the behaviour those captures cannot express: which file is
 //! touched, what is masked, and what each exit code means.

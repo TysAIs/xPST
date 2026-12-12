@@ -21,7 +21,7 @@
 //! `NO_CONNECTED_ACCOUNTS` refusal, and a malformed invocation exits 2 with
 //! Click's usage error.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain lines
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain lines
 //! instead of Rich's coloured output (`--json` is the parity surface), the
 //! usage-error program name is `xpst` where Click prints `python -m xpst`, and a
 //! published Bluesky post reports its AT-URI as `post_id` where Python reports

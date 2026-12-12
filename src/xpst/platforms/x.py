@@ -40,9 +40,10 @@ from xpst.utils.logger import get_logger
 #: The v2 API base `_check_health_api_v2` probes.
 #:
 #: Hardcoded to `https://api.twitter.com` in the shipped engine, with one
-#: override: `XPST_X_API_BASE` retargets it so a parity harness can point the
-#: probe at a refused loopback port and compare the whole `auth status`
-#: document without a packet leaving the machine. It is the same shape as
+#: override: `XPST_X_API_BASE` retargets it so a parity harness (the Rust
+#: engine's, removed with the harness in M0.2) could point the probe at a
+#: refused loopback port and compare the whole `auth status` document without a
+#: packet leaving the machine. It is the same shape as
 #: `XPST_GRAPH_API_BASE` (`xpst/utils/graph_api.py`) and `XPST_YOUTUBE_API_BASE`
 #: (read by the Rust engine only). An empty value is unset.
 X_API_BASE = "https://api.twitter.com"

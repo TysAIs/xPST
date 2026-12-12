@@ -270,8 +270,8 @@ fn a_python_written_store_is_readable() {
     let dir = profile(bluesky_config());
     // The Python store's own shape: a bare string under the key, written by the
     // same Fernet/scrypt construction (`xtask/scripts/capture_credential_round_trip.py`
-    // captures the bytes; this test writes them through the Rust store, which
-    // produces the identical format).
+    // captured the bytes before the parity harness was removed in M0.2; this test
+    // writes them through the Rust store, which produces the identical format).
     store_credential(dir.path(), BLUESKY_CREDENTIAL_KEY, APP_PASSWORD);
     let entry = dir
         .path()

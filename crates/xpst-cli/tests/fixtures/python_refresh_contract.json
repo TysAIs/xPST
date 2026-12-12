@@ -1,6 +1,6 @@
 {
   "captured_from": "src/xpst/token_refresh.py",
-  "captured_with": "python xtask/scripts/capture_refresh_tokens.py",
+  "captured_with": "python xtask/scripts/capture_refresh_tokens.py (removed with the parity harness, M0.2; this fixture is frozen)",
   "constants": {
     "CREDENTIAL_PATTERNS": [
       "ya29\\.[A-Za-z0-9._\\-]+",

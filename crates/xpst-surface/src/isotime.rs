@@ -9,7 +9,9 @@
 //!
 //! The grammar below is Python 3.13's, captured by
 //! `xtask/scripts/capture_schedule_time.py` and pinned by
-//! `tests/schedule_time.rs` — never transcribed from the documentation:
+//! `tests/schedule_time.rs` — never transcribed from the documentation. Both the
+//! script and the replay were removed with the parity harness (M0.2), so the
+//! grammar is now pinned only by this module's own unit tests:
 //!
 //! * calendar `YYYY-MM-DD` / `YYYYMMDD`, and ISO week `YYYY-Www[-D]` /
 //!   `YYYYWww[D]`. Ordinal dates (`YYYY-DDD`, `YYYYDDD`) are **rejected** by

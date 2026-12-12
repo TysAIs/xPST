@@ -1,10 +1,11 @@
 //! Behaviour of the two local config writers, driven from a fixture profile.
 //!
-//! The wire bodies are pinned by `crates/xpst-cli/tests/mcp_stdio.rs` against a
-//! capture from the shipped Python server; these tests pin the FILESYSTEM
-//! effects, which a payload cannot prove: which credential files a disconnect
-//! actually removed, which it left alone, and that `messenger_set_rules` wrote
-//! the rules it reported.
+//! The wire bodies used to be pinned by `crates/xpst-cli/tests/mcp_stdio.rs`
+//! against a capture from the shipped Python server; both were removed with the
+//! parity harness (M0.2). These tests pin the FILESYSTEM effects, which a
+//! payload cannot prove: which credential files a disconnect actually removed,
+//! which it left alone, and that `messenger_set_rules` wrote the rules it
+//! reported.
 
 use std::path::{Path, PathBuf};
 

@@ -19,8 +19,9 @@
 //!
 //! Everything else is the shipped document: the config snapshot (with the same
 //! path/secret redaction), the readiness report, the credential key list, the
-//! state summary and the redacted log tail. `tests/local_surface.rs` compares
-//! those sections byte for byte and masks the four above by name.
+//! state summary and the redacted log tail. `tests/local_surface.rs` used to
+//! compare those sections byte for byte and mask the four above by name; it was
+//! removed with the parity harness (M0.2).
 //!
 //! The ZIP is written by [`crate::zipwrite`] (stored entries, fixed timestamp),
 //! so the container is reproducible; the parity surface is the entries, not the
@@ -385,7 +386,8 @@ fn providers(
 /// ([`crate::commands::updates::components`]); only the app row's
 /// `update_mode` differs, because a compiled engine has no pip install to
 /// update. The section is masked in the diagnostics fixture (it describes the
-/// installation, not the engine) and byte-compared by the `update` fixture.
+/// installation, not the engine) and was byte-compared by the `update` fixture
+/// before the parity harness was removed in M0.2.
 fn updates() -> Value {
     crate::commands::updates::components("binary")
 }

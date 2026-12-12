@@ -1902,8 +1902,9 @@ mod tests {
     /// refreshes first and reports the refresh's failure, so the two engines
     /// name different failed calls while agreeing on every verdict field
     /// (`expired_refreshable`, the `expiring` badge, `details: {}`,
-    /// `probe_class: null`). The ledger note records it as divergence (6) and
-    /// the `auth_status_future_expiry` fixture row masks the sentence.
+    /// `probe_class: null`). The parity ledger (removed in M0.2) recorded it as
+    /// divergence (6); the `auth_status_future_expiry` fixture row masks the
+    /// sentence.
     #[test]
     fn a_future_expiry_is_sent_and_the_provider_answers() {
         let dir = tempfile::tempdir().expect("tempdir");

@@ -7,10 +7,10 @@
 //! strings (`EncodingConfig(resolution=1920, ...)`).
 //!
 //! The defaults are not hand-written here. `tests/fixtures/python_config_show_model.json`
-//! is captured from the shipped model by `scripts/capture_mcp_tool_registry.py`
-//! (nested dicts, field order preserved, plus the class name of every nested
-//! dataclass), and the operator's `config.yaml` is merged onto it field by
-//! field. That is what makes a defaulted field visible to an agent: a
+//! was captured from the shipped model by `scripts/capture_mcp_tool_registry.py`
+//! (removed with the parity harness, M0.2; nested dicts, field order preserved,
+//! plus the class name of every nested dataclass), and the operator's
+//! `config.yaml` is merged onto it field by field. That is what makes a defaulted field visible to an agent: a
 //! file-only projection would report `accounts.youtube.enabled` as absent when
 //! the engine actually runs with `true`.
 //!

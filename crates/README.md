@@ -30,14 +30,17 @@ required option, unknown flag) are exit `2`, matching Click. The 14 group contai
 (`analytics`, `byo`, `chat`, `config`, `failures`, `generate`, `kb`, `mcp`, `media`,
 `messenger`, `plugins`, `schedule`, `state`, `stream`) print help in both engines.
 
-`docs/technical/rust-parity-ledger.md` is the per-command answer to "is this one
+`docs/technical/rust-parity-ledger.md` was the per-command answer to "is this one
 implemented, which crate owns it, and does the Python path it replaces call the
-network". It is generated from the engine's own tables by `cargo xtask ledger
---write`, and `cargo test -p xpst-cli` fails when it drifts.
+network". It was generated from the engine's own tables by `cargo xtask ledger
+--write`, and `cargo test -p xpst-cli` failed when it drifted. Both the document and
+the generator were removed with the parity harness (M0.2); `implemented::IMPLEMENTED`
+in `crates/xpst-cli/src/implemented.rs` is now the single table, read by `dispatch`.
 
-`docs/technical/cli-parity-gates.md` is the companion map for the stubs: why each
-remaining command is not a mechanical port (network, the dashboard server, the vector
-store, or a named blocker), with the deciding `src/xpst/` call cited for every one.
+`docs/technical/cli-parity-gates.md` was the companion map for the stubs: why each
+remaining command was not a mechanical port (network, the dashboard server, the vector
+store, or a named blocker), with the deciding `src/xpst/` call cited for every one. It
+was removed with the same harness.
 
 Read-only is a hard property for the read paths: they open files for reading only,
 never upload and never open a socket. The one write is `status`'s first-run config
@@ -81,21 +84,13 @@ cargo test --workspace                 # unit + parity + read-path + contract te
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 cargo audit
-cargo xtask ledger                     # the parity ledger is current
 cargo xtask size                       # build release and report the binary size
 ```
 
-The local-surface parity test replays fixtures captured from the Python engine.
-To compare the two engines live instead (needs a Python that can import
-`xpst.cli`):
-
-```bash
-PYTHONPATH=src XPST_PYTHON=<venv>/bin/python python xtask/scripts/capture_local_surface.py \
-  --check-with target/debug/xpst
-```
-
 The CI job `rust` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the
-same commands. It sits alongside the Python matrix, which is unchanged.
+same commands. It sits alongside the Python matrix, which M0.1 path-gated: the twelve
+legs still report a status for the ruleset, but only run when a `src/**` (or other
+Python) path changes.
 
 ## Command-tree parity
 
@@ -106,18 +101,18 @@ and alias, the help text and the provenance (repo, commit, source file).
 * `cargo test -p xpst-cli --test parity` fails if the Rust tree is missing a command
   path or a flag, if a parent's `--help` no longer lists a child, or if a command was
   invented that the Python CLI does not have.
-* `cargo xtask parity` re-captures the manifest and diffs it against the checked-in
-  copy, so a new command in `src/xpst/cli.py` cannot go unnoticed. `--write` updates it;
-  review the diff like any other contract change.
-* CI runs the same comparison (`xtask/scripts/capture_python_cli.py` + `diff`).
 
-To capture, the script needs the Python engine importable (`pip install -e .` in the
-repo root, or `PYTHONPATH=src` inside a venv that has its dependencies).
+The manifest is now a frozen contract: the Python engine is deleted at M3, so the
+`cargo xtask parity` re-capture command and the `xtask/scripts/capture_python_cli.py`
+script that fed it were removed with the parity harness (M0.2). The checked-in
+manifest and the test that holds the Rust tree to it stay until the CLI is rewritten
+in M1.
 
 `crates/xpst-cli/tests/fixtures/config-sample.*` are generated goldens: the masked and
-raw JSON are produced by the Python engine itself
-(`xtask/scripts/generate_config_goldens.py`), not hand-written, so the Rust read path is
-diffed against the real implementation rather than against a guess.
+raw JSON are produced by the Python engine itself, not hand-written, so the Rust read
+path is diffed against the real implementation rather than against a guess. The
+generator (`xtask/scripts/generate_config_goldens.py`) was removed with the harness;
+the fixtures are frozen with the Python tree.
 
 ## Posting is paused
 

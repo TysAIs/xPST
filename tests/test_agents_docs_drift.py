@@ -96,8 +96,9 @@ def test_agents_md_names_mcp_as_the_primary_agent_surface() -> None:
     text = _agents_text().lower()
     assert "primary agent surface" in text
     assert "scriptable fallback" in text
-    # The MCP table row is what tests/test_mcp_docs_registry_parity.py keys on; if the
-    # row stops matching, that check silently stops covering AGENTS.md.
+    # The MCP table row is what the docs-registry parity check keyed on (removed
+    # with the parity harness in M0.2); if the row stops matching, nothing
+    # covers AGENTS.md's tool count any more.
     assert re.search(r"\|\s*\*\*MCP\*\*\s*\|[^|]*\|\s*\d+ tools \(", _agents_text()), (
         "AGENTS.md lost its `| **MCP** | ... | <N> tools (...)` row"
     )

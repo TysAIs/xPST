@@ -19,8 +19,8 @@
 //! is never consulted (a test pins that).
 //!
 //! **Reuse, never re-derive.** Every decision in the document comes from the
-//! crate that already owns it and is already byte-compared against the Python
-//! engine:
+//! crate that already owns it and was byte-compared against the Python engine
+//! before the parity harness was removed in M0.2:
 //!
 //! * the route plan and the per-destination ingest verdict — `xpst-core`'s
 //!   `preflight` assembly, driven by `xpst-surface::preflight::Host` (config,

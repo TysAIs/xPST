@@ -18,7 +18,7 @@
 //! [`xpst_state::schedule`]; this module validates the request, resolves the
 //! route, and renders Python's payload.
 //!
-//! **Divergences, recorded in the ledger note:** text mode prints plain lines
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode prints plain lines
 //! instead of Rich's coloured output, and the `Invalid platforms` refusal (which
 //! Python prints to stdout even under `--json`) is reproduced as plain text.
 

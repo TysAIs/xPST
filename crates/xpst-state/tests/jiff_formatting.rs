@@ -8,7 +8,9 @@
 //! timestamp, and only a byte comparison against Python's rendering shows it.
 //!
 //! These are the same strings the Python engine produced for the
-//! corresponding instants (captured in `xpst-cli/tests/fixtures/local_surface.json`).
+//! corresponding instants. They were captured in
+//! `xpst-cli/tests/fixtures/local_surface.json`, which was removed with the parity
+//! harness (M0.2); the literals below are now the record.
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;

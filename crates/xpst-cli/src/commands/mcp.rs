@@ -11,10 +11,11 @@
 //! in Python's order. The list is served from the registry fixture the MCP crate
 //! already captures from the shipped Python
 //! (`crates/xpst-mcp/tests/fixtures/python_tool_registry.json`), so the two
-//! engines cannot drift: a tool added to Python without re-capturing fails the
-//! MCP crate's own parity test.
+//! engines cannot drift: the MCP crate's own parity test fails if the Rust
+//! registry stops matching the fixture. The capture script was removed with the
+//! parity harness (M0.2), so the fixture is frozen with the Python tree.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders a plain list
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders a plain list
 //! instead of Rich's box table (`--json` is the parity surface), and the
 //! `MCP package not installed` branch cannot happen — the Rust binary *is* the
 //! MCP server, so the registry is always available.

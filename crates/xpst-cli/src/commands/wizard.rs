@@ -10,13 +10,15 @@
 //! plus the two things only the alias has — the legacy checklist and the
 //! markdown guide export.
 //!
-//! **The guide table is captured, not transcribed.** `PLATFORM_GUIDES` is eight
-//! platforms of prose; `xtask/scripts/capture_wizard_guides.py` writes it to
+//! **The guide table was captured, not transcribed.** `PLATFORM_GUIDES` is eight
+//! platforms of prose; `xtask/scripts/capture_wizard_guides.py` wrote it to
 //! `resources/wizard_guides.json` and the exported markdown to
-//! `tests/fixtures/wizard_export.md`, so the Rust renderer is held to the
-//! shipped bytes instead of to a reading of the renderer.
+//! `tests/fixtures/wizard_export.md`, so the Rust renderer was held to the
+//! shipped bytes instead of to a reading of the renderer. The script was removed
+//! with the parity harness (M0.2); both resources are frozen with the Python
+//! tree.
 //!
-//! **Divergence, recorded in the ledger note:** the interactive path
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** the interactive path
 //! (`run_wizard()`, which opens a browser and runs live health checks) is not
 //! ported. `--json` and a non-TTY stdin — the agent contract, and the only path
 //! the harness exercises — are identical; an interactive terminal gets the

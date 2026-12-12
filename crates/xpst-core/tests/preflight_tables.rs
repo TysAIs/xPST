@@ -1,7 +1,8 @@
 //! Row-by-row parity for the tables `preflight` is assembled from.
 //!
-//! The fixture is captured by running the shipped Python
-//! (`xtask/scripts/capture_preflight_tables.py`), never hand-written: the
+//! The fixture was captured by running the shipped Python
+//! (`xtask/scripts/capture_preflight_tables.py`, removed with the parity harness
+//! in M0.2), never hand-written: the
 //! capability profiles, the ingest matrix, the visibility registry, the
 //! destination-state mapping and the refusal sentences all come from
 //! `xpst.content`, `xpst.media.specs`, `xpst.visibility` and

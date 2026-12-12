@@ -561,8 +561,9 @@ bio:
 /// uploader classified the failure as retryable, newest first.
 ///
 /// The `instagram` entry is a bare string on purpose — the handler skips a
-/// non-dict result, and `get_statistics` raises on one, so this branch cannot be
-/// carried by the shared protocol fixture.
+/// non-dict result, and `get_statistics` raises on one, so this branch could not
+/// be carried by the shared protocol fixture (removed with the parity harness in
+/// M0.2).
 #[test]
 fn activity_flattens_failures_and_skips_a_non_dict_entry() {
     let dir = profile("activity");
@@ -985,7 +986,7 @@ fn analytics_excludes_a_failed_collection_from_the_totals() {
 ///
 /// The behaviour proof against a scripted transport lives in
 /// `crates/xpst-publish/tests/publish_seam.rs` and
-/// `crates/xpst-publish/tests/live_fixture.rs`; this is the surface wiring.
+/// `crates/xpst-publish/tests/live_branches.rs`; this is the surface wiring.
 #[test]
 fn post_live_half_reports_a_missing_credential_per_destination() {
     let dir = profile("post_live");

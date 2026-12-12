@@ -10,7 +10,8 @@
 //! "failed".
 //!
 //! `XPST_NETWORK_PROBE_HOST`/`_PORT` point the probe at one endpoint, which is
-//! how the parity harness makes the answer deterministic on any runner.
+//! how the parity harness (removed in M0.2) made the answer deterministic on any
+//! runner.
 
 use std::net::ToSocketAddrs;
 
