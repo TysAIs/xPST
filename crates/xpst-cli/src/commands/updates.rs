@@ -13,7 +13,7 @@
 //! * `xpst diagnostics` reports the same rows for a compiled engine, where the
 //!   app row's mode is `binary` (there is no pip install to update).
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * `packages` is empty. `TRACKED_PACKAGES` are Python distributions that a
 //!   compiled engine does not ship; Python reports their installed versions

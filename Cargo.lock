@@ -3953,7 +3953,6 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "regex",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",

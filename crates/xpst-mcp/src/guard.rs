@@ -227,7 +227,7 @@ const REFUSAL_TAIL: &str = "Media paths must live inside the xPST config dir or 
 /// `_argument_shape_block` has the same shape, and an early return here would
 /// have been a real hole.
 ///
-/// **Divergence, recorded in the ledger note:** Python iterates the argument
+/// **Divergence, recorded in the parity ledger, removed in M0.2:** Python iterates the argument
 /// dict in insertion order and this iterates a sorted map, so when two arguments
 /// are both invalid the *named* argument can differ. The verdict (refused) is
 /// the same.

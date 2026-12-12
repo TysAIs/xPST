@@ -12,7 +12,7 @@
 //! the shipped command does (`enabled_destinations`, the six-entry
 //! `DESTINATION_ORDER`), renders Python's key order and applies the exit code.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * Text mode prints plain lines instead of Rich's coloured output (`--json` is
 //!   the parity surface, as for every other ported command).
@@ -121,7 +121,7 @@ pub fn status(
 /// whole local half: on a host with ffmpeg/ffprobe the command downloads
 /// nothing and still does its job.
 ///
-/// **Divergence, recorded in the ledger note:** the download path
+/// **Divergence, recorded in the parity ledger, removed in M0.2:** the download path
 /// (`fetch_media_binary` → `urllib.request.urlopen`, `media/binaries.py:244`)
 /// is not ported. A missing binary reports Python's own
 /// `missing (fetch disabled)` error — the sentence the shipped engine uses when

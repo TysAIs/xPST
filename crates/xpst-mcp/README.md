@@ -165,8 +165,9 @@ of scope for this crate.
   harness (M0.2).
 - The Python server initializes its engine at startup, which creates
   `credentials/` and `backups/` before the first tool call; the Rust server has
-  no engine. The protocol fixture seeds those two folders so the readiness
-  `directories` row is the same document on both engines.
+  no engine. The protocol fixture (removed with the parity harness in M0.2)
+  seeded those two folders so the readiness `directories` row was the same
+  document on both engines.
 - `xpst_capabilities` serves the OFFLINE catalog: `state` is what the config and
   the credential store say, and every live-derived fact (`authenticated`,
   `session_valid`, `live_checked`, `probe_*`) is `null` rather than `false`.
@@ -220,9 +221,10 @@ of scope for this crate.
   regeneration rather than by parallel hand-editing.
 - `messenger_set_rules` and `xpst_disconnect` both persist through
   `XPSTConfig.save()`, which rebuilds the WHOLE `config.yaml` from the dataclass
-  model. The writer is `xpst_surface::config_save`, byte-compared against the
-  shipped engine over nine profiles and 70 `XPST_*` overrides
-  (`crates/xpst-surface/tests/fixtures/config_save.json`). Three consequences an
+  model. The writer is `xpst_surface::config_save`, held to a frozen capture of
+  the shipped engine over nine profiles and 70 `XPST_*` overrides
+  (`crates/xpst-surface/tests/fixtures/config_save.json`; the capture script was
+  removed with the parity harness in M0.2). Three consequences an
   operator can see:
   - **`save()` drops fields the model has and it does not serialize.**
     `accounts.messenger.comment_reply_enabled`/`comment_platforms`,

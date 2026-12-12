@@ -27,7 +27,7 @@
 //! This module lives in `xpst-surface` because two surfaces serve the documents:
 //! the `xpst stream` commands and the `xpst_stream` MCP tool.
 //!
-//! **Divergence, recorded in the ledger note:** `stream_report`'s `include_live`
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** `stream_report`'s `include_live`
 //! half asks Twitch/Kick who is live right now, which needs the network and is
 //! not ported. The MCP tool refuses that argument with a typed
 //! `not_implemented` instead of omitting the `live` key.

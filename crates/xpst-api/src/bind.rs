@@ -87,7 +87,8 @@ pub fn plan_bind(host: &str, port: u16, auth: &AuthConfig) -> Result<BindPlan, B
 /// `allow_ephemeral` is for the two commands that *run* the server
 /// (`xpst dashboard`, `xpst ui`): `--port 0` there means "any free port", which
 /// is what Python's uvicorn does and what the desktop shell's port picker and
-/// the parity harness rely on. Every other caller keeps the refusal, because a
+/// the parity harness (removed in M0.2) relied on. Every other caller keeps the
+/// refusal, because a
 /// configured port of 0 is a configuration mistake rather than a request.
 pub fn plan_bind_with(
     host: &str,

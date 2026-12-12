@@ -91,8 +91,9 @@ Both are in the safer direction and both are pinned by tests:
 `tests/fixtures/cooldown_ladder.json` came from executing the shipped Python
 module, not from reading it. The capture script
 (`scripts/capture_cooldown_parity.py`) and the test that replayed it
-(`tests/python_parity.rs`) were removed with the parity harness (M0.2); the
-fixture is frozen with the Python tree. The ladder itself is still pinned by
+(`tests/python_parity.rs`) were removed with the parity harness (M0.2), so the
+fixture is frozen with the Python tree and there is no regeneration path. The
+ladder itself is still pinned by
 `tests/store.rs` and `tests/rules.rs`.
 
 ## Out of scope

@@ -18,7 +18,7 @@
 //! with the parity harness (M0.2); both resources are frozen with the Python
 //! tree.
 //!
-//! **Divergence, recorded in the ledger note:** the interactive path
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** the interactive path
 //! (`run_wizard()`, which opens a browser and runs live health checks) is not
 //! ported. `--json` and a non-TTY stdin — the agent contract, and the only path
 //! the harness exercises — are identical; an interactive terminal gets the

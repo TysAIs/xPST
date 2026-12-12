@@ -97,7 +97,8 @@ pub fn registry() -> Result<Registry, String> {
 /// Each adapter's `manifest` switches on the configured route (Instagram
 /// session vs Graph API, X cookies vs API v2, TikTok local/browser/aggregator,
 /// YouTube auto/shorts/long, Rumble key vs manual handoff). The capture script
-/// records one manifest per route; this is the same decision, in Rust.
+/// (removed with the parity harness in M0.2) recorded one manifest per route;
+/// this is the same decision, in Rust.
 pub fn destination_variant(name: &str, view: &ConfigView) -> &'static str {
     match name {
         "instagram" => {
@@ -721,7 +722,8 @@ mod tests {
     #[test]
     fn every_route_key_has_a_captured_manifest() {
         // A route the capture script never recorded would make the command
-        // silently fall back to a different manifest, so assert each key.
+        // silently fall back to a different manifest, so assert each key. The
+        // script is gone (M0.2); the frozen fixture is the record.
         let registry = registry().expect("registry parses");
         for (name, keys) in [
             ("instagram", ["session", "graph_api"].as_slice()),

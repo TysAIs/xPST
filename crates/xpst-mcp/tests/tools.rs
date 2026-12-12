@@ -561,8 +561,9 @@ bio:
 /// uploader classified the failure as retryable, newest first.
 ///
 /// The `instagram` entry is a bare string on purpose — the handler skips a
-/// non-dict result, and `get_statistics` raises on one, so this branch cannot be
-/// carried by the shared protocol fixture.
+/// non-dict result, and `get_statistics` raises on one, so this branch could not
+/// be carried by the shared protocol fixture (removed with the parity harness in
+/// M0.2).
 #[test]
 fn activity_flattens_failures_and_skips_a_non_dict_entry() {
     let dir = profile("activity");

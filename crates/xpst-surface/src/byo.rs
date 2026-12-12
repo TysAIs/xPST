@@ -14,7 +14,7 @@
 //! config fields (with the `XPST_*_APP_ID`/`_APP_SECRET` environment overrides
 //! `XPSTConfig.load` applies), then "id without secret" as `config-incomplete`.
 //!
-//! **Divergence, recorded in the ledger note:** the OS keyring is not consulted.
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** the OS keyring is not consulted.
 //! Python's store is keyring-first only when `XPST_USE_KEYRING=1` (opt-in, off
 //! by default); with it set, a credential that lives in the keychain reads as
 //! absent here.

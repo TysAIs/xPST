@@ -33,7 +33,8 @@ use sha2::{Digest, Sha256};
 const FIXTURE: &str = include_str!("fixtures/server_launch.json");
 
 /// The fixture's scenario count. A loop over an emptied array asserts nothing,
-/// so the count is pinned here as well as in the capture script.
+/// so the count is pinned here as well as in the capture script (removed with
+/// the parity harness in M0.2).
 const EXPECTED_SCENARIOS: usize = 21;
 
 /// How long to wait for the socket to accept before giving up.
@@ -71,7 +72,7 @@ fn binary() -> &'static str {
 
 /// The scratch profile both engines are pointed at.
 ///
-/// The capture script uses the same fixed path (`PROFILE_PATH`): a random name
+/// The capture script used the same fixed path (`PROFILE_PATH`): a random name
 /// would appear in the "Created default config at" line and every scenario
 /// would differ for a reason that has nothing to do with the engine. It is
 /// short enough that Rich does not wrap it (a wrapped path cannot be masked as
@@ -159,7 +160,7 @@ fn contract_stderr(text: &str) -> String {
 
 /// Replace every machine-specific value with its placeholder.
 ///
-/// The same masks the capture script applies, in the same order: the profile
+/// The same masks the capture script applied, in the same order: the profile
 /// path (and its basename, and the wrapped continuation), the log stamp, the
 /// pids, the peer port, the port the harness picked.
 fn mask(text: &str, port: u16, profile: &Path) -> String {

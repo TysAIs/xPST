@@ -65,8 +65,10 @@ of this section.
 
 ### 1.2 The 16 network CLI commands
 
-Ledger source: `docs/technical/rust-parity-ledger.md:7` (**73 of 88** implemented
-on `main`; it read 69 when this section was written, and the four that moved —
+Ledger source: `docs/technical/rust-parity-ledger.md:7` at `c2a6953` (**73 of 88**
+implemented; the ledger itself was removed with the parity harness in M0.2, so
+re-read it with `git show c2a6953:…` as Appendix A does; it read 69 when this
+section was written, and the four that moved —
 `dashboard`, `ui`, `post` and `xpst_post` — are the local stubs and the publish
 seam this card completes). The 15 remaining stubs are enumerated in the table
 below. Dispatch: a command with no `IMPLEMENTED`
@@ -438,7 +440,7 @@ plausible-looking success or an identical payload with a different side effect.
 |---|---|---|---|
 | 1 | **Retry ladder drift** | Python's in-call ladder is `max_retries=3`, `backoff_base=2`, `backoff_max=60.0`, `jitter=0.1` (`src/xpst/utils/retry.py:94`), and the *pacing* ladder is the cooldown store's 60 s doubling to 24 h (`src/xpst/utils/cooldown_store.py:84`). The Rust uploader has its own `backoff` (`crates/xpst-provider-youtube/src/upload.rs:851`) and the limits crate its own ladder (`crates/xpst-limits/src/store.rs:68`). Two ladders means two different request counts for the same fault | A captured fault matrix replayed against both engines, asserting **scheduled delays and call counts**, never wall clock — the shape `tests/test_rate_limit_failure_injection.py:116` already uses |
 | 2 | **Error-text truncation** | Python truncates at 600 characters through one helper (`src/xpst/utils/errors.py:442`) and forbids fixed-width slices in adapters (`tests/test_error_truncation_adapters.py:30`). A Rust `&s[..200]` panics on a multi-byte boundary and silently drops the `Retry-After` hint the cooldown machine needs | A byte-compared error corpus per provider, plus a lint-style test that no adapter slices at a fixed width |
-| 3 | **JSON key order** | `json.dumps(sort_keys=True)` sorts at every level; `serde_json` renders declaration order. Both parse identically, so a structural comparison passes while the file the other engine reads back differs | Compare **file bytes**, not parsed documents — the rule `crates/xpst-auth/src/credentials.rs:425` and the local-surface harness already follow |
+| 3 | **JSON key order** | `json.dumps(sort_keys=True)` sorts at every level; `serde_json` renders declaration order. Both parse identically, so a structural comparison passes while the file the other engine reads back differs | Compare **file bytes**, not parsed documents — the rule `crates/xpst-auth/src/credentials.rs:425` and the local-surface harness (removed in M0.2) followed |
 | 4 | **Timestamp handling** | Python's `datetime.fromisoformat` accepts any single separator and rejects ordinal dates; naive timestamps are read as UTC. `jiff` and `chrono` differ on ambiguous local times and on `%.f` trimming | A captured parser grid replayed row by row (the shape `xtask/scripts/capture_schedule_time.py` used before the parity harness was removed in M0.2), plus a pinned `TZ` in every scenario |
 | 5 | **204 / no-body endpoints** | X's media APPEND returns 204 with no body (`crates/xpst-provider-x/src/client.rs:161`). A generic `expect_success()` that demands a parseable body fails every append live while a fake returning `200 + JSON` keeps the suite green — this exact defect was found and fixed once already (`crates/xpst-provider-x/src/client.rs:30`) | A per-provider registry of no-body endpoints, and a test asserting the fake and the handler agree (`crates/xpst-provider/src/response_shape.rs:138`) |
 | 6 | **Unconfirmed folded into failed** | A request written and an answer lost may have published. Folding it into "retryable failure" double-posts; folding it into "could not send" fabricates a fact | `crates/xpst-pipeline/tests/pipeline.rs:479` (reconcile before retry) plus a per-provider lost-answer scenario |
@@ -467,7 +469,8 @@ Tranche 1 is the credential-store unification. Explicitly **not** in it:
    ban-risk registry stay; only its *file store* leaves the profile path.
 9. **No config-schema change.** `accounts.<platform>` sections are untouched.
 10. **No behaviour change to any implemented command.** The 69 implemented rows
-    keep their byte-compared payloads.
+    keep their payloads (byte-compared against the Python engine until the parity
+    harness was removed in M0.2).
 
 ---
 

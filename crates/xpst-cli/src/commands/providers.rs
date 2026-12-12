@@ -20,7 +20,7 @@
 //! Nothing here opens a socket: the catalog is the offline view, so every
 //! live-derived fact is `null` ("not probed") rather than `false`.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders a plain
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders a plain
 //! table instead of Rich's box drawing (the same choice every other ported
 //! command makes; `--json` is the parity surface), and the config view does not
 //! run Python's `auto_migrate()` on read.

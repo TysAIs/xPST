@@ -26,7 +26,8 @@ const PROFILE: &str = "/parity/profile";
 const HOME: &str = "/parity/home";
 
 /// The scenario count. A loop over an emptied array asserts nothing, so the
-/// count is pinned here as well as in the capture script.
+/// count is pinned here as well as in the capture script (removed with the
+/// parity harness in M0.2).
 const EXPECTED_SCENARIOS: usize = 9;
 /// One row per `XPST_*` override `_apply_env_vars` reads, minus
 /// `XPST_TIKTOK_CLIENT_SECRET`, which has its own scenario.
@@ -156,7 +157,7 @@ fn every_scenario_writes_the_shipped_bytes() {
     assert_eq!(
         scenarios.len(),
         EXPECTED_SCENARIOS,
-        "the fixture lost rows — re-run the capture script"
+        "the fixture lost rows — the capture script is gone (M0.2), so restore them from git"
     );
 
     let mut checked = 0;
@@ -201,7 +202,7 @@ fn every_env_override_moves_exactly_the_captured_field() {
     assert_eq!(
         rules.len(),
         EXPECTED_ENV_RULES,
-        "the fixture lost rows — re-run the capture script"
+        "the fixture lost rows — the capture script is gone (M0.2), so restore them from git"
     );
 
     let mut checked = 0;

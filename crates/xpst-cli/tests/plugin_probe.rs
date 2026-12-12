@@ -3,9 +3,10 @@
 //! `plugins list` cannot load a plugin itself — a plugin is Python code — so the
 //! engine asks an interpreter (`XPST_PYTHON`, else `python3`, else `python`) to
 //! run the shipped `PluginManager` and prints the rows it reports. The
-//! checked-in local-surface fixture replays a *recorded* inventory through a
-//! stand-in interpreter, which pins the rendering but not the delegation; this
-//! test drives the real one.
+//! checked-in local-surface fixture used to replay a *recorded* inventory through
+//! a stand-in interpreter, which pinned the rendering but not the delegation;
+//! that fixture was removed with the parity harness (M0.2), so this test drives
+//! the real one.
 //!
 //! It skips when no interpreter can import `xpst.plugins`, which is the case in
 //! CI's Rust lane before the Python package is installed. `XPST_PYTHON` makes it

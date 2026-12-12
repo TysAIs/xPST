@@ -15,7 +15,7 @@
 //! Rust reader to it. Rows whose `outcome` is `error` must still be
 //! refused. Nothing here is a hand-written expectation.
 //!
-//! Two refusals are the Rust reader's own, and the capture script records them
+//! Two refusals are the Rust reader's own, and the capture script recorded them
 //! as `error` with a `note`: a document that is not a mapping, and a duplicate
 //! key (PyYAML keeps the last value).
 //!

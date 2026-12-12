@@ -15,7 +15,7 @@
 //! * a non-TTY invocation without `--test` answers the shipped
 //!   `INTERACTIVE_REQUIRED` refusal (exit 3) instead of prompting.
 //!
-//! **Divergences, recorded in the ledger note:** `--test` (which runs
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** `--test` (which runs
 //! `test_connections` against every configured platform) and the interactive
 //! `run_connect` flow are not ported — both answer `not implemented in the Rust
 //! engine yet`. The `--guide is not available for '<key>'` branch is

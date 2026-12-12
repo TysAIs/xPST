@@ -567,7 +567,8 @@ impl PostEntry {
 /// `String`/`u64` with `#[serde(default)]` re-serialises as
 /// `{"error": "boom", "timestamp": "", "count": 0}`, which is a different
 /// document for the same fact: the `batch` MCP scenario's `xpst_failures_retry`
-/// body compares the plan's `failure` block byte for byte and caught it.
+/// body compared the plan's `failure` block byte for byte and caught it (that
+/// scenario was removed with the parity harness in M0.2).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FailureRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]

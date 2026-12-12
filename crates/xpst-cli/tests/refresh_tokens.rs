@@ -64,7 +64,7 @@ fn run(profile: &Profile, argv: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(binary());
     command.args(argv).env("XPST_CONFIG_DIR", profile.path());
     // Inherited `XPST_*` overrides would make the run machine-dependent, the
-    // same reason the capture script purges them.
+    // same reason the deleted capture script purged them (M0.2).
     for (name, _) in std::env::vars() {
         if name.starts_with("XPST_") {
             command.env_remove(&name);

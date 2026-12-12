@@ -30,7 +30,7 @@
 //! plus `analytics.db` — no Python import, no socket. The documents are built
 //! by `xpst-surface`'s dashboard and analytics builders, the same code the CLI
 //! and MCP surfaces render, and `tests/analytics_parity.rs` compares the bodies
-//! byte for byte against a capture from the real Python app over a seeded
+//! byte for byte against a frozen capture from the real Python app over a seeded
 //! fixture (a fictional `state.json` and an `analytics.db` created by Python's
 //! `AnalyticsStore`, clock pinned). The re-capture command
 //! (`cargo xtask analytics-routes --write`) was removed with the parity harness

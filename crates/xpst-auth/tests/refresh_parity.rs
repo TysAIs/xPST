@@ -174,8 +174,9 @@ fn the_backoff_schedule_matches_the_shipped_arithmetic() {
             .iter()
             .filter_map(Value::as_f64)
             .collect();
-        // The grid's knobs are fixed in the capture script; re-derive them from
-        // the row's own report rather than duplicating the table here.
+        // The grid's knobs were fixed in the capture script (removed in M0.2);
+        // re-derive them from the row's own report rather than duplicating the
+        // table here.
         let attempts = row["report"]
             .as_object()
             .and_then(|map| map.values().next())

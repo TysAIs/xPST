@@ -11,7 +11,7 @@
 //! rather than `false`. Emitting `false` here would contradict
 //! `xpst auth status`, which does probe.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * The `python` row reports the Rust engine instead of a Python version: a
 //!   Rust binary has no Python runtime to version. The row keeps its id, label,

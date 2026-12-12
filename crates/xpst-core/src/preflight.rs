@@ -618,7 +618,8 @@ impl RoutePlan {
 /// `destination_envelope()` multiplies a whole-megabyte cap into an `int` and a
 /// fractional one (Bluesky's 2,000,000-byte lexicon limit) into a `float`, and
 /// `json.dumps` renders those differently (`8388608` vs `2000000.0`). The
-/// payload is byte-compared, so the distinction is load-bearing.
+/// payload was byte-compared before the parity harness was removed in M0.2, so
+/// the distinction is load-bearing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Number {
     Int(i64),

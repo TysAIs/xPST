@@ -4,8 +4,8 @@
 //! [`serde_json::Map`] keeps insertion order. Python's
 //! `json.dumps(..., sort_keys=True)` is the opposite contract, and the
 //! documents that use it (`devices.json`, `ban_risk_acknowledgements.json`, the
-//! MCP tool text) are byte-compared with the shipped engine, so the sort has to
-//! be explicit.
+//! MCP tool text) were byte-compared with the shipped engine before the parity
+//! harness was removed in M0.2, so the sort has to be explicit.
 //!
 //! This lives in `xpst-core` rather than in `xpst-config` (where the
 //! Python-compatible *renderer* lives) because the writers that need it are

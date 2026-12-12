@@ -14,7 +14,7 @@
 //! * **The token hash never leaves the file.** `_public_device` drops
 //!   `token_sha256`, and that is the only shape either command reports.
 //!
-//! **Divergence, recorded in the ledger note:** text mode renders plain lines
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** text mode renders plain lines
 //! instead of Rich's markup (`--json` is the parity surface).
 
 use std::io::Write;

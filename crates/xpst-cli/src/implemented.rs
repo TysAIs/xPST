@@ -25,7 +25,14 @@ pub struct ImplementedCommand {
     pub path: &'static str,
     /// The crate that owns the behaviour (the CLI entry is always `xpst-cli`).
     pub owner: &'static str,
-    /// What the implementer verified, in one sentence — the ledger's "notes".
+    /// What the implementer verified, in one sentence.
+    ///
+    /// These were the parity ledger's "notes" column. The ledger and the harness
+    /// that re-captured the Python side were removed in M0.2, so a note that says
+    /// a payload was "byte-compared with the Python CLI" records a comparison made
+    /// while the harness existed; the frozen fixtures and this crate's own tests
+    /// are what hold the behaviour now. Nothing reads the text at runtime — the
+    /// table's own test only requires it to be non-empty.
     pub note: &'static str,
     pub handler: Handler,
 }
@@ -59,7 +66,7 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
     implemented(
         "capabilities",
         "xpst-provider",
-        "Serves the capability document captured from `xpst.content.capability_document()`; the payload is diffed against a live `python -m xpst capabilities --json` by the local-surface check.",
+        "Serves the capability document captured from `xpst.content.capability_document()`; the payload used to be diffed against a live `python -m xpst capabilities --json` by the local-surface check, which was removed with the parity harness in M0.2, so the resource is frozen with the Python tree.",
         capabilities,
     ),
     implemented(

@@ -23,8 +23,9 @@ use xpst_authflow::{AuthMode, AuthPlatform};
 const FIXTURE: &str = include_str!("fixtures/ban_risk_acknowledgements.json");
 
 /// A fixture loop with no count guard is a vacuous test: emptying the array
-/// would make every assertion below pass. The capture script refuses to write
-/// an empty fixture; this refuses to accept one.
+/// would make every assertion below pass. The capture script (removed with the
+/// parity harness in M0.2) refused to write an empty fixture; this refuses to
+/// accept one.
 const MIN_CASES: usize = 5;
 
 fn platform(name: &str) -> AuthPlatform {

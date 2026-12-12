@@ -15,8 +15,7 @@
 //! frozen) rather than transcribed, so a default that changes in `config.py`
 //! cannot silently drift into a hand-maintained second copy.
 //!
-//! **Divergences, recorded in the ledger note (the ledger itself was removed
-//! with the parity harness in M0.2):**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * `auto_migrate()` (rewriting an old config on read) is not reproduced; the
 //!   Rust engine reads the document as written.

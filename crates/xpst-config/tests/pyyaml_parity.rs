@@ -16,10 +16,12 @@ use xpst_config::{NonFinite, Value};
 const FIXTURE: &str = include_str!("fixtures/pyyaml_corpus.json");
 
 /// The corpus size. A loop over an emptied array asserts nothing, so the count
-/// is pinned here as well as in the capture script.
+/// is pinned here as well as in the capture script (removed with the parity
+/// harness in M0.2).
 const EXPECTED_ROWS: usize = 94;
 
-/// Decode the capture script's markers for the two values JSON cannot carry.
+/// Decode the capture script's markers for the two values JSON cannot carry
+/// (the script is gone; the markers are frozen in the fixture).
 ///
 /// `json.dumps` writes `Infinity`/`NaN` (invalid JSON) for a non-finite float
 /// and raises for a date, so the script records them as `{"$non-finite": ...}`
