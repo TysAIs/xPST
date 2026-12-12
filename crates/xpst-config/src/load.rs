@@ -17,8 +17,9 @@
 //!
 //! The strings here are copied from `src/xpst/config.py` (`XPSTConfig.load`,
 //! `_backup_corrupt_config_file`) rather than paraphrased: they are what the
-//! shipped engine prints, and `crates/xpst-cli/tests/local_surface.rs` holds
-//! the binary to them byte for byte.
+//! shipped engine prints. `crates/xpst-cli/tests/local_surface.rs` used to hold
+//! the binary to them byte for byte; it was removed with the parity harness
+//! (M0.2), so the strings are now pinned by this crate's own tests.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

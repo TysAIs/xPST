@@ -401,9 +401,10 @@ pub const PYTHON_CONFIG_MODEL: &str = include_str!("resources/python_config_mode
 
 /// The document `XPSTConfig.save()` writes for a pristine profile.
 ///
-/// Captured, not transcribed: `xtask/scripts/capture_config_save.py` runs the
-/// shipped `XPSTConfig.load()` + `save()` on a fresh profile and records the
-/// bytes. It is the *base* of every save — `save()` rebuilds the whole file from
+/// Captured, not transcribed: `xtask/scripts/capture_config_save.py` ran the
+/// shipped `XPSTConfig.load()` + `save()` on a fresh profile and recorded the
+/// bytes (the script was removed with the parity harness, M0.2; the document is
+/// frozen). It is the *base* of every save — `save()` rebuilds the whole file from
 /// the dataclass model, so a field the model has and this document lacks is a
 /// field the save drops (see `xpst_surface::config_save`).
 ///

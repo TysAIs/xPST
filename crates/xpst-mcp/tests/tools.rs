@@ -985,7 +985,7 @@ fn analytics_excludes_a_failed_collection_from_the_totals() {
 ///
 /// The behaviour proof against a scripted transport lives in
 /// `crates/xpst-publish/tests/publish_seam.rs` and
-/// `crates/xpst-publish/tests/live_fixture.rs`; this is the surface wiring.
+/// `crates/xpst-publish/tests/live_branches.rs`; this is the surface wiring.
 #[test]
 fn post_live_half_reports_a_missing_credential_per_destination() {
     let dir = profile("post_live");

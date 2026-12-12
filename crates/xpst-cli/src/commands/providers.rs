@@ -11,10 +11,11 @@
 //!   `visible` flags.
 //!
 //! The *data* (provider identities, manifests, config defaults) is captured
-//! from the shipped Python by `xtask/scripts/capture_provider_registry.py`; the
-//! *behaviour* is ported here and held to the shipped engine by
-//! `tests/local_surface.rs`, which diffs the whole `providers --json` payload
-//! against a live `python -m xpst providers --json` on the same scratch profile.
+//! from the shipped Python by `xtask/scripts/capture_provider_registry.py`
+//! (removed with the parity harness in M0.2, so the data is frozen); the
+//! *behaviour* is ported here and pinned by the crate's own tests. The
+//! `tests/local_surface.rs` replay that diffed the whole `providers --json`
+//! payload against a live `python -m xpst providers --json` went with the harness.
 //!
 //! Nothing here opens a socket: the catalog is the offline view, so every
 //! live-derived fact is `null` ("not probed") rather than `false`.

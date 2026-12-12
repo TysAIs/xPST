@@ -1,13 +1,13 @@
 //! The live documents' *unpinned* half: the rows the fixture replay cannot
 //! compare, and the branches no captured row reaches.
 //!
-//! `live_fixture.rs` replays every captured row byte for byte. Three rows are
-//! skipped there because their outcome is a recorded divergence (the shipped
-//! text path has no read-back for Bluesky, so a lost answer is `UNVERIFIED`
-//! there and reconciled here; its text path has no cooldown gate, so a seeded
-//! cooldown publishes there and defers here). Those rows are held *here*, on the
-//! Rust side, with the exact document the shipped engine would serve for the
-//! same fact.
+//! `live_fixture.rs` used to replay every captured row byte for byte; it was
+//! removed with the parity harness (M0.2). Three rows were skipped there because
+//! their outcome is a recorded divergence (the shipped text path has no read-back
+//! for Bluesky, so a lost answer is `UNVERIFIED` there and reconciled here; its
+//! text path has no cooldown gate, so a seeded cooldown publishes there and
+//! defers here). Those rows are held *here*, on the Rust side, with the exact
+//! document the shipped engine would serve for the same fact.
 //!
 //! The rest of this file covers branches the capture cannot reach without a
 //! live account or a second PDS behaviour:

@@ -10,11 +10,12 @@
 //! contract's tables (`DESTINATION_CONTENT_PROFILES`, `CONTENT_TYPES`,
 //! `media.specs.PLATFORM_SPECS`), which is a large data port with no behaviour
 //! of its own; transcribing it into Rust would make a typo invisible. Instead
-//! `xtask/scripts/capture_capabilities.py` runs the shipped Python and writes
+//! `xtask/scripts/capture_capabilities.py` ran the shipped Python and wrote
 //! `resources/capabilities.json` as the exact bytes `json_output()` prints, and
-//! `xtask/scripts/capture_local_surface.py --check-with` diffs the Rust payload
-//! against a live `python -m xpst capabilities --json` on every CI run — so a
-//! Python-side change fails the build until the resource is refreshed.
+//! `xtask/scripts/capture_local_surface.py --check-with` diffed the Rust payload
+//! against a live `python -m xpst capabilities --json` on every CI run. Both
+//! scripts were removed with the parity harness (M0.2); the resource is frozen
+//! with the Python tree, so a Python-side change no longer fails the build.
 //!
 //! Two renderers read the same bytes: the CLI writes [`DOCUMENT`] verbatim
 //! (compact, Python's `json.dumps` separators, trailing newline), and the MCP

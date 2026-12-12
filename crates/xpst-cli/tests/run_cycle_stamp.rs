@@ -1,9 +1,9 @@
 //! `xpst run` — the cycle stamp a byte comparison cannot pin.
 //!
-//! The `run` document itself is held to the shipped Python CLI by the
-//! `run_*` rows of `fixtures/local_surface.json` (`tests/local_surface.rs`).
-//! This file pins the one property those rows structurally cannot: the
-//! **`health.last_check` write**.
+//! The `run` document itself used to be held to the shipped Python CLI by the
+//! `run_*` rows of `fixtures/local_surface.json` (`tests/local_surface.rs`),
+//! both removed with the parity harness (M0.2). This file pins the property
+//! those rows structurally could not: the **`health.last_check` write**.
 //!
 //! The shipped `CrossPostEngine.check_and_post` stamps `last_check` at the END
 //! of the branch that processed a candidate — a cycle that fetched a candidate

@@ -3,10 +3,11 @@
 //! `dashboard` and `ui` are long-running servers, so a one-shot stdout compare
 //! cannot prove parity. This is a **process harness**: each scenario in
 //! `fixtures/server_launch.json` was produced by *running* the shipped Python
-//! command (`xtask/scripts/capture_server_launch.py`) — spawn, wait for the
-//! port to accept, probe the routes it names, send the scenario's signal, record
-//! the exit code, stdout and stderr. This test replays the same scenario against
-//! the Rust binary and requires the same answer.
+//! command (`xtask/scripts/capture_server_launch.py`, removed with the parity
+//! harness in M0.2) — spawn, wait for the port to accept, probe the routes it
+//! names, send the scenario's signal, record the exit code, stdout and stderr.
+//! This test replays the same scenario against the Rust binary and requires the
+//! same answer.
 //!
 //! What is compared, per scenario:
 //!
@@ -17,15 +18,8 @@
 //!   (log stamp, pid, peer port, the port the harness picked, the profile path);
 //! * every probed route's status and body digest.
 //!
-//! Regenerate the fixture with:
-//!
-//! ```text
-//! PYTHONPATH=src XPST_PYTHON=<venv>/bin/python \
-//!     python xtask/scripts/capture_server_launch.py
-//! ```
-//!
-//! and run both engines over the same scenarios (what CI does) with
-//! `--check-with target/debug/xpst`.
+//! The fixture is frozen now that the capture script is gone; there is no
+//! regeneration path until the Python engine is deleted at M3.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};

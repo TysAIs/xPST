@@ -3,9 +3,10 @@
 //! Two invariants hold here, and both are tested:
 //!
 //! 1. The **names and input schemas are the Python registry's**, never
-//!    hand-transcribed. They are captured into
+//!    hand-transcribed. They were captured into
 //!    `tests/fixtures/python_tool_registry.json` by
-//!    `scripts/capture_mcp_tool_registry.py`; this crate embeds that fixture and
+//!    `scripts/capture_mcp_tool_registry.py` (removed with the parity harness,
+//!    M0.2, so the fixture is frozen); this crate embeds that fixture and
 //!    refuses to start if an entry it lists has no Python definition.
 //! 2. The **behaviour is stated per tool**. [`Implementation::Ported`] carries
 //!    the handler; [`Implementation::Stub`] carries the reason and can only

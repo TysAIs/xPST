@@ -9,9 +9,11 @@
 //! cannot see that difference and `cmp` reports it as a byte difference, so
 //! this test compares the file bytes.
 //!
-//! `tests/fixtures/ban_risk_acknowledgements.json` is captured by
-//! `xtask/scripts/capture_ban_risk_ack.py`, which drives the real Python
-//! function. Re-running it must reproduce the committed fixture byte for byte.
+//! `tests/fixtures/ban_risk_acknowledgements.json` was captured by
+//! `xtask/scripts/capture_ban_risk_ack.py`, which drove the real Python
+//! function. That script was removed with the parity harness (M0.2), so the
+//! fixture is frozen: it is still compared byte for byte, but there is no
+//! regeneration path until the Python engine is deleted at M3.
 
 use serde_json::Value;
 use tempfile::TempDir;

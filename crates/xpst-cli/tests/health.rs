@@ -1,8 +1,9 @@
 //! `xpst health` — the connectivity report, held to the shipped engine.
 //!
-//! The byte comparison lives in `tests/local_surface.rs` (the `health_*` rows of
-//! `fixtures/local_surface.json`). This file pins the parts a byte comparison
-//! cannot: the verdicts the fixture masks because the Python engine reaches the
+//! The byte comparison lived in `tests/local_surface.rs` (the `health_*` rows of
+//! `fixtures/local_surface.json`), both removed with the parity harness (M0.2).
+//! This file pins the parts a byte comparison could not: the verdicts the
+//! fixture masked because the Python engine reaches the
 //! network and the Rust engine has no live transport yet.
 //!
 //! That is the whole point of the tranche — a block the Rust engine cannot

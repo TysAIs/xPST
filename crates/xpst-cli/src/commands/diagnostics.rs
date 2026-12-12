@@ -19,8 +19,9 @@
 //!
 //! Everything else is the shipped document: the config snapshot (with the same
 //! path/secret redaction), the readiness report, the credential key list, the
-//! state summary and the redacted log tail. `tests/local_surface.rs` compares
-//! those sections byte for byte and masks the four above by name.
+//! state summary and the redacted log tail. `tests/local_surface.rs` used to
+//! compare those sections byte for byte and mask the four above by name; it was
+//! removed with the parity harness (M0.2).
 //!
 //! The ZIP is written by [`crate::zipwrite`] (stored entries, fixed timestamp),
 //! so the container is reproducible; the parity surface is the entries, not the

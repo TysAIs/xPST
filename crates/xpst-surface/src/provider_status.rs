@@ -6,11 +6,12 @@
 //! so a second copy here would be a second opinion about whether an account can
 //! post — exactly the defect the Python module was written to end.
 //!
-//! The *data* (provider identities, manifests, config defaults) is captured from
-//! the shipped Python by `xtask/scripts/capture_provider_registry.py`; the
-//! *behaviour* is ported here and held to the shipped engine by
-//! `tests/local_surface.rs`, which diffs whole `--json` payloads against a live
-//! `python -m xpst …` on the same scratch profile.
+//! The *data* (provider identities, manifests, config defaults) was captured
+//! from the shipped Python by `xtask/scripts/capture_provider_registry.py`
+//! (removed with the parity harness in M0.2, so the data is frozen); the
+//! *behaviour* is ported here and pinned by this module's own unit tests. The
+//! `tests/local_surface.rs` replay that diffed whole `--json` payloads against a
+//! live `python -m xpst …` went with the harness.
 //!
 //! Nothing here opens a socket: this is the offline view, so every live-derived
 //! fact is `None` ("not probed") rather than `false`.

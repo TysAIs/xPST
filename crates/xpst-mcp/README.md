@@ -138,13 +138,10 @@ corresponding test goes red.
 
 ### Regenerating the fixtures
 
-Only when the Python registry changes, and never by hand:
-
-```bash
-PYTHONPATH=src python scripts/capture_mcp_tool_registry.py
-```
-
-Re-running it must reproduce both fixtures byte-for-byte.
+The fixtures were captured by `scripts/capture_mcp_tool_registry.py`, which was
+removed with the parity harness (M0.2). They are frozen: the parity test still
+holds the Rust registry to them, but there is no regeneration path until the
+Python engine is deleted at M3. Never hand-edit them.
 
 ## Running
 

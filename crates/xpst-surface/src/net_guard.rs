@@ -13,9 +13,19 @@
 //! every scheme, the literal IPv4/IPv6 blocklist, resolving and non-resolving
 //! hostnames, credentials, ports, the three escape hatches and `resolve=False`.
 //! The fixture and its capture script were removed with the parity harness
-//! (M0.2); the guard's own unit tests below still cover every one of those
-//! behaviours, and the blocklist tables are pinned by them rather than by a
-//! capture of the Python constants.
+//! (M0.2). The 235-row replay is gone; what replaces it is behavioural, not a
+//! capture: the unit tests below cover each refusal branch, and
+//! `every_blocklist_table_row_is_refused` walks `IPV4_PRIVATE`,
+//! `IPV4_RESERVED`, `IPV4_MULTICAST`, `IPV6_PRIVATE`, `IPV6_RESERVED`,
+//! `IPV6_MULTICAST`, `METADATA_ADDRESSES`, `BLOCKED_HOSTNAMES` and
+//! `NFKC_DELIMITERS` (plus both exception tables) so a row that is present but
+//! wrong, or a guard branch that stops honouring a table, fails a test.
+//!
+//! **Coverage that is genuinely gone:** the tables are no longer checked against
+//! the Python constants, and nothing pins their *contents*. A row deleted from a
+//! table is not walked, so it is invisible here — only the capture could catch
+//! that. The transcription is frozen with the Python tree and reviewed by hand
+//! from here on.
 //!
 //! ## The resolver decision
 //!
@@ -856,5 +866,108 @@ mod tests {
             blocked("http://[fe80::1%eth0]/x"),
             "Host resolves to a non-public address and was refused: fe80::1%eth0"
         );
+    }
+
+    /// The blocklist tables are the guard's contract with the shipped engine.
+    /// The 235-row capture that checked them against the Python constants is
+    /// gone (M0.2), so this walks the tables themselves: every network in
+    /// `IPV4_PRIVATE` / `IPV4_RESERVED` / `IPV4_MULTICAST` and in
+    /// `IPV6_PRIVATE` / `IPV6_RESERVED` / `IPV6_MULTICAST`, and every address in
+    /// `METADATA_ADDRESSES`, must be refused; every row of
+    /// `IPV4_PRIVATE_EXCEPTIONS` / `IPV6_PRIVATE_EXCEPTIONS` must be accepted;
+    /// and every `BLOCKED_HOSTNAMES` / `NFKC_DELIMITERS` row must be refused.
+    ///
+    /// What this does NOT pin is the table *contents*: a row deleted from a
+    /// table is simply not walked. Only the 235-row capture could catch that,
+    /// and it is gone (M0.2). What is pinned here is that every row still in a
+    /// table actually behaves as the table claims — a row edited to the wrong
+    /// value, or a guard branch that stops honouring a table, fails.
+    #[test]
+    fn every_blocklist_table_row_is_refused() {
+        // A CIDR's base address is inside it, so the base is the witness.
+        for network in IPV4_PRIVATE
+            .iter()
+            .chain(IPV4_RESERVED.iter())
+            .chain(IPV4_MULTICAST.iter())
+        {
+            let base: Ipv4Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv4 base");
+            assert!(
+                is_blocked_ip(IpAddr::V4(base)),
+                "`{network}` is not refused"
+            );
+        }
+        for network in IPV6_PRIVATE
+            .iter()
+            .chain(IPV6_RESERVED.iter())
+            .chain(IPV6_MULTICAST.iter())
+        {
+            let base: Ipv6Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv6 base");
+            assert!(
+                is_blocked_ip(IpAddr::V6(base)),
+                "`{network}` is not refused"
+            );
+        }
+        for address in METADATA_ADDRESSES {
+            let address: IpAddr = address.parse().expect("a metadata address");
+            assert!(is_blocked_ip(address), "`{address}` is not refused");
+        }
+
+        // The exceptions are the rows that must stay reachable.
+        for network in IPV4_PRIVATE_EXCEPTIONS {
+            let address: Ipv4Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv4 base");
+            assert!(
+                !is_blocked_ip(IpAddr::V4(address)),
+                "`{network}` is refused but is an exception"
+            );
+        }
+        for network in IPV6_PRIVATE_EXCEPTIONS {
+            let address: Ipv6Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv6 base");
+            assert!(
+                !is_blocked_ip(IpAddr::V6(address)),
+                "`{network}` is refused but is an exception"
+            );
+        }
+
+        // Hostnames are refused by name, before any DNS round trip.
+        for hostname in BLOCKED_HOSTNAMES {
+            let url = format!("http://{hostname}/x");
+            assert_eq!(
+                blocked(&url),
+                format!("Host is not a public destination: {hostname}")
+            );
+        }
+
+        // Every codepoint whose NFKC expansion carries a delimiter must make
+        // the netloc malformed; the expansion is what the guard keys on.
+        for (character, expansion) in NFKC_DELIMITERS {
+            assert!(
+                expansion
+                    .chars()
+                    .any(|introduced| matches!(introduced, '/' | '?' | '#' | '@' | ':')),
+                "`{character}` expands to `{expansion}`, which carries no delimiter"
+            );
+            let url = format!("http://a{character}b.example/x");
+            assert_eq!(blocked(&url), "Malformed URL", "`{character}` was accepted");
+        }
     }
 }

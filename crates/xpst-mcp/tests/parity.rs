@@ -119,7 +119,8 @@ fn the_captured_fixture_matches_the_python_source() {
     assert_eq!(
         fixture, source,
         "tests/fixtures/python_tool_registry.json is stale: \
-         re-run scripts/capture_mcp_tool_registry.py (removed with the parity harness, M0.2)"
+         the capture script was removed with the parity harness (M0.2), so the \
+         fixture is frozen and the Rust registry must be brought back to it by hand"
     );
 }
 

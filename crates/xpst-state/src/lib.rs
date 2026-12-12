@@ -12,9 +12,11 @@
 //!
 //! 1. **The on-disk shape is Python's.** [`model`] is a typed model of exactly
 //!    the document `src/xpst/state_manager.py` writes, including the fields that
-//!    exist only after certain lifecycle events. Parity is proven by
-//!    `tests/state_parity.rs`, which drives the real Python class and compares
-//!    canonical dumps of whole documents in both directions.
+//!    exist only after certain lifecycle events. Parity used to be proven by
+//!    `tests/state_parity.rs`, which drove the real Python class and compared
+//!    canonical dumps of whole documents in both directions; that replay was
+//!    removed with the parity harness (M0.2), so the shape is now pinned by this
+//!    crate's own tests and by `tests/order_invariant.rs`.
 //! 2. **The platform post id is `id`.** `post_id` is read as a legacy fallback
 //!    and preserved verbatim, never written by this crate. A destination whose
 //!    id lands in the wrong key reads back as "not posted".

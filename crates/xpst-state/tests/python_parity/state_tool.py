@@ -63,9 +63,12 @@ def sandbox(target: Path) -> Path:
 
 
 def scenario(state: Any) -> None:
-    """The canonical operation sequence, mirrored operation-for-operation in
-    ``crates/xpst-state/tests/state_parity.rs``. Changing it here without
-    changing it there is a parity failure, which is the intent."""
+    """The canonical operation sequence.
+
+    It used to be mirrored operation-for-operation in
+    ``crates/xpst-state/tests/state_parity.rs``; that replay was removed with the
+    parity harness (M0.2). This file is still load-bearing: ``durability.rs``
+    drives its ``hold-lock`` mode to prove the two engines exclude each other."""
     StateManager = manager_module()
     state.add_posted_video(
         video_id="vid-a",
