@@ -150,12 +150,14 @@ impl HttpTransport {
 
 /// The sentence for a connection that never opened.
 ///
-/// A refused connection is the one shape a parity row can pin without a
+/// A refused connection was the one shape a parity row could pin without a
 /// listener, and the shipped engine words it `All connection attempts failed`
 /// (httpx's `ConnectError` text, which `_graph_api_probe` copies into the
-/// payload). Reproducing that exact sentence is what lets the
+/// payload). Reproducing that exact sentence is what let the
 /// `auth_status_graph_without_ig_id` row byte-compare the whole document
-/// instead of masking eighteen copies of the same string.
+/// instead of masking eighteen copies of the same string; the row was removed
+/// with the parity harness in M0.2, and the sentence is kept because it is the
+/// shipped engine's wording.
 ///
 /// Every other connect failure keeps the engine's own wording: a DNS miss is
 /// `[Errno -2] Name or service not known` in httpx, and no fixture pins one.

@@ -20,11 +20,13 @@ use xpst_cli::run_with_io;
 ///
 /// The directory is created once per test *process* and shared by every test in
 /// the binary, which is what makes the value stable for tests that read it back.
-/// It is deliberately NOT removed on drop: a test that finished would otherwise
-/// delete the profile out from under a test still running in parallel, and the
-/// loser reports `could not create its config file … No such file or directory`.
-/// The OS reclaims the directory; the name carries the pid, so runs never
-/// collide.
+/// It is never removed: the helper has no `Drop`, so the directory outlives the
+/// tests that used it and the OS reclaims it. The name carries the pid, so runs
+/// never collide.
+///
+/// Sharing one directory is also why two tests can write `config.yaml` at the
+/// same instant, which is what exposes the `write_atomic_bytes` retry defect
+/// described in the PR body — a writer bug, not a harness one.
 fn scratch_profile() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

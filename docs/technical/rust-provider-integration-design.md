@@ -54,7 +54,7 @@ absent.** The fraction is stated in §1.4.
 
 | Class | Meaning |
 |---|---|
-| **implemented** | The Rust engine runs the command/tool and its payload is byte-compared with the Python engine. |
+| **implemented** | The Rust engine runs the command/tool. While the parity harness existed (removed in M0.2) its payload was also byte-compared with the Python engine; no row is byte-compared any more, so the class now means "ported and covered by the Rust-side tests". |
 | **partial** | A real component of the behaviour exists in a Rust crate, but the command/tool cannot be served: the missing piece is named in the row. |
 | **absent** | No Rust component implements the behaviour. |
 

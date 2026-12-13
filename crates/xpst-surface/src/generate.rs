@@ -536,8 +536,9 @@ mod tests {
             "clip"
         );
         // The POSIX flavour keeps the backslash, so the whole string is one
-        // component — that is what `PurePosixPath` does, and the fixture pins
-        // it rather than pretending the two agree.
+        // component — that is what `PurePosixPath` does, and the fixture pinned
+        // it rather than pretending the two agree (the fixture was removed with
+        // the parity harness in M0.2; this assertion is the record).
         assert_eq!(
             caption_seed_from_path_with("C:\\clips\\my_clip.mp4", false),
             "C:\\clips\\my clip"

@@ -11,7 +11,8 @@
 //! the clap surface plus the plain-text renderer.
 //!
 //! `checked_at` is the wall clock, so two runs never agree on it; the parity
-//! fixture masks it, exactly as it masks `schedule pause`'s `paused_at`.
+//! fixture masked it, exactly as it masked `schedule pause`'s `paused_at`. The
+//! fixture was removed with the parity harness in M0.2.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

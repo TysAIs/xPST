@@ -37,9 +37,11 @@ use crate::store::StateError;
 /// `ScheduleManager._due_entries` walks `self._entries` — the array as
 /// `schedule.json` holds it — and appends every entry that passes the filter, so
 /// two due entries come back in the order they were written, not in
-/// `scheduled_time` order. That is the shipped contract and a byte fixture pins
-/// it (`schedule_run_due_selection_order`: two due entries whose store order is
-/// the reverse of their scheduled order). Sorting by `due_at` here would be a
+/// `scheduled_time` order. That is the shipped contract; the byte fixture that
+/// pinned it (`schedule_run_due_selection_order`, two due entries whose store
+/// order is the reverse of their scheduled order) was removed with the parity
+/// harness in M0.2, and `due_entries_come_back_in_store_order_not_scheduled_order`
+/// is what pins it now. Sorting by `due_at` here would be a
 /// different document for the same queue, so the tie-break is *position in the
 /// store* — the only stable one, because two entries may share an instant.
 ///

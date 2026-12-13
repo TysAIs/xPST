@@ -1,8 +1,10 @@
 //! `refresh-tokens` behaviour: the command as a subprocess, against a scratch
 //! profile.
 //!
-//! The parity fixture pins the *logic* (which platforms are due, the retry
-//! arithmetic, the report bytes). This file pins the *command*: that the
+//! The parity fixture pinned the *logic* (which platforms are due, the retry
+//! arithmetic, the report bytes); its only reader was
+//! `crates/xpst-auth/tests/refresh_parity.rs`, not this file. This file pins the
+//! *command*: that the
 //! binary wires those together, writes the 0600 report where the shipped engine
 //! writes it, and exits 0 with the verdict in the payload rather than in the
 //! process status.

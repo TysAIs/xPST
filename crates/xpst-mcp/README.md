@@ -212,8 +212,9 @@ of scope for this crate.
   is compared.
 - `xpst_setup_*`'s transaction file is written with `sort_keys=True, indent=2`
   and a recovery copy (`.bak`) on every save, including the first. The protocol
-  fixture masks the clock and the random `transaction_id` at any depth — a
-  `null` is left alone, so "never stamped" is still compared.
+  fixture masked the clock and the random `transaction_id` at any depth — a
+  `null` was left alone, so "never stamped" was still compared. The fixture was
+  removed with the parity harness in M0.2.
 - `xpst_auth_start` serves the static plan from the captured provider registry.
   It is not the auth *flow*: `xpst connect` (which opens a browser and exchanges
   a code) is still a stub, and this tool never claims otherwise.

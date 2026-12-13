@@ -303,8 +303,9 @@ class TestAntiBotStatus:
 class TestPinnedClock:
     """`XPST_NOW_MS` pins the posting window's clock.
 
-    The parity fixture records the window's closed branch, which is only
-    reproducible at a chosen instant; both engines read this variable (the Rust
+    The parity fixture recorded the window's closed branch, which is only
+    reproducible at a chosen instant (the fixture was removed with the parity
+    harness in M0.2); both engines read this variable (the Rust
     engine's `xpst_publish::now`), so the pin has to be the same seam on both
     sides. Unset or unparseable means the real clock.
 

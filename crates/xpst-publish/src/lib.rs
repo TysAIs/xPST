@@ -73,8 +73,9 @@ pub use youtube::YouTubePublisher;
 /// the Unix epoch) so a test can pin the clock, and `xpst.anti_bot`'s
 /// `_get_local_time` reads the same variable — the posting window is the one
 /// decision in the dry run that depends on the wall clock, so a fixture that
-/// records it has to pin the instant rather than hope the capture ran at the
-/// right hour. Both surfaces call this instead of `Timestamp::now()` so the
+/// recorded it had to pin the instant rather than hope the capture ran at the
+/// right hour (the fixture was removed with the parity harness in M0.2). Both
+/// surfaces call this instead of `Timestamp::now()` so the
 /// override reaches the window, the limits ledger and the pipeline together.
 ///
 /// Unset or unparseable means the real clock, exactly as Python's

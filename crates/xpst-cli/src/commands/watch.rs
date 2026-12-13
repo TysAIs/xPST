@@ -180,8 +180,9 @@ pub fn run(
     loop {
         // The catch-up question is asked at the CYCLE's clock, not the wall
         // clock: `XPST_NOW_MS` pins it (the shipped `_needs_catch_up` reads
-        // `datetime.now()`, which the harness pins the same way), so a row can
-        // pin the threshold instead of drifting with the runner's hour.
+        // `datetime.now()`, which the harness pinned the same way), so a row
+        // could pin the threshold instead of drifting with the runner's hour.
+        // The harness was removed in M0.2; the override is still the seam.
         let catch_up = needs_catch_up(&config_dir, check_interval, xpst_publish::now(&env));
         let max_count = if catch_up { 20 } else { 5 };
 
