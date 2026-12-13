@@ -16,8 +16,15 @@ use xpst_cli::run_with_io;
 /// appended a real entry to `~/.xpst/schedule.json` the moment that command was
 /// ported — the exact defect the local-surface harness avoided by running the
 /// binary as a subprocess with `XPST_CONFIG_DIR` set (the harness was removed in
-/// M0.2; this helper is what keeps the property). One directory per test
-/// process, created once, so parallel tests cannot race on the value.
+/// M0.2; this helper is what keeps the property).
+///
+/// The directory is created once per test *process* and shared by every test in
+/// the binary, which is what makes the value stable for tests that read it back.
+/// It is deliberately NOT removed on drop: a test that finished would otherwise
+/// delete the profile out from under a test still running in parallel, and the
+/// loser reports `could not create its config file … No such file or directory`.
+/// The OS reclaims the directory; the name carries the pid, so runs never
+/// collide.
 fn scratch_profile() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
