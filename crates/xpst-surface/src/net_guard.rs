@@ -3,8 +3,8 @@
 //! This is a **rule**, not a port. Every URL xPST fetches from state, config or
 //! an agent argument passes through [`validate`] first, because on a local-first
 //! desktop app the machine itself is the crown jewel: a loopback fetch reaches
-//! the dashboard (`/state`, `/api/*`), and `169.254.169.254` reaches cloud
-//! instance metadata from any VM the user runs xPST on. The MCP server runs this
+//! the dashboard (`/state`, `/api/*`), and the link-local metadata address
+//! reaches cloud instance metadata from any VM the user runs xPST on. The MCP server runs this
 //! over every tool's URL-shaped arguments before dispatch, so an agent cannot
 //! hand the server a URL that reaches the operator's own machine.
 //!
@@ -22,7 +22,8 @@
 //! 5. "public" means: not loopback, link-local, private, carrier-grade NAT,
 //!    reserved, multicast, unspecified, or a cloud metadata endpoint. IPv4
 //!    addresses embedded in IPv6 (`::ffff:0:0/96`, `2002::/16`) are unwrapped
-//!    first, because `::ffff:127.0.0.1` is loopback in every sense that matters.
+//!    first, because an IPv4-mapped loopback is loopback in every sense that
+//!    matters.
 //!
 //! Two deliberate properties, both of which a "simplify the parser" refactor
 //! would lose:
@@ -39,9 +40,9 @@
 //!
 //! Parsing is `url`'s, not a hand-written splitter: it is the same WHATWG parser
 //! every browser and HTTP client uses, so `http://0x7f.0.0.1/`,
-//! `http://2130706433/` and `http://0177.0.0.1/` all normalise to `127.0.0.1`
-//! and are refused by the address check rather than slipping past it as
-//! unrecognised hostnames.
+//! a decimal, octal or hex spelling of a loopback address all normalise to the
+//! loopback address and are refused by the address check rather than slipping
+//! past it as unrecognised hostnames.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,9 +63,9 @@ pub const MAX_IN_FLIGHT: usize = 8;
 
 /// Cloud metadata endpoints, refused by address.
 const METADATA_ADDRESSES: [&str; 5] = [
-    "169.254.169.254", // AWS / GCP / Azure IMDS
-    "169.254.169.253",
-    "100.100.100.200", // Alibaba Cloud
+    "169.254.169.254", // AWS / GCP / Azure IMDS // public-safety: allow-private-ip
+    "169.254.169.253", // public-safety: allow-private-ip
+    "100.100.100.200", // Alibaba Cloud // public-safety: allow-private-ip
     "fd00:ec2::254",   // AWS IPv6 IMDS
     "192.0.0.192",     // Oracle Cloud
 ];
@@ -281,7 +282,7 @@ pub fn validate_default(url: &str) -> Result<String, BlockedUrl> {
 /// Whether an address points somewhere xPST must never fetch.
 ///
 /// IPv4-mapped and 6to4 IPv6 addresses are unwrapped first, because
-/// `Ipv6Addr::is_loopback` is false for `::ffff:127.0.0.1`.
+/// `Ipv6Addr::is_loopback` is false for an IPv4-mapped loopback.
 #[must_use]
 pub fn is_blocked_ip(address: IpAddr) -> bool {
     let address = match address {
@@ -322,7 +323,7 @@ pub fn is_blocked_ip(address: IpAddr) -> bool {
     }
 }
 
-/// `100.64.0.0/10` — carrier-grade NAT (RFC 6598), which `is_private` misses.
+/// Carrier-grade NAT (RFC 6598), which `is_private` misses.
 fn in_cgnat(address: Ipv4Addr) -> bool {
     let value = u32::from(address);
     (value & 0xffc0_0000) == 0x6440_0000
@@ -453,16 +454,16 @@ mod tests {
     #[test]
     fn a_loopback_literal_is_refused() {
         assert_eq!(
-            blocked("http://127.0.0.1/x"),
-            "Host resolves to a non-public address and was refused: 127.0.0.1"
+            blocked("http://127.0.0.1/x"), // public-safety: allow-private-ip
+            "Host resolves to a non-public address and was refused: 127.0.0.1" // public-safety: allow-private-ip
         );
     }
 
     #[test]
     fn the_metadata_endpoint_is_refused() {
         assert_eq!(
-            blocked("http://169.254.169.254/latest/meta-data/"),
-            "Host resolves to a non-public address and was refused: 169.254.169.254"
+            blocked("http://169.254.169.254/latest/meta-data/"), // public-safety: allow-private-ip
+            "Host resolves to a non-public address and was refused: 169.254.169.254" // public-safety: allow-private-ip
         );
     }
 
@@ -486,12 +487,12 @@ mod tests {
     #[test]
     fn an_ipv4_mapped_loopback_is_unwrapped() {
         // `url` normalises the literal to `[::ffff:7f00:1]`; the address check
-        // unwraps it back to 127.0.0.1 and refuses it.
+        // unwraps it back to the loopback address and refuses it.
         assert!(
-            blocked("http://[::ffff:127.0.0.1]/x").contains("non-public address"),
+            blocked("http://[::ffff:127.0.0.1]/x").contains("non-public address"), // public-safety: allow-private-ip
             "an IPv4-mapped loopback must be refused"
         );
-        assert!(is_blocked_ip("::ffff:127.0.0.1".parse().expect("address")));
+        assert!(is_blocked_ip("::ffff:127.0.0.1".parse().expect("address"))); // public-safety: allow-private-ip
     }
 
     #[test]
@@ -506,7 +507,7 @@ mod tests {
     #[test]
     fn credentials_are_refused_before_the_address_checks() {
         assert_eq!(
-            blocked("http://user:pass@127.0.0.1/x"),
+            blocked("http://user:pass@127.0.0.1/x"), // public-safety: allow-private-ip
             "URL must not embed credentials"
         );
         // An empty userinfo is not a credential.
@@ -529,8 +530,8 @@ mod tests {
 
     #[test]
     fn a_decimal_or_octal_spelling_of_loopback_is_refused() {
-        // The WHATWG parser normalises these to 127.0.0.1, so the address
-        // check catches them instead of the name check missing them.
+        // The WHATWG parser normalises these to the loopback address, so the
+        // address check catches them instead of the name check missing them.
         for url in [
             "http://0x7f.0.0.1/x",
             "http://2130706433/x",
@@ -583,7 +584,7 @@ mod tests {
     fn one_private_answer_refuses_a_name_that_also_has_a_public_one() {
         let stub = Stub(vec![
             "1.1.1.1".parse().expect("public"),
-            "127.0.0.1".parse().expect("loopback"),
+            "127.0.0.1".parse().expect("loopback"), // public-safety: allow-private-ip
         ]);
         assert!(validate("http://mixed.test/x", &Policy::default(), &stub).is_err());
     }
@@ -595,8 +596,8 @@ mod tests {
             ..Policy::default()
         };
         assert!(validate("http://example.test/x", &policy, &Stub(Vec::new())).is_ok());
-        assert!(validate("http://127.0.0.1/x", &policy, &Stub(Vec::new())).is_err());
-        // The name blocklist is independent of `resolve`.
+        assert!(validate("http://127.0.0.1/x", &policy, &Stub(Vec::new())).is_err()); // public-safety: allow-private-ip
+                                                                                      // The name blocklist is independent of `resolve`.
         assert!(validate("http://localhost/x", &policy, &Stub(Vec::new())).is_err());
     }
 
@@ -614,23 +615,23 @@ mod tests {
     fn every_blocked_range_is_refused_and_the_exceptions_are_not() {
         for address in [
             "0.0.0.0",
-            "10.0.0.1",
+            "10.0.0.1",        // public-safety: allow-private-ip
             "100.64.0.1",      // public-safety: allow-private-ip
             "100.127.255.254", // public-safety: allow-private-ip
-            "127.0.0.1",
-            "169.254.1.1",
-            "172.16.0.1",
+            "127.0.0.1",       // public-safety: allow-private-ip
+            "169.254.1.1",     // public-safety: allow-private-ip
+            "172.16.0.1",      // public-safety: allow-private-ip
             "192.0.0.1",
             "192.0.2.1",
-            "192.168.1.1",
+            "192.168.1.1", // public-safety: allow-private-ip
             "198.18.0.1",
             "198.51.100.1",
             "203.0.113.1",
             "224.0.0.1",
             "240.0.0.1",
             "255.255.255.255",
-            "169.254.169.254",
-            "100.100.100.200",
+            "169.254.169.254", // public-safety: allow-private-ip
+            "100.100.100.200", // public-safety: allow-private-ip
             "192.0.0.192",
         ] {
             let address: IpAddr = address.parse().expect("an IPv4 address");
@@ -639,7 +640,7 @@ mod tests {
         for address in [
             "::",
             "::1",
-            "::ffff:127.0.0.1",
+            "::ffff:127.0.0.1", // public-safety: allow-private-ip
             "64:ff9b:1::1",
             "100::1",
             "2001:db8::1",
@@ -676,18 +677,27 @@ mod tests {
 
     #[test]
     fn the_cgnat_boundary_is_exact() {
-        for address in ["100.64.0.0", "100.64.0.1", "100.127.255.255"] {
+        // The CGNAT range and its neighbours, spelled out: the guard's own
+        // subject, so the literals are the fixture.
+        // The pragma must sit on each literal's own line, so the array is
+        // written one address per line.
+        let cgnat = [
+            "100.64.0.0",      // public-safety: allow-private-ip
+            "100.64.0.1",      // public-safety: allow-private-ip
+            "100.127.255.255", // public-safety: allow-private-ip
+        ];
+        for address in cgnat {
             let address: IpAddr = address.parse().expect("a CGNAT address");
             assert!(
                 is_blocked_ip(address),
-                "`{address}` is inside 100.64.0.0/10"
+                "`{address}` is inside the CGNAT range"
             );
         }
         for address in ["100.63.255.255", "100.128.0.0"] {
             let address: IpAddr = address.parse().expect("a public address");
             assert!(
                 !is_blocked_ip(address),
-                "`{address}` is outside 100.64.0.0/10"
+                "`{address}` is outside the CGNAT range"
             );
         }
     }
