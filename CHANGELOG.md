@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Two writers of the same file can no longer fail each other with `ENOENT` on the
+  rename.** `xpst_state::store::write_atomic_bytes` is the shared write primitive behind
+  `state.json`, `schedule.json`, the publish-job ledger, `quotas.json` and the first-run
+  `config.yaml`; two of those paths take no lock at all. Its temp name was
+  `<file>.tmp.<pid>.<nanos>`, and the `AlreadyExists` retry created a SECOND name but then
+  renamed the FIRST one over the target — so when two writers in one process picked the
+  same nanosecond, the loser's rename hit `ENOENT` because the winner had already moved
+  that name away, and the caller reported "XPST could not create its config file … No such
+  file or directory". The temp name now carries a process-wide counter as well as the pid
+  and the stamp, so a same-process collision is impossible rather than unlikely, and the
+  rename always names the file this call actually created (the cleanup path can no longer
+  remove a peer's temp file either). Measured on unmodified `main` (`983770a`): 16 writers
+  × 400 rounds lost 171 of 6400 writes and left 171 temp files; 16 concurrent
+  `bootstrap::materialize_at` callers lost 34 of 3200. Both are now zero, pinned by
+  `xpst-state --test concurrent_writes`,
+  `store::tests::temp_names_are_unique_per_call_not_per_clock_tick` and
+  `bootstrap::tests::concurrent_materialisation_of_one_profile_all_succeed`. This is the
+  pre-existing flake that made `xpst-cli --test contract` fail roughly one run in three to
+  five; the test helper is unchanged.
 - **A sandboxed profile now owns every shipped `~/.xpst` path, so the test suite stops
   writing the operator's real profile.** `XPST_CONFIG_DIR` already moved
   `config.config_dir` and the per-platform credential paths, but `monitoring.log_file`

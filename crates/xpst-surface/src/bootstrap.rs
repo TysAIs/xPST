@@ -197,4 +197,75 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Two callers materialising the same fresh profile at the same instant must
+    /// both succeed.
+    ///
+    /// This is the user-visible half of the `write_atomic_bytes` rename race:
+    /// `contract.rs`'s `scratch_profile()` shares one directory per test process,
+    /// two tests reach `ensure_config_in` together, and the loser used to report
+    /// "XPST could not create its config file … No such file or directory".
+    /// Measured on unmodified `origin/main` (983770a): 34 of 3200 concurrent
+    /// materialisations failed. The primitive's own regression test lives in
+    /// `xpst-state`; this one pins the sentence an operator would have seen.
+    #[test]
+    fn concurrent_materialisation_of_one_profile_all_succeed() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier, Mutex};
+
+        const WRITERS: usize = 16;
+        const ROUNDS: usize = 200;
+
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-bootstrap-race-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let failures = Arc::new(AtomicUsize::new(0));
+        let first_error = Arc::new(Mutex::new(String::new()));
+        let mut handles = Vec::new();
+        for _ in 0..WRITERS {
+            let barrier = Arc::clone(&barrier);
+            let failures = Arc::clone(&failures);
+            let first_error = Arc::clone(&first_error);
+            let path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..ROUNDS {
+                    if let Err(err) = materialize_at(&path) {
+                        failures.fetch_add(1, Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_empty() {
+                            *slot = err.message();
+                        }
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("materialiser thread panicked");
+        }
+
+        let failed = failures.load(Ordering::Relaxed);
+        let message = first_error.lock().unwrap().clone();
+        assert_eq!(
+            failed,
+            0,
+            "{failed} of {} concurrent materialisations failed; first error: {message}",
+            WRITERS * ROUNDS
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            DEFAULT_CONFIG_YAML,
+            "the surviving document must be the whole default config"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
