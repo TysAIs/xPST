@@ -66,7 +66,9 @@ Two properties that are load-bearing:
 * Every write is temp-file → `fsync` → `rename`, under an advisory `flock` on
   `.rate_limits.lock` held for the whole read-modify-write.
 * The ladder is `60 s → 120 → 240 → … → 24 h` (capped), ported from
-  `src/xpst/utils/cooldown_store.py` and pinned by a captured fixture.
+  `src/xpst/utils/cooldown_store.py`. The captured fixture that pinned it was
+  removed with the parity harness (M0.2); `tests/store.rs` walks `LADDER_MS`
+  itself, so a wrong constant still fails there.
 * A clean publish resets the ladder. A supplied `Retry-After` raises the pause
   above the ladder; nothing lowers it.
 * Instagram, Threads and Facebook share Meta's app rate pool, so a throttle on

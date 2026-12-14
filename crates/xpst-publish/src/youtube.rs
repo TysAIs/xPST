@@ -353,8 +353,9 @@ fn quality_report(path: &str) -> serde_json::Value {
         .iter()
         .any(|check| check.status == xpst_core::preflight::CheckStatus::Error);
     // The shipped `MediaReport.to_dict()` key order: path, platform, ok, checks.
-    // The fixture is `json.dumps(..., sort_keys=True)`, so the replay compares
-    // the parsed objects; the order here is the shipped one for a reader.
+    // The fixture that compared the parsed objects was `json.dumps(...,
+    // sort_keys=True)` and was removed with the parity harness in M0.2; the
+    // order here is the shipped one for a reader.
     serde_json::json!({
         "transcoded": false,
         "preflight": {

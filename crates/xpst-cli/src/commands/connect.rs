@@ -24,9 +24,12 @@
 //! exercised by a fixture row.
 //!
 //! The YouTube guide payload carries three constants that are not in the
-//! captured table (`docs_file`, `client_secrets_path`, `app_status`); they are
-//! pinned by the fixture, which captures the real payload from the shipped
-//! engine, so a change in `wizard.py` shows up as a fixture diff.
+//! captured table (`docs_file`, `client_secrets_path`, `app_status`); they were
+//! pinned by the fixture, which captured the real payload from the shipped
+//! engine, so a change in `wizard.py` showed up as a fixture diff. That fixture
+//! was removed with the parity harness in M0.2; the three constants are now
+//! pinned only by this module's own
+//! `the_youtube_payload_carries_the_three_constants`.
 
 use std::io::{IsTerminal, Write};
 

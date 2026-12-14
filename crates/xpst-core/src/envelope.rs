@@ -11,8 +11,11 @@
 //!
 //! No I/O, no ffprobe, no network: these run in a preflight before anything is
 //! published. The message strings are part of the contract (a user acts on the
-//! number in them), so they are reproduced character for character and pinned
-//! by the parity fixture.
+//! number in them), so they were reproduced character for character and pinned
+//! by the parity fixture — which was removed with the parity harness in M0.2.
+//! Nothing pins the wording now: the sentences are frozen with the Python tree
+//! and reviewed by hand, and no test calls [`video_envelope_violation`] or
+//! [`classify_video_mode`] at all.
 
 use std::fmt;
 

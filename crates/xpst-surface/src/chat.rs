@@ -12,7 +12,9 @@
 //! the parity harness (M0.2); the resource is frozen with the Python tree.
 //!
 //! `checked_at` is the wall clock, so two runs never agree on it; the parity
-//! fixtures mask it, exactly as they mask `schedule pause`'s `paused_at`.
+//! fixtures used to mask it, exactly as they masked `schedule pause`'s
+//! `paused_at` (both fixtures were removed with the parity harness in M0.2, so
+//! nothing masks it now — the field is simply not compared).
 //!
 //! This module lives in `xpst-surface` because two surfaces serve the document:
 //! `xpst chat platforms` and the `xpst_chat` MCP tool (`read: false`).

@@ -51,10 +51,11 @@ pub fn write_text(out: &mut dyn Write, text: &str) -> std::io::Result<()> {
 //
 // `serde_json::json!` builds a `BTreeMap`, so it emits keys in alphabetical
 // order with compact separators. Python's `json.dumps` emits insertion order
-// with `", "` / `": "`. Both are valid JSON and the P0 parity fixture compares
+// with `", "` / `": "`. Both are valid JSON and the P0 parity fixture compared
 // parsed payloads, so the difference was invisible — but it means `cmp` on the
 // two engines' stdout fails, which is exactly the check a script (or a
-// reviewer) reaches for first.
+// reviewer) reaches for first. (That fixture was removed with the parity
+// harness in M0.2; the byte-exactness below is now the only thing holding it.)
 //
 // The commands in this tranche therefore build their payload from
 // [`crate::Value`], whose `Mapping` preserves insertion order, and render
