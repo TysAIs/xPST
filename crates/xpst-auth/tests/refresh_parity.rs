@@ -17,9 +17,10 @@
 //!   count, the backoff schedule and the persisted `token_refresh.json` bytes.
 //!
 //! `due_rows` is compared too, but through the config-shaped facts rather than
-//! the Python config object: the capture records which platforms the shipped
-//! `due_platforms` selects for a profile, and the test builds the same facts
-//! and asserts the same selection.
+//! the Python config object: the capture recorded which platforms the shipped
+//! `due_platforms` selected for a profile (the capture script was removed with
+//! the parity harness in M0.2; this file and its fixture survive as M1 scope),
+//! and the test builds the same facts and asserts the same selection.
 
 use std::collections::BTreeMap;
 

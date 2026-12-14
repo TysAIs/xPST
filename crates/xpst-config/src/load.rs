@@ -269,8 +269,9 @@ impl ConfigDocument {
     ///   `MarkedYAMLError` block (`while parsing a flow node ... in "<unicode
     ///   string>", line 2, column 1`); this crate interpolates serde-saphyr's
     ///   one-line message. The path, the backup and the "fix or restore"
-    ///   instruction around it are identical, and the ledger records the
-    ///   difference. The same class covers an OS error: `--config` pointing at
+    ///   instruction around it are identical, and the parity ledger recorded the
+    ///   difference (the ledger was removed with the harness in M0.2). The same
+    ///   class covers an OS error: `--config` pointing at
     ///   a directory reads `([Errno 21] Is a directory: '<path>')` in Python
     ///   and `(Is a directory (os error 21))` here;
     /// * `ensure_config_dir_usable`, which Python runs *before* reading. A

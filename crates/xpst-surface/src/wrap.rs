@@ -30,7 +30,8 @@
 //! level columns (the stamp truncates to `[11/23/26`) and gives the message the
 //! remainder, while [`RichLog`] keeps the full 29-cell prefix and lets the row
 //! overflow the width. Reimplementing Rich's column shrink is not worth it for a
-//! width no real terminal uses; the ledger records it. stdout still matches at
+//! width no real terminal uses; the parity ledger recorded it (the ledger was
+//! removed with the harness in M0.2). stdout still matches at
 //! every width.
 //!
 //! The log timestamp is likewise the C-locale rendering of Python's `%x %X`

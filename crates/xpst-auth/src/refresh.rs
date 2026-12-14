@@ -69,8 +69,9 @@ pub const REDACT_LIMIT: usize = 200;
 ///
 /// The Python module compiles six regexes; five are a bare token prefix and one
 /// is a `key=value` pair. They are modelled as data rather than as a regex
-/// engine so the crate stays dependency-free, and the capture asserts the
-/// pattern strings match the shipped module.
+/// engine so the crate stays dependency-free, and the capture asserted the
+/// pattern strings matched the shipped module (the capture was removed with the
+/// parity harness in M0.2; the literals below are the record).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialPattern {
     /// `ya29\.[A-Za-z0-9._\-]+` — a Google access token.
