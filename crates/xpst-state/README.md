@@ -209,12 +209,13 @@ The two directions it covered were:
 
 Unknown fields are preserved on both sides: every struct carries a flattened
 `extra` map, so a key written by another build or by hand survives a Rust write.
-Mutation testing is part of the deal — dropping a single field, or double-counting
-`total_processed`, makes both directions fail.
+Mutation testing was part of that deal while it existed — dropping a single
+field, or double-counting `total_processed`, made both directions fail.
 
-Set `XPST_PYTHON` to an interpreter that can import the engine to run them; they
-skip loudly when none is available, which is why CI's Rust-only lane passes
-without the engine installed.
+The surviving lock-interop test takes the same interpreter: set `XPST_PYTHON` to
+one that can import the engine, or let it fall back to `python3` on `PATH`. It
+skips loudly when neither can import `xpst.state_manager`, which is why CI's
+Rust-only lane passes without the engine installed.
 
 ## Deliberate divergences from the Python engine
 
