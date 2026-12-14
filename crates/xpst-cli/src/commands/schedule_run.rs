@@ -415,9 +415,7 @@ pub fn fire_claimed(
         // outcome="failed"` carrying that marker — and requeues the entry with
         // the window's own resume instant. The Rust engine asked the outcome
         // WORD, so the gate's row was marked `failed` instead.
-        if let Some(resume) = all_deferred_resume(&outcome)
-            .or_else(|| xpst_publish::candidates::window_resume_after(&outcome).map(Some))
-        {
+        if let Some(resume) = all_deferred_resume(&outcome) {
             let _ = xpst_state::fire::requeue(
                 fire.config_dir,
                 &entry_id,
@@ -663,25 +661,36 @@ fn request_for(entry: &Value, route: &str) -> PostRequest {
 /// `None` when anything published, failed or was skipped — only an all-deferred
 /// entry is a requeue.
 fn all_deferred_resume(outcome: &LiveOutcome) -> Option<Option<jiff::Timestamp>> {
-    let LiveOutcome::Published { states, .. } = outcome else {
+    let LiveOutcome::Published { report, .. } = outcome else {
         return None;
     };
-    if states.is_empty() {
+    let rows = report.entries();
+    if rows.is_empty() {
         return None;
     }
-    let mut resume: Option<jiff::Timestamp> = None;
-    for state in states {
-        if state.get("state").and_then(Value::as_str) != Some("deferred") {
+    // The shipped `_deferred_rows` is `not ur.success and metadata.deferred` —
+    // the marker, not the state word. A gate row is `state: "failed"` carrying
+    // `metadata.deferred`, so asking the state word never matched it; and a row
+    // that failed for another reason (a content refusal, an uploader error) is
+    // not a deferral, so a mixed fire is a FAILED entry, not a requeue.
+    for entry in rows {
+        let deferred = match entry.outcome.as_ref() {
+            Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) => {
+                failed.metadata.get("deferred").and_then(Value::as_bool) == Some(true)
+            }
+            // A provider's own deferral (a 429, a pacing wait): the shipped
+            // uploader answers `metadata.deferred` for those too, and the
+            // pipeline records the wait as a `Deferred` outcome.
+            Some(xpst_pipeline::outcome::DestinationOutcome::Deferred(_)) => true,
+            _ => false,
+        };
+        if !deferred {
             return None;
         }
-        if resume.is_none() {
-            resume = state
-                .get("resume_after")
-                .and_then(Value::as_str)
-                .and_then(xpst_state::status::parse_instant);
-        }
     }
-    Some(resume)
+    // The instant is the gate's own `resume_after`; a provider deferral carries
+    // its wait in milliseconds and has no ISO stamp, so it requeues with none.
+    Some(xpst_publish::candidates::window_resume_after(outcome))
 }
 
 /// `CrossPostResult.all_success`: every row published, and there was at least

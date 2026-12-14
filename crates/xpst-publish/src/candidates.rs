@@ -343,7 +343,10 @@ pub fn batch_window_refusal_for_format(
         })
         .collect();
     Some(LiveOutcome::Published {
-        composition: Box::new(crate::compose::Composition::window_refusal(targets)),
+        composition: Box::new(crate::compose::Composition::window_refusal_for(
+            targets,
+            content_type,
+        )),
         report: Box::new(report),
         states,
         status: "failed".to_owned(),
@@ -373,12 +376,20 @@ pub fn window_resume_after(outcome: &LiveOutcome) -> Option<jiff::Timestamp> {
     let LiveOutcome::Published { report, .. } = outcome else {
         return None;
     };
+    // A gate row is a DEFERRAL, not a failure: the shipped `cli.py:6839` branch
+    // asks `metadata.deferred` on every row, so a row that failed for another
+    // reason (a content refusal, an uploader error) must not hand the requeue a
+    // resume instant — that would requeue an entry the shipped engine marks
+    // failed. The gate's own row is the only one that carries the marker.
     report.entries().iter().find_map(|entry| {
         let Some(xpst_pipeline::outcome::DestinationOutcome::Failed(failed)) =
             entry.outcome.as_ref()
         else {
             return None;
         };
+        if failed.metadata.get("deferred").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
         failed
             .metadata
             .get("resume_after")
