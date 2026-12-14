@@ -236,16 +236,20 @@ of scope for this crate.
   (`crates/xpst-surface/tests/fixtures/config_save.json`; the capture script was
   removed with the parity harness in M0.2). Three consequences an
   operator can see:
-  - **`save()` drops fields the model has and it does not serialize.**
-    `accounts.messenger.comment_reply_enabled`/`comment_platforms`,
-    `accounts.rumble`, `accounts.x.api_key`/`api_secret`/`access_token`/
-    `access_token_secret`/`bearer_token`/`password`, the app secrets and
-    `video.encoding.youtube.two_pass`/`hw_encoder` are all in that set
-    (`config_save::DROPPED_BY_SAVE`). So calling `messenger_set_rules` on a
-    profile with comment auto-reply configured LOSES that setting, and the
-    `XPST_*` override for any of those fields is silently discarded on the next
-    save. That is the shipped behaviour, reproduced rather than fixed: the file
-    the Python engine writes is the contract.
+  - **`save()` no longer drops fields the model has and it does not serialize.**
+    The shipped engine deleted `accounts.messenger.comment_reply_enabled`/
+    `comment_platforms`, `accounts.rumble`, `accounts.mastodon`,
+    `accounts.x.api_key`/`api_secret`/`access_token`/`access_token_secret`/
+    `bearer_token`/`password`, the app secrets and
+    `video.encoding.youtube.two_pass`/`hw_encoder` on every save
+    (`config_save::DROPPED_BY_SAVE` records the set). Because `xpst_disconnect`
+    rewrites the whole file to flip one boolean, that made disconnecting one
+    platform destroy every other platform's credentials. The Rust writer
+    re-attaches every key the file has and the model does not, so a save never
+    drops a key it did not write — the one deliberate divergence from the
+    Python bytes, pinned by `crates/xpst-surface/tests/config_save_preserves.rs`.
+    The `XPST_*` override for a field with no slot in the model still has no
+    effect on the file, because there is nothing to write it into.
   - **A partial nested block resets its siblings.** `video.encoding.<p>`,
     `reliability`, `monitoring` and `schedule` are rebuilt as
     `ClassName(**block)`, so a `video.encoding.youtube: {resolution: 1080}`

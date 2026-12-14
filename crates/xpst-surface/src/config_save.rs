@@ -1,21 +1,28 @@
 //! `XPSTConfig.save()` — the whole-file config writer.
 //!
-//! `messenger_set_rules` and `xpst_disconnect` both persist through
-//! `XPSTConfig.save()`, and that method does not edit the file it read: it
-//! rebuilds the ENTIRE document from the dataclass model and dumps it with
+//! `xpst disconnect <platform>` and the `xpst_disconnect` MCP tool both persist
+//! through `XPSTConfig.save()`, and that method does not edit the file it read:
+//! it rebuilds the ENTIRE document from the dataclass model and dumps it with
 //! `yaml.safe_dump(default_flow_style=False, sort_keys=False)`. Two
 //! consequences the port has to keep:
 //!
 //! * the written key order is `save()`'s declaration order, not the file's, so
 //!   the base document is captured from the shipped engine
 //!   ([`xpst_config::SAVE_DEFAULTS_YAML`]) rather than merged into the file;
-//! * a field the model has and `save()` does not serialize is DROPPED from the
-//!   file. `accounts.messenger.comment_reply_enabled`/`comment_platforms`,
-//!   `accounts.rumble`, `accounts.x.api_key` and the app secrets are all in that
-//!   set — see [`DROPPED_BY_SAVE`]. That is a defect in the shipped engine, and
-//!   it is reproduced rather than fixed: the file the Python engine writes is
-//!   the contract, and a Rust engine that quietly kept those keys would make the
-//!   two engines disagree about the same profile.
+//! * a field the model has and `save()` does not serialize has no slot in that
+//!   document, so the shipped engine DELETES it from the operator's file:
+//!   `accounts.x.api_key`/`api_secret`/`access_token`/`access_token_secret`
+//!   (the OAuth 1.0a quadruple `xpst_publish::live` reads),
+//!   `accounts.bluesky.app_password`, `accounts.youtube.video_mode`, the whole
+//!   `accounts.rumble` section, `accounts.mastodon`, and more.
+//!
+//! That second point is a defect in the shipped engine, and it is **not**
+//! reproduced. Because `disconnect` rewrites the whole document to flip one
+//! boolean, reproducing it meant disconnecting one platform destroyed every
+//! other platform's credentials — data loss, not parity. A save here therefore
+//! re-attaches every key the file has and the model does not
+//! ([`preserve_unmodelled_keys`]). This is the one deliberate divergence from
+//! the Python bytes, and `tests/config_save_preserves.rs` is its contract.
 //!
 //! The order of operations mirrors `XPSTConfig.load()` followed by `save()`:
 //!
@@ -25,17 +32,24 @@
 //!    shipped preset;
 //! 3. `_fix_legacy_paths` — `.crosspstr` → `.xpst`;
 //! 4. `_apply_env_vars` — the `XPST_*` overrides;
-//! 5. `_rebase_credential_paths` — a path still under `~/.xpst` (a credential
+//! 5. the preservation pass — every key the file has and the document does not,
+//!    appended to its parent in the file's order. It runs after the overrides on
+//!    purpose: a field with no slot keeps the FILE's value, so an
+//!    `XPST_X_API_KEY` in the environment is never baked into `config.yaml`;
+//! 6. `_rebase_credential_paths` — a path still under `~/.xpst` (a credential
 //!    file, or `monitoring.log_file`) moves onto an explicit config directory;
-//! 6. `_expand_paths` — `~` and `$VARS`;
-//! 7. `_validate` — the range checks `load()` raises on;
-//! 8. the `_SECRET_CONFIG_FIELDS` migration — `accounts.tiktok.client_secret`
+//! 7. `_expand_paths` — `~` and `$VARS`;
+//! 8. `_validate` — the range checks `load()` raises on;
+//! 9. the `_SECRET_CONFIG_FIELDS` migration — `accounts.tiktok.client_secret`
 //!    moves into the encrypted store and the YAML slot is blanked.
 //!
 //! Everything here is held to `crates/xpst-surface/tests/fixtures/config_save.json`,
 //! which `xtask/scripts/capture_config_save.py` produced by running the real
 //! Python over a grid of profiles. The script was removed with the parity
-//! harness (M0.2), so the fixture is frozen.
+//! harness (M0.2), so the fixture is frozen — with the single exception of the
+//! `partial` row, whose seed carries `accounts.messenger.comment_platforms` and
+//! whose expected bytes were re-recorded to keep it, because that is exactly the
+//! field the preservation pass exists to save.
 
 use std::path::{Path, PathBuf};
 
@@ -44,13 +58,17 @@ use xpst_config::Value;
 
 use crate::config_view::{expand_path, python_str, truthy};
 
-/// Fields the dataclass model carries and `save()` never writes.
+/// Fields the dataclass model carries and the shipped `save()` never writes.
 ///
-/// Recorded so the divergence is a documented fact rather than a surprise: a
-/// `config.yaml` that sets one of these loses it on the next save, and the
-/// `XPST_*` override for it is silently discarded. `messenger_set_rules` is the
-/// tool that makes this reachable — it saves the whole file to persist two
-/// fields, so a profile with comment auto-reply configured loses that setting.
+/// The shipped engine deletes every one of these from `config.yaml` on the next
+/// save, and the `XPST_*` override for it is silently discarded. The list is
+/// kept as the record of what the Python engine loses — it is the audit trail
+/// for the divergence, not a to-do list — because the Rust writer now preserves
+/// all of them ([`preserve_unmodelled_keys`]).
+///
+/// `accounts.mastodon` is not in the list and never was: the shipped engine
+/// deletes that whole section too, because the model has no Mastodon account at
+/// all. It is preserved for the same reason as the rest.
 pub const DROPPED_BY_SAVE: &[&str] = &[
     "accounts.messenger.comment_reply_enabled",
     "accounts.messenger.comment_platforms",
@@ -97,6 +115,13 @@ pub fn save_document(file: Option<&Value>, request: &SaveRequest<'_>) -> Result<
     merge_file(&mut document, file);
     fix_legacy_paths(&mut document);
     apply_env(&mut document, request.env)?;
+    // AFTER `apply_env`, deliberately: a field the model does not serialize has
+    // no slot, so `set_path` refuses the override and the file's own value is
+    // what survives. Running this first would create the slot and let an
+    // `XPST_X_API_KEY` in the environment be baked into `config.yaml` by a
+    // `disconnect` — a secret written to disk that the shipped engine never
+    // wrote.
+    preserve_unmodelled_keys(&mut document, file);
     rebase_credential_paths(&mut document, request.config_dir, request.home);
     expand_paths(&mut document, request.env);
     validate(&document)?;
@@ -191,9 +216,11 @@ fn set_string(document: &mut Value, path: &[&str], text: String) {
 
 /// `accounts.<platform>` fields `_merge_config` copies straight across.
 ///
-/// A field the dataclass has but `save()` does not write is deliberately absent
-/// here: copying it would have no effect on the document anyway, and listing it
-/// would suggest it survives the save.
+/// A field the dataclass has but the shipped `save()` does not write is absent
+/// here, because there is no slot in the document to copy it into. It is not
+/// lost: [`preserve_unmodelled_keys`] re-attaches it from the file afterwards,
+/// which is what keeps `accounts.x.api_key` and the Bluesky app password alive
+/// across a `disconnect`.
 const ACCOUNT_FIELDS: &[(&str, &[&str])] = &[
     (
         "tiktok",
@@ -432,6 +459,80 @@ fn merge_file(document: &mut Value, file: Option<&Value>) {
     if let Some(value) = file.get("provider_mode") {
         // `str(...)`: `None` becomes `"None"`, `true` becomes `"True"`.
         set_string(document, &["provider_mode"], python_str(value));
+    }
+}
+
+// ── 2b. the preservation pass ──────────────────────────────────────────────
+
+/// Re-attach every key the file has and the save document does not.
+///
+/// `save()` rebuilds the document from the dataclass model, so a key the model
+/// does not carry has no slot and the shipped engine deletes it. That is how
+/// `xpst disconnect <one platform>` used to destroy every other platform's
+/// credentials: the X OAuth 1.0a quadruple, the Bluesky app password, the whole
+/// `accounts.rumble` and `accounts.mastodon` sections and any extension key an
+/// operator added all vanished from the file.
+///
+/// The rule is deliberately blunt: **a save never drops a key it did not
+/// write.** A key the document already has keeps the document's value — the
+/// merge steps above own those, including the `ClassName(**block)` reset that
+/// makes a partial `reliability`/`monitoring`/`schedule`/`video.encoding.<p>`
+/// block fall back to the dataclass defaults. A key only the file has is
+/// appended to its parent in the file's own order, so the operator's document
+/// survives a save field for field and a second save is byte-identical to the
+/// first.
+///
+/// The pass runs AFTER the `XPST_*` overrides, so a field with no slot keeps the
+/// file's value rather than the environment's: an `XPST_X_API_KEY` exported for
+/// one command is not baked into `config.yaml` by a `disconnect`. That matches
+/// the shipped engine, where the override for such a field had no effect on the
+/// file at all.
+///
+/// This is the one deliberate divergence from the Python bytes, and
+/// `crates/xpst-surface/tests/config_save_preserves.rs` is its contract.
+fn preserve_unmodelled_keys(document: &mut Value, file: Option<&Value>) {
+    let Some(file) = file else {
+        return;
+    };
+    preserve_mapping(document, file);
+}
+
+fn preserve_mapping(document: &mut Value, file: &Value) {
+    let (Some(document_map), Some(file_map)) = (document.as_mapping_mut(), file.as_mapping())
+    else {
+        return;
+    };
+
+    // Keys both sides have: recurse, so a nested section keeps its own unknown
+    // keys as well. Collected first because the recursion needs `document_map`
+    // mutably while the iteration borrows `file_map`.
+    let shared: Vec<(String, Value)> = file_map
+        .iter()
+        .filter_map(|(key, value)| {
+            let name = key.as_str()?;
+            if value.as_mapping().is_none() || document_map.get(name)?.as_mapping().is_none() {
+                return None;
+            }
+            Some((name.to_string(), value.clone()))
+        })
+        .collect();
+    for (name, value) in shared {
+        if let Some(existing) = document_map.get_mut(&name) {
+            preserve_mapping(existing, &value);
+        }
+    }
+
+    // Keys only the file has: append them, in the file's order.
+    let missing: Vec<(Value, Value)> = file_map
+        .iter()
+        .filter(|(key, _)| {
+            key.as_str()
+                .is_some_and(|name| !document_map.contains_key(name))
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    for (key, value) in missing {
+        document_map.insert(key, value);
     }
 }
 

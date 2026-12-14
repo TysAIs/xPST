@@ -18,8 +18,15 @@
 //!   touched — no credential removal, no config write;
 //! * the config is written even when nothing was removed and `enabled` was
 //!   already false, because `disconnect_platform` calls `config.save()`
-//!   unconditionally. That is what makes the tool rewrite the whole file (and
-//!   drop the fields [`crate::config_save::DROPPED_BY_SAVE`] names).
+//!   unconditionally. That is what makes the tool rewrite the whole file.
+//!
+//! Rewriting the whole file is only safe because the writer preserves every key
+//! it does not own (`config_save::preserve_unmodelled_keys`). The shipped engine
+//! did not: it deleted the seventeen fields
+//! [`crate::config_save::DROPPED_BY_SAVE`] names — including the X OAuth 1.0a
+//! quadruple and the Bluesky app password — so disconnecting one platform
+//! destroyed every other platform's credentials. That is the one place this
+//! module deliberately diverges from Python.
 
 use std::path::Path;
 
