@@ -18,7 +18,7 @@ connection and must not add telemetry.
   `package.json`; do not replace these dependencies with remote `<script>` or
   stylesheet tags.
 - The web mark is intentionally imported from `assets/icon.png`, not from the
-  stale `assets/xpst-full.png` or the Tauri placeholder icons.
+  Tauri placeholder icons.
 - npm package notices remain discoverable through their package metadata. This
   file is the UI-facing source/license index and does not replace upstream
   license text.
