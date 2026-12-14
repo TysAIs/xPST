@@ -113,6 +113,7 @@ fn state_text(dir: &Path) -> String {
 
 fn describe(outcome: &LiveOutcome) -> String {
     match outcome {
+        LiveOutcome::Paused { reason, .. } => format!("paused: {reason}"),
         LiveOutcome::Window(verdict) => format!("window: {}", verdict.to_payload()),
         LiveOutcome::Refused { blockers, .. } => format!("refused: {blockers:?}"),
         LiveOutcome::NoDestinations { code, message } => {

@@ -55,10 +55,13 @@ pub mod youtube;
 pub use batch::{aggregate_batch_exit_code, batch_outcome, post_exit_code, BatchResult, Row};
 pub use bluesky::{live_publisher, AdapterError, BlueskyPublisher, PLATFORM as BLUESKY_PLATFORM};
 pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
-pub use defer::{defer_manual_post, DeferContext, WindowVerdict};
+pub use defer::{defer_manual_post, paused_verdict, DeferContext, WindowVerdict};
 pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
 pub use gate::{DualLedgerGate, RecordedHit};
-pub use guard::{live_guard, LiveGuard, ALLOW_LIVE_PUBLISH_ENV, LIVE_PUBLISH_DISABLED};
+pub use guard::{
+    live_guard, live_guard_for, live_guard_with, pause_reason, LiveGuard, ALLOW_LIVE_PUBLISH_ENV,
+    LIVE_PUBLISH_DISABLED, POSTING_PAUSED,
+};
 pub use live::{publish_live, LiveContext, LiveOutcome, PUBLISHABLE};
 pub use report::{live_cli, live_exit_code, live_mcp};
 pub use request::{CliArguments, PostRequest, UsageError};

@@ -427,8 +427,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_delete",
         Consent::Mutating,
-        Implementation::Stub {
-            reason: "deletes posts on the platform, which needs provider adapters",
+        Implementation::Ported {
+            handler: crate::tools::delete::run,
+            render: Render::Pretty,
         },
     ),
     (

@@ -135,6 +135,19 @@ pub struct LiveContext<'a> {
 /// What a live run did.
 #[derive(Clone)]
 pub enum LiveOutcome {
+    /// The deployment is paused: nothing was fetched, planned, queued or
+    /// published.
+    ///
+    /// This is the FIRST thing a live publish asks, ahead of the destination
+    /// set, the content verdict, the plan and the posting window, so a paused
+    /// deployment cannot publish through any surface — and cannot publish during
+    /// the day, which is what the old order (window first, pause second) allowed.
+    Paused {
+        /// Why the deployment is paused (`XPST_POSTING_PAUSED is set`, …).
+        reason: String,
+        /// The sentence the surface prints.
+        message: String,
+    },
     /// The posting window queued the post (or refused it on a paused deployment).
     Window(WindowVerdict),
     /// The request was refused before any uploader would run.
@@ -431,6 +444,27 @@ where
 /// the `DESTINATION_NOT_IMPLEMENTED` refusal, exactly as before: the set of
 /// adapters is what makes "this engine can publish to N destinations" a fact.
 pub async fn publish_live_with(context: &LiveContext<'_>, request: &PostRequest) -> LiveOutcome {
+    // ── 0. The pause, before anything else ─────────────────────────────────
+    //
+    // A paused deployment publishes nothing. This is asked FIRST — ahead of the
+    // destination set, the content verdict, the plan and the posting window —
+    // because the pause used to live inside the manual deferral, behind
+    // `window.is_open()`, so it was unreachable during 08:00-23:00 and the
+    // manual surfaces never asked it at all. Nothing below this line runs on a
+    // paused deployment: no provider is built, no plan is journalled, no
+    // `state.json` is written, and no schedule entry is queued.
+    let pause_reason =
+        crate::window::posting_pause_reason(context.env, context.host.posting_paused());
+    if !pause_reason.is_empty() {
+        return LiveOutcome::Paused {
+            message: format!(
+                "Posting is paused ({pause_reason}): nothing was fetched, queued or published. \
+                 Clear the pause to publish again."
+            ),
+            reason: pause_reason,
+        };
+    }
+
     // ── 1. The destination set and the one content verdict ─────────────────
     let composition = compose(
         context.host,

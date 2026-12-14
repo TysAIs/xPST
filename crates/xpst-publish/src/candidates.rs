@@ -217,6 +217,13 @@ pub fn batch_window_refusal_with(
 /// asked with: `post_manual` asks `"video"`, `post_manual_image` asks `"image"`
 /// and `post_text` asks `"text"`. The refusal row's sentence and its
 /// `metadata.content_type` both name it.
+///
+/// **The pause is asked before the window.** A paused deployment publishes
+/// nothing, so it answers [`LiveOutcome::Paused`] whatever the hour — the old
+/// order asked the window first, so a paused deployment published all day and
+/// only refused at night. The pause is read from the environment only here
+/// (this function has no config view); a surface that has one asks
+/// [`crate::guard::live_guard_for`] first, which covers the config flag too.
 #[must_use]
 pub fn batch_window_refusal_for_format(
     env: &dyn Fn(&str) -> Option<String>,
@@ -226,6 +233,16 @@ pub fn batch_window_refusal_for_format(
     unsupported: &[String],
     content_type: &str,
 ) -> Option<LiveOutcome> {
+    let pause_reason = crate::window::posting_pause_reason(env, false);
+    if !pause_reason.is_empty() {
+        return Some(LiveOutcome::Paused {
+            message: format!(
+                "Posting is paused ({pause_reason}): nothing was fetched, queued or published. \
+                 Clear the pause to publish again."
+            ),
+            reason: pause_reason,
+        });
+    }
     let now = crate::now(env);
     let window = crate::window::PostingWindow::local(now);
     if window.is_open() {

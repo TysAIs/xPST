@@ -194,6 +194,9 @@ impl DeferralNote {
     }
 }
 
+/// The environment variable that pauses posting for one process.
+pub const POSTING_PAUSED_ENV: &str = "XPST_POSTING_PAUSED";
+
 /// `posting_pause_reason(config)`: why implicit posting is paused, or `""`.
 ///
 /// The environment variable wins over the config file, and both are read the way
@@ -204,12 +207,24 @@ pub fn posting_pause_reason(
     env: &dyn Fn(&str) -> Option<String>,
     posting_paused_in_config: bool,
 ) -> String {
-    let from_env = env("XPST_POSTING_PAUSED")
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase();
+    posting_pause_reason_with(env, posting_paused_in_config, POSTING_PAUSED_ENV)
+}
+
+/// [`posting_pause_reason`] with the environment variable named by the caller.
+///
+/// The shipped engine reads `XPST_POSTING_PAUSED`; a test that has to prove the
+/// pause without mutating the process environment (which is shared by every
+/// test in the binary) names its own variable instead. The precedence and the
+/// spellings are the same either way, so the two cannot drift.
+#[must_use]
+pub fn posting_pause_reason_with(
+    env: &dyn Fn(&str) -> Option<String>,
+    posting_paused_in_config: bool,
+    env_name: &str,
+) -> String {
+    let from_env = env(env_name).unwrap_or_default().trim().to_lowercase();
     if TRUE_SPELLINGS.contains(&from_env.as_str()) {
-        return "XPST_POSTING_PAUSED is set".to_owned();
+        return format!("{env_name} is set");
     }
     if posting_paused_in_config {
         return "schedule.posting_paused is true in config".to_owned();

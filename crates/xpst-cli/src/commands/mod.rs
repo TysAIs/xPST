@@ -30,6 +30,7 @@ pub mod capabilities;
 pub mod config;
 pub mod config_view;
 pub mod connect;
+pub mod delete;
 pub mod devices;
 pub mod diagnostics;
 pub mod disconnect;

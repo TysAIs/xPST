@@ -201,3 +201,83 @@ async fn confirming_with_a_foreign_digest_is_a_conflict() {
     assert_eq!(status.as_u16(), 409);
     assert_eq!(body["code"], json!("PLAN_CONFIRM_STALE"));
 }
+/// A paused deployment publishes nothing, on the HTTP surface too.
+///
+/// The dashboard's publish path used to reach the pipeline without asking, so a
+/// paused deployment still published from the UI. The refusal is `409` with the
+/// typed `POSTING_PAUSED` code — the same code and the same sentence the CLI and
+/// the MCP tools serve — and the provider is never called.
+#[tokio::test]
+async fn a_paused_deployment_refuses_a_publish_and_never_calls_the_provider() {
+    let dir = sandbox("publish-paused");
+    let log = CallLog::new();
+    let publisher = Arc::new(FakePublisher::publishing("youtube").logging_on(log.clone()));
+    let state = Arc::new(
+        AppState::new(&dir)
+            .with_auth(
+                xpst_api::AuthConfig::new()
+                    .with_token("test-token")
+                    .with_config_dir(&dir),
+            )
+            .with_publisher(publisher.clone()),
+    );
+    let (plan_id, _) = create_and_confirm(state.clone(), &dir).await;
+
+    // The operator pauses the deployment while the dashboard is running: the
+    // handler must read the config per publish, not cache it at startup.
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\nschedule:\n  posting_paused: true\n",
+    )
+    .expect("pause the deployment");
+
+    let (status, body) =
+        common::post_json(state, &format!("/api/plans/{plan_id}/publish"), json!({})).await;
+    assert_eq!(status.as_u16(), 409, "{body}");
+    assert_eq!(body["code"], json!("POSTING_PAUSED"), "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Posting is paused"),
+        "the refusal says why: {body}"
+    );
+    assert_eq!(
+        publisher.publish_calls(),
+        0,
+        "a paused publish reached the provider"
+    );
+    assert_eq!(log.count("publish:youtube"), 0);
+}
+
+/// The pause also covers the dry run: a paused deployment must not even plan a
+/// publish from the dashboard.
+#[tokio::test]
+async fn a_paused_deployment_refuses_a_dry_run_publish_too() {
+    let dir = sandbox("publish-paused-dry");
+    let publisher = Arc::new(FakePublisher::publishing("youtube"));
+    let state = Arc::new(
+        AppState::new(&dir)
+            .with_auth(
+                xpst_api::AuthConfig::new()
+                    .with_token("test-token")
+                    .with_config_dir(&dir),
+            )
+            .with_publisher(publisher.clone()),
+    );
+    let (plan_id, _) = create_and_confirm(state.clone(), &dir).await;
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\nschedule:\n  posting_paused: true\n",
+    )
+    .expect("pause the deployment");
+    let (status, body) = common::post_json(
+        state,
+        &format!("/api/plans/{plan_id}/publish"),
+        json!({"dry_run": true}),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 409, "{body}");
+    assert_eq!(body["code"], json!("POSTING_PAUSED"), "{body}");
+    assert_eq!(publisher.publish_calls(), 0);
+}

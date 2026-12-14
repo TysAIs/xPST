@@ -65,12 +65,13 @@ pub fn run(
     };
     let config_dir = view.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
+    let host = Host::new(&view, &config_dir, &env);
 
     // The live-publish guard: a retry re-posts on its own, so it is off by
     // default like `run`. `failures retry` has no `--dry-run` in either engine,
     // so the switch is the only way in. The refusal comes before the target is
     // resolved, so a refused retry reads nothing and writes nothing.
-    let guard = xpst_publish::guard::live_guard(&env, false);
+    let guard = xpst_publish::guard::live_guard_for(&env, false, &host);
     if let Some(message) = guard.refusal() {
         if json_mode {
             let _ =

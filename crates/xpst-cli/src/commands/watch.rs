@@ -94,6 +94,7 @@ pub fn run(
     };
     let config_dir = view.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
+    let host = Host::new(&view, &config_dir, &env);
 
     // A watch loop with no destination can never publish anything: refuse at
     // startup instead of looping forever on an empty run. The refusal is the
@@ -126,7 +127,7 @@ pub fn run(
     // in. The refusal sits after the destination refusal (a watch with nothing
     // connected is a diagnosis) and before the banner, the pidfile and the
     // loop, so a refused watch writes nothing.
-    let guard = xpst_publish::guard::live_guard(&env, false);
+    let guard = xpst_publish::guard::live_guard_for(&env, false, &host);
     if let Some(message) = guard.refusal() {
         if !quiet {
             let _ = xpst_surface::wrap::print_error(out, "Error: ", message);

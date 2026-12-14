@@ -634,8 +634,16 @@ impl PreflightHost for Host<'_> {
     fn posting_paused(&self) -> bool {
         // `bool(getattr(config.schedule, "posting_paused", False))`, with
         // `DEFAULT_CONFIG`'s `false` for a file that omits the section.
+        //
+        // Read from the DOCUMENT, not from `section("schedule")`: the view's
+        // `sections` map is built from the captured defaults, which carry only
+        // `monitoring`, `notifications` and `rate_limits` — so a `schedule:`
+        // block in the operator's file was silently dropped and this answered
+        // `false` for a paused deployment. That is the defect the Dec 14 audit
+        // found: the pause was configured, the engine said it was not.
         self.view
-            .section("schedule")
+            .document()
+            .get("schedule")
             .and_then(|section| section.get("posting_paused"))
             .is_some_and(config_view::truthy)
     }

@@ -67,7 +67,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     // default like the CLI `run`. `dry_run: true` is always allowed. The
     // refusal comes before the destination set and before the source, so a
     // refused tool call fetches nothing and writes nothing.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
         return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
     }
@@ -411,7 +411,7 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
 
     // The live-publish guard: `xpst_backfill` re-posts on its own, so it is off
     // by default like the CLI `backfill`. `dry_run: true` is always allowed.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
         return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
     }
@@ -591,11 +591,12 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
     let view = ctx.config()?.clone();
     let config_dir = ctx.paths.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
+    let host = Host::new(&view, &config_dir, &env);
 
     // The live-publish guard: `xpst_failures_retry` re-posts on its own, so it
     // is off by default like the CLI `failures retry`. `dry_run: true` is
     // always allowed. The refusal comes before the target is resolved.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
         return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
     }

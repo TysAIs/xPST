@@ -347,6 +347,31 @@ const QUOTA_HINT: &str = "Daily API quota is used up. Run `xpst quota` to see us
 const REAUTH_HINT: &str = "Re-authorize the platform (takes under a minute; the new token is \
                            stored encrypted): xpst connect {platform}";
 
+/// The paused document both live surfaces serve.
+///
+/// The shipped paused shape (`paused: true`, `deferred: false`,
+/// `reason: "posting_paused"`) plus the typed code, so an agent that branches on
+/// `error.code` sees `POSTING_PAUSED` rather than having to parse a sentence.
+/// `resume_after` and `scheduled` are `null` because a pause queues nothing.
+#[must_use]
+pub fn paused_payload(reason: &str, message: &str) -> Value {
+    json!({
+        "ok": false,
+        "paused": true,
+        "deferred": false,
+        "reason": "posting_paused",
+        "pause_reason": reason,
+        "message": message,
+        "resume_after": Value::Null,
+        "scheduled": Value::Null,
+        "error": {
+            "code": crate::guard::POSTING_PAUSED,
+            "message": message,
+        },
+        "blockers": [message],
+    })
+}
+
 /// The CLI's live `post --json` document.
 ///
 /// `exit_code` is inserted only when the run published nothing, exactly as the
@@ -354,6 +379,14 @@ const REAUTH_HINT: &str = "Re-authorize the platform (takes under a minute; the 
 #[must_use]
 pub fn live_cli(outcome: &LiveOutcome, exit_code: i32) -> Value {
     match outcome {
+        LiveOutcome::Paused { reason, message } => {
+            let mut payload = paused_payload(reason, message);
+            if let Value::Object(map) = &mut payload {
+                map.insert("content_type".to_owned(), json!("text"));
+                map.insert("exit_code".to_owned(), json!(exit_code));
+            }
+            payload
+        }
         LiveOutcome::Window(verdict) => {
             let mut payload = verdict.to_payload();
             if let Value::Object(map) = &mut payload {
@@ -607,6 +640,14 @@ pub fn batch_mcp(outcome: &LiveOutcome) -> Value {
 #[must_use]
 pub fn live_mcp(outcome: &LiveOutcome) -> Value {
     match outcome {
+        LiveOutcome::Paused { reason, message } => {
+            let mut payload = paused_payload(reason, message);
+            if let Value::Object(map) = &mut payload {
+                map.insert("content_type".to_owned(), json!("text"));
+                map.insert("network_calls".to_owned(), json!(false));
+            }
+            payload
+        }
         LiveOutcome::Window(verdict) => {
             let mut payload = verdict.to_payload();
             if let Value::Object(map) = &mut payload {
@@ -1096,6 +1137,9 @@ pub fn upload_result_to_dict(platform: &str, outcome: &DestinationOutcome) -> Va
 #[must_use]
 pub fn live_exit_code(outcome: &LiveOutcome) -> i32 {
     match outcome {
+        // A pause is a refusal: nothing published, and the caller must not read
+        // it as a deferral it can wait on.
+        LiveOutcome::Paused { .. } => 1,
         LiveOutcome::Window(verdict) => {
             if verdict.is_refusal() {
                 1

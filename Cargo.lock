@@ -3897,6 +3897,7 @@ dependencies = [
  "xpst-limits",
  "xpst-media",
  "xpst-pipeline",
+ "xpst-publish",
  "xpst-state",
  "xpst-store",
  "xpst-surface",

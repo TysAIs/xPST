@@ -91,12 +91,30 @@ fn with_ytdlp<T>(path: &Path, body: impl FnOnce() -> T) -> T {
 /// `xpst run` posted to a real channel during tranche 7's review). The variable
 /// is process-wide, so the guard serialises the tests that use it.
 fn with_live_publish_allowed<T>(body: impl FnOnce() -> T) -> T {
+    with_live_publish_switch(Some("1"), body)
+}
+
+/// Run `body` with `XPST_ALLOW_LIVE_PUBLISH` UNSET, restoring the previous value.
+///
+/// A test that asserts the switch's ABSENCE must take the same lock as the tests
+/// that set it: the variable is process-wide, so without the lock a sibling test
+/// holding the switch on makes the refusal test publish for real. (Measured: the
+/// first version of `an_unpaused_xpst_post_without_the_switch_refuses` raced
+/// `with_live_publish_allowed` and reached the uploader.)
+fn with_live_publish_disallowed<T>(body: impl FnOnce() -> T) -> T {
+    with_live_publish_switch(None, body)
+}
+
+fn with_live_publish_switch<T>(value: Option<&str>, body: impl FnOnce() -> T) -> T {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = ENV_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let previous = std::env::var("XPST_ALLOW_LIVE_PUBLISH").ok();
-    std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", "1");
+    match value {
+        Some(value) => std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", value),
+        None => std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH"),
+    }
     let result = body();
     match previous {
         Some(value) => std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", value),
@@ -847,13 +865,17 @@ fn post_live_half_reports_a_missing_credential_per_destination() {
     .expect("write config");
     // The clock is pinned inside the posting window: outside it the window would
     // queue the post before the adapter is ever built, which is correct but not
-    // what this test is about.
-    let payload = call_at(
-        &ctx(&dir),
-        "xpst_post",
-        &json!({"text": "hello world", "platforms": ["bluesky"]}),
-        1_796_400_000_000,
-    );
+    // what this test is about. The live switch is held for the same reason — the
+    // manual tool is a live surface, so without it the guard refuses before the
+    // adapter is built at all.
+    let payload = with_live_publish_allowed(|| {
+        call_at(
+            &ctx(&dir),
+            "xpst_post",
+            &json!({"text": "hello world", "platforms": ["bluesky"]}),
+            1_796_400_000_000,
+        )
+    });
     let row = &payload["results"]["bluesky"];
     assert_eq!(row["success"], json!(false));
     assert_eq!(row["outcome"], json!("failed"));
@@ -1178,4 +1200,242 @@ fn run_attempts_a_text_only_destination_beside_a_video_one() {
         json!(1),
         "a failed destination is a failed run: {payload}"
     );
+}
+// ── The pause is absolute, on the agent surface too ────────────────────────
+//
+// The Dec 14 audit found the pause was not: `xpst_post` never asked the live
+// guard at all, and the pause itself was consulted behind the posting-window
+// check, so a paused deployment published all day. These rows drive the real
+// registry, so they pin the tool-level behaviour.
+
+/// A profile whose `config.yaml` says `schedule.posting_paused: true`, with
+/// Bluesky enabled and no credential: a post that got past the guard would
+/// reach the uploader and report its own auth failure, so "refused" is a real
+/// assertion rather than a tautology.
+fn paused_profile(name: &str) -> PathBuf {
+    let dir = profile(name);
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://pds.example\n\
+         schedule:\n  posting_paused: true\n",
+    )
+    .expect("write config");
+    dir
+}
+
+/// Run `body` with the clock pinned through `XPST_NOW_MS`, restoring the
+/// previous value. The variable is process-wide, so the guard serialises the
+/// tests that use it.
+fn with_now_ms<T>(now_ms: i64, body: impl FnOnce() -> T) -> T {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_NOW_MS").ok();
+    std::env::set_var("XPST_NOW_MS", now_ms.to_string());
+    let result = body();
+    match previous {
+        Some(value) => std::env::set_var("XPST_NOW_MS", value),
+        None => std::env::remove_var("XPST_NOW_MS"),
+    }
+    result
+}
+
+/// Dispatch a tool that is expected to REFUSE, returning its error text.
+fn call_err(ctx: &ToolContext, tool: &str, args: &Value) -> String {
+    match registry().dispatch(ctx, tool, args) {
+        Ok(payload) => panic!("{tool} answered a payload instead of refusing: {payload}"),
+        Err(err) => err.to_string(),
+    }
+}
+
+#[test]
+fn a_paused_deployment_refuses_xpst_post_even_with_the_switch() {
+    let dir = paused_profile("post_paused");
+    let before = std::fs::read_dir(&dir)
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    let message = with_live_publish_allowed(|| {
+        call_err(
+            &ctx(&dir),
+            "xpst_post",
+            &json!({"text": "hello world", "platforms": ["bluesky"]}),
+        )
+    });
+    assert!(
+        message.contains("POSTING_PAUSED"),
+        "the refusal names its code: {message}"
+    );
+    assert!(
+        message.contains("posting is paused"),
+        "the refusal says why: {message}"
+    );
+    // Nothing was written: no state document, no queue, no ledger.
+    for absent in ["state.json", "schedule.json", "rate_limits.json"] {
+        assert!(
+            !dir.join(absent).exists(),
+            "a refused post wrote {absent} into the profile"
+        );
+    }
+    let after = std::fs::read_dir(&dir)
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(before, after, "a refused post added a file to the profile");
+}
+
+#[test]
+fn a_paused_deployment_refuses_xpst_post_inside_the_window() {
+    // The clock is pinned INSIDE 08:00-23:00 local. Before the fix the window
+    // check ran first and returned "publish", so the pause was never consulted.
+    let dir = paused_profile("post_paused_inside");
+    let message = with_live_publish_allowed(|| {
+        with_now_ms(1_796_400_000_000, || {
+            call_err(
+                &ctx(&dir),
+                "xpst_post",
+                &json!({"text": "hello world", "platforms": ["bluesky"]}),
+            )
+        })
+    });
+    assert!(
+        message.contains("POSTING_PAUSED"),
+        "the refusal names its code: {message}"
+    );
+    assert!(
+        !dir.join("state.json").exists(),
+        "a paused post inside the window wrote state.json"
+    );
+}
+
+#[test]
+fn an_unpaused_xpst_post_without_the_switch_refuses() {
+    // Gate L: the manual tool is a live surface like every other one.
+    let dir = profile("post_no_switch");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://pds.example\n",
+    )
+    .expect("write config");
+    let message = with_live_publish_disallowed(|| {
+        call_err(
+            &ctx(&dir),
+            "xpst_post",
+            &json!({"text": "hello world", "platforms": ["bluesky"]}),
+        )
+    });
+    assert!(
+        message.contains("LIVE_PUBLISH_DISABLED"),
+        "the refusal names its code: {message}"
+    );
+    assert!(
+        message.contains("XPST_ALLOW_LIVE_PUBLISH=1"),
+        "the refusal names the switch: {message}"
+    );
+    assert!(
+        !dir.join("state.json").exists(),
+        "a refused post wrote state.json"
+    );
+}
+
+#[test]
+fn a_paused_deployment_refuses_xpst_run_even_with_the_switch() {
+    let dir = paused_profile("run_paused");
+    // `xpst_run` serves its refusal as a PAYLOAD (the shipped handler's shape),
+    // so the code is read off the document rather than off an error string.
+    let payload =
+        with_live_publish_allowed(|| call(&ctx(&dir), "xpst_run", json!({"dry_run": false})));
+    assert_eq!(
+        payload["error"]["code"],
+        json!("POSTING_PAUSED"),
+        "{payload}"
+    );
+    assert_eq!(payload["exit_code"], json!(1), "{payload}");
+}
+
+#[test]
+fn a_paused_deployment_refuses_xpst_delete_even_with_the_switch() {
+    let dir = paused_profile("delete_paused");
+    std::fs::write(
+        dir.join("state.json"),
+        r#"{"version": 2, "posted_videos": {"tiktok:111": {"caption": "one", "posted_to": {"bluesky": {"id": "at://x"}}}}, "health": {"total_processed": 1, "platforms": {}}}"#,
+    )
+    .expect("seed state");
+    let before = std::fs::read_to_string(dir.join("state.json")).expect("state");
+    let message = with_live_publish_allowed(|| {
+        call_err(
+            &ctx(&dir),
+            "xpst_delete",
+            &json!({"video_id": "tiktok:111"}),
+        )
+    });
+    assert!(
+        message.contains("POSTING_PAUSED"),
+        "the refusal names its code: {message}"
+    );
+    let after = std::fs::read_to_string(dir.join("state.json")).expect("state");
+    assert_eq!(before, after, "a refused delete rewrote state.json");
+}
+
+#[test]
+fn an_unpaused_xpst_delete_with_the_switch_reports_the_honest_not_implemented() {
+    let dir = profile("delete_live");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://pds.example\n",
+    )
+    .expect("write config");
+    std::fs::write(
+        dir.join("state.json"),
+        r#"{"version": 2, "posted_videos": {"tiktok:111": {"caption": "one", "posted_to": {"bluesky": {"id": "at://x"}}}}, "health": {"total_processed": 1, "platforms": {}}}"#,
+    )
+    .expect("seed state");
+    let payload = with_live_publish_allowed(|| {
+        call(&ctx(&dir), "xpst_delete", json!({"video_id": "tiktok:111"}))
+    });
+    assert_eq!(payload["ok"], json!(false), "{payload}");
+    assert_eq!(payload["unsupported"], json!(["bluesky"]), "{payload}");
+    assert_eq!(
+        payload["destinations"][0]["code"],
+        json!("DELETE_NOT_IMPLEMENTED"),
+        "{payload}"
+    );
+}
+
+#[test]
+fn xpst_delete_dry_run_needs_no_switch_and_contacts_nothing() {
+    let dir = profile("delete_dry");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: false\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n\
+         \x20 bluesky:\n    enabled: true\n    identifier: xpst-fake.example\n\
+         \x20   service: https://pds.example\n",
+    )
+    .expect("write config");
+    std::fs::write(
+        dir.join("state.json"),
+        r#"{"version": 2, "posted_videos": {"tiktok:111": {"caption": "one", "posted_to": {"bluesky": {"id": "at://x"}}}}, "health": {"total_processed": 1, "platforms": {}}}"#,
+    )
+    .expect("seed state");
+    let payload = call(
+        &ctx(&dir),
+        "xpst_delete",
+        json!({"video_id": "tiktok:111", "dry_run": true}),
+    );
+    assert_eq!(payload["dry_run"], json!(true), "{payload}");
+    assert_eq!(payload["network_calls"], json!(false), "{payload}");
+    assert_eq!(payload["destinations"][0]["platform"], json!("bluesky"));
 }

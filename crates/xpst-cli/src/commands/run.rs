@@ -104,7 +104,7 @@ pub fn run(
     // sits after the destination refusal (a run with nothing connected is a
     // diagnosis, not a publish) and before the pidfile, the source fetch and the
     // journal, so a refused run writes nothing at all.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if let Some(message) = guard.refusal() {
         if json_mode {
             let _ =

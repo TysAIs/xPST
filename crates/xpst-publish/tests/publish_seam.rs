@@ -133,6 +133,7 @@ fn state_text(dir: &Path) -> String {
 /// A one-line description of a live outcome, for a failure message.
 fn describe(outcome: &LiveOutcome) -> String {
     match outcome {
+        LiveOutcome::Paused { reason, .. } => format!("paused: {reason}"),
         LiveOutcome::Window(verdict) => format!("window: {}", verdict.to_payload()),
         LiveOutcome::Refused { blockers, .. } => format!("refused: {blockers:?}"),
         LiveOutcome::NoDestinations { code, message } => {
@@ -697,16 +698,84 @@ async fn a_paused_deployment_refuses_at_three_am_and_queues_nothing() {
     let ctx = context(&host, &dir, &env, OUTSIDE_WINDOW_MS);
 
     let outcome = publish_live(&ctx, &text_request("paused"), &publisher).await;
-    let LiveOutcome::Window(verdict) = outcome else {
-        panic!("expected a refusal");
+    // The pause is now its own outcome, asked before the window: it used to be
+    // the deferral's `Paused` verdict, which only existed outside the window.
+    let LiveOutcome::Paused { reason, message } = outcome else {
+        panic!("expected a pause, got {}", describe(&outcome));
     };
-    assert!(verdict.is_refusal());
-    let payload = verdict.to_payload();
+    assert_eq!(reason, "XPST_POSTING_PAUSED is set");
+    assert!(message.contains("Posting is paused"), "{message}");
+    let payload = xpst_publish::report::live_cli(
+        &LiveOutcome::Paused {
+            reason: reason.clone(),
+            message: message.clone(),
+        },
+        1,
+    );
     assert_eq!(payload["paused"], Value::Bool(true));
     assert_eq!(payload["deferred"], Value::Bool(false));
     assert_eq!(payload["reason"], Value::String("posting_paused".into()));
+    assert_eq!(
+        payload["error"]["code"],
+        Value::String("POSTING_PAUSED".into())
+    );
     assert!(!dir.join("schedule.json").exists(), "the store was written");
     assert_eq!(publisher.provider().transport().call_count(), 0);
+}
+
+/// A paused deployment publishes nothing, and it refuses BEFORE the window.
+///
+/// The defect this pins: the pause used to be consulted inside the manual
+/// deferral, behind `window.is_open()`, so inside 08:00-23:00 the window
+/// answered "publish" and the pause was never reached. The clock here is INSIDE
+/// the window, so a pause that is still asked second would publish.
+#[tokio::test]
+async fn a_paused_deployment_refuses_inside_the_window_and_never_reaches_the_provider() {
+    let dir = profile("window-paused-inside");
+    let config = view(&dir);
+    let env = |name: &str| (name == "XPST_POSTING_PAUSED").then(|| "1".to_owned());
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+    assert!(PostingWindow::at(&ctx.now).is_open(), "the clock is inside");
+
+    let outcome = publish_live(&ctx, &text_request("paused inside"), &publisher).await;
+    let LiveOutcome::Paused { reason, message } = outcome else {
+        panic!("expected a pause, got {}", describe(&outcome));
+    };
+    assert_eq!(reason, "XPST_POSTING_PAUSED is set");
+    assert!(message.contains("Posting is paused"), "{message}");
+    assert_eq!(publisher.provider().transport().call_count(), 0);
+    assert!(!dir.join("schedule.json").exists(), "the store was written");
+    assert!(!dir.join("state.json").exists(), "state.json was written");
+}
+
+/// The pause is asked before the destination set: a paused deployment with NO
+/// destination still reports the pause, not a routing refusal.
+#[tokio::test]
+async fn the_pause_is_asked_before_the_destination_set() {
+    let dir = profile("window-paused-empty");
+    let config = view(&dir);
+    let env = |name: &str| (name == "XPST_POSTING_PAUSED").then(|| "1".to_owned());
+    let host = Host::new(&config, &dir, &env);
+    let fake = FakeTransport::new();
+    let publisher = publisher(fake);
+    let ctx = context(&host, &dir, &env, INSIDE_WINDOW_MS);
+    // A destination this profile does not have: without the pause this is the
+    // resolver's `NO_DESTINATIONS` refusal.
+    let request = PostRequest {
+        body: "nowhere".to_owned(),
+        content_type: Some("text".to_owned()),
+        platforms: Some(vec!["threads".to_owned()]),
+        ..PostRequest::default()
+    };
+    let outcome = publish_live(&ctx, &request, &publisher).await;
+    assert!(
+        matches!(outcome, LiveOutcome::Paused { .. }),
+        "expected a pause, got {}",
+        describe(&outcome)
+    );
 }
 
 // ── The safety order ───────────────────────────────────────────────────────

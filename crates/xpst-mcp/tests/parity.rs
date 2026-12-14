@@ -294,6 +294,7 @@ fn the_ported_surface_is_exactly_the_read_only_network_free_set() {
             "xpst_capabilities",
             "xpst_config_show",
             "xpst_cross_post_analytics",
+            "xpst_delete",
             "xpst_disconnect",
             "xpst_failures_retry",
             "xpst_followers",

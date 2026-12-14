@@ -20,7 +20,7 @@
 //! `schedule.json` untouched. A live run writes all three through the same
 //! crates the CLI does.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use xpst_publish::dry_run::{
     dry_run_mcp, mcp_invalid_overrides, mcp_nothing_to_post, DryRunContext,
@@ -83,6 +83,21 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     }
 
     // ── The live half ──────────────────────────────────────────────────────
+    //
+    // The live guard first: `xpst_post` is a manual surface, but "manual" is not
+    // "exempt". A paused deployment publishes nothing (whatever the hour), and a
+    // live publish still needs `XPST_ALLOW_LIVE_PUBLISH=1` (Gate L). The refusal
+    // is an ERROR result — an agent that only checks `isError` must not treat a
+    // refused post as a success, or as a deferral it can wait on.
+    let guard = xpst_publish::guard::live_guard_for(&env, false, &host);
+    if guard.refusal().is_some() {
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(
+                &guard.refusal_payload().unwrap_or_else(|| json!({})),
+            ),
+        });
+    }
+
     let owner = format!("xpst-mcp:{}", std::process::id());
     // The adapter factory borrows the config view, which outlives the context.
     let adapters =
