@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A credential write can no longer be lost or leaked by a temp-name collision.**
+  `xpst_auth::credentials::write_secret` is the atomic writer behind every
+  `<config dir>/credentials/*.enc` entry and the per-install `.fallback_secret` /
+  `.fallback_salt`. Its temp name was `.{name}.tmp.{pid}.{nanos}`, so two calls in one
+  process that read the same clock tick picked the same name: the loser's `create_new`
+  failed `AlreadyExists` and `write_secret` returned that error instead of retrying, so
+  the credential write was dropped outright. Measured on the pre-fix generator: 16
+  threads × 400 calls produced 6400 names of which only 4434 were distinct — 1966
+  collisions. The name now carries a process-wide counter as well as the pid and the
+  stamp, so a same-process collision is impossible rather than unlikely, and an
+  `AlreadyExists` (a crashed writer's leftover, or a peer process) is retried with a
+  fresh name. The rename and the cleanup path now name only the file this call actually
+  created — previously a failure after the temp file existed could leave a `0600` file
+  holding secret material behind, and a cleanup that regenerated a name could remove a
+  peer's temp file. The atomic-rename guarantee, the `0600` mode and the
+  `.{name}.tmp.` shape the Python engine also writes are unchanged. Pinned by
+  `credentials::tests::temp_names_are_unique_per_call_not_per_clock_tick`,
+  `an_occupied_temp_name_is_retried_not_fatal`,
+  `a_failure_after_the_temp_file_exists_removes_that_temp_file`,
+  `concurrent_writers_of_one_credential_all_succeed`,
+  `a_secret_write_leaves_no_temp_file_and_is_owner_only`,
+  `a_leftover_temp_file_does_not_break_the_next_write` and
+  `a_failed_write_keeps_the_previous_credential`. The first three were proven red
+  against the pre-fix primitive; the rest pin the cleanup and mode behaviour. The
+  public `store()` path is pinned by
+  `concurrent_store_calls_for_one_key_all_succeed`, which asserts the
+  caller-visible contract (no error, a decryptable credential, no temp litter)
+  but is not itself the red-proof: `store()` runs scrypt per call, so the temp
+  names are generated too far apart for the pre-fix generator to collide.
 - **Two writers of the same file can no longer fail each other with `ENOENT` on the
   rename.** `xpst_state::store::write_atomic_bytes` is the shared write primitive behind
   `state.json`, `schedule.json`, the publish-job ledger, `quotas.json` and the first-run
