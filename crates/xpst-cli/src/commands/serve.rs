@@ -62,7 +62,7 @@ use xpst_api::{AppState, AuthConfig};
 use xpst_auth::credentials::CredentialStore;
 use xpst_config::Value;
 use xpst_surface::server_launch;
-use xpst_surface::wrap::{console_width, RichLog};
+use xpst_surface::wrap::{console_width, Log};
 
 use crate::commands::api_token::{ensure_api_token, API_TOKEN_KEY};
 use crate::commands::bootstrap;
@@ -183,7 +183,7 @@ fn credential_store_line() -> &'static str {
 /// *before* the store is touched, which is why they are passed in.
 #[allow(clippy::too_many_arguments)]
 fn log_startup(
-    log: &mut RichLog,
+    log: &mut Log,
     err: &mut dyn Write,
     dir: &std::path::Path,
     host: &str,
@@ -391,7 +391,7 @@ pub fn dashboard(
     // the three uvicorn lines are already on stderr, and the process exits 1
     // with no shutdown block.
     let Ok(port) = port else {
-        let mut log = RichLog::new();
+        let mut log = Log::new();
         let (created, accepted) = ensure_token(&dir, extra_tokens);
         log_startup(
             &mut log,
@@ -421,7 +421,7 @@ pub fn dashboard(
             // uvicorn's `Server.startup` logs the bind failure and exits 3
             // (`STARTUP_FAILURE`), after the app has been built — so the
             // startup log block is already on stderr when this happens.
-            let mut log = RichLog::new();
+            let mut log = Log::new();
             let (created, accepted) = ensure_token(&dir, extra_tokens);
             log_startup(
                 &mut log,
@@ -448,7 +448,7 @@ pub fn dashboard(
         }
     };
 
-    let mut log = RichLog::new();
+    let mut log = Log::new();
     let (created, accepted) = ensure_token(&dir, extra_tokens);
     log_startup(
         &mut log,
@@ -563,7 +563,7 @@ pub fn ui(
     // built: the startup block and three uvicorn lines, then the exception,
     // then exit 1 with no shutdown block and no readiness line.
     let Ok(port) = port else {
-        let mut log = RichLog::new();
+        let mut log = Log::new();
         let (created, accepted) = ensure_token(&dir, extra_tokens);
         log_startup(
             &mut log,
@@ -590,7 +590,7 @@ pub fn ui(
     let bound = match xpst_api::bind(&host, port, &auth) {
         Ok(bound) => bound,
         Err(error) => {
-            let mut log = RichLog::new();
+            let mut log = Log::new();
             let (created, accepted) = ensure_token(&dir, extra_tokens);
             log_startup(
                 &mut log,
@@ -617,7 +617,7 @@ pub fn ui(
         }
     };
 
-    let mut log = RichLog::new();
+    let mut log = Log::new();
     let (created, accepted) = ensure_token(&dir, extra_tokens);
     log_startup(
         &mut log,

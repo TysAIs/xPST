@@ -9,11 +9,10 @@
 //! could not read. A missing store is reported as missing, never as an empty
 //! success.
 //!
-//! The one exception is [`net_guard`], which is a *guard* rather than a payload
-//! builder: it resolves a hostname to decide whether a URL may be fetched at
-//! all, and it never fetches anything itself. It lives here because the MCP
-//! server's argument-shape guard needs it, and `xpst-mcp` cannot be depended on
-//! by the CLI.
+//! The one exception is [`net_guard`], which is a *rule* rather than a payload
+//! builder: it decides whether a URL may be fetched at all, and it never fetches
+//! anything itself. It lives here because the MCP server's argument-shape guard
+//! needs it, and `xpst-mcp` cannot be depended on by the CLI.
 //!
 //! # Scope
 //!

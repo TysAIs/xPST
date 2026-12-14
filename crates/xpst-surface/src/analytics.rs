@@ -54,8 +54,6 @@ use serde_json::{Map, Value as Json};
 use xpst_config::output::{array, boolean, integer, null, number, object, string};
 use xpst_config::Value;
 
-use crate::isotime::{fromisoformat, Offset, ParsedStamp};
-
 /// `PLATFORM_ORDER` — the render order, including platforms with nothing.
 pub const PLATFORM_ORDER: [&str; 5] = ["youtube", "x", "instagram", "tiktok", "threads"];
 
@@ -639,20 +637,13 @@ fn derive_collection_status(
 
 // ── Freshness ───────────────────────────────────────────────────────────────
 
-/// `_parse_utc_timestamp()`: an aware UTC instant, or `None`.
+/// An aware UTC instant, or `None` for a missing or unparseable stamp.
+///
+/// A naive stamp is read as UTC: legacy state files carry naive timestamps and
+/// every reader of this field treats them as UTC.
 pub(crate) fn parse_utc_timestamp(value: &str) -> Option<jiff::Timestamp> {
-    let stamp: ParsedStamp = fromisoformat(&value.replace('Z', "+00:00")).ok()?;
-    // A naive stamp is UTC: `_parse_utc_timestamp` and `_parse_ts` both do
-    // `parsed.replace(tzinfo=timezone.utc)`, and legacy state files carry
-    // naive timestamps.
-    let offset = stamp.offset.unwrap_or(Offset {
-        seconds: 0,
-        micros: 0,
-    });
-    let offset = jiff::tz::Offset::from_seconds(offset.seconds as i32).ok()?;
-    let zone = jiff::tz::TimeZone::fixed(offset);
-    let zoned = stamp.civil.to_zoned_datetime(zone).ok()?;
-    Some(zoned.timestamp())
+    let stamp = crate::isotime::parse(value)?;
+    Some(stamp.instant(&jiff::tz::TimeZone::UTC))
 }
 
 /// `_freshness_metadata()`: `(last_captured, staleness_hours, staleness)`.

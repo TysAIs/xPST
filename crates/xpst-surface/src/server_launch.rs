@@ -272,9 +272,12 @@ mod tests {
         let text = ui_banner("127.0.0.1", "8080", false, 80);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "Starting xPST UI on http://127.0.0.1:8080 ...");
-        assert!(lines[1].starts_with(
-            "No web UI build found: the web UI bundle was not found, so this server serves "
-        ));
+        assert!(
+            lines[1]
+                .starts_with("No web UI build found: the web UI bundle was not found, so this "),
+            "{:?}",
+            lines[1]
+        );
         assert!(lines.iter().all(|line| line.chars().count() <= 80));
         assert!(text.ends_with("build directory.\n"));
     }

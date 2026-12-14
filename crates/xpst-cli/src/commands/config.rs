@@ -184,10 +184,9 @@ pub fn validate<W: Write, E: Write>(
 //
 // Parity target: `src/xpst/cli.py::config_export`, `config_set`,
 // `config_import` and `config_fix`. All four read the raw YAML document (not a
-// Pydantic model) and write it back with
-// `yaml.dump(..., default_flow_style=False, sort_keys=False)`, so the writer is
-// `xpst_config::pyyaml` — byte-identical to PyYAML, pinned by
-// `crates/xpst-config/tests/pyyaml_parity.rs`.
+// Pydantic model) and write it back as block-style YAML, so the writer is
+// `xpst_config::yaml_write`: block style, two-space indent, and a plain scalar
+// only when the reader would read it back as the same string.
 //
 // **One deliberate divergence, recorded here and in the ledger.** Python's
 // `config export`, `config set` and `config fix` resolve their target as
@@ -201,7 +200,7 @@ pub fn validate<W: Write, E: Write>(
 
 use std::path::Path;
 
-use xpst_config::{pyyaml, yaml, Mapping, Value as YamlValue};
+use xpst_config::{yaml, yaml_write, Mapping, Value as YamlValue};
 
 use crate::output::{array, boolean, integer, object, string, write_python_json};
 
@@ -241,7 +240,7 @@ fn write_document(path: &Path, value: &YamlValue) -> Result<(), String> {
                 .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
         }
     }
-    let text = pyyaml::dump(value);
+    let text = yaml_write::dump(value);
     std::fs::write(path, text).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     restrict_to_owner(path);
     Ok(())

@@ -33,6 +33,7 @@ xpst-store = { path = "../xpst-store" }
 # both surfaces (the CLI and the MCP tool) must build them from ONE place — a
 # second copy is a second opinion about which credential exists.
 xpst-verify = { version = "1.3.0", path = "../xpst-verify" }
+url = { workspace = true }
 uuid = { workspace = true }
 
 [lints]

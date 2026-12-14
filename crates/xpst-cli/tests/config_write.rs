@@ -6,10 +6,9 @@
 //!
 //! The byte-level parity with the Python engine lived in
 //! `tests/local_surface.rs` (captured from `python -m xpst`, removed with the
-//! parity harness in M0.2) and still lives in
-//! `crates/xpst-config/tests/pyyaml_parity.rs` (captured from PyYAML). This
-//! file pins the behaviour those captures cannot express: which file is
-//! touched, what is masked, and what each exit code means.
+//! parity harness in M0.2). What survives is the behaviour a capture cannot
+//! express: which file is touched, what is masked, what each exit code means,
+//! and that a YAML 1.1 scalar survives a read/write round trip unchanged.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};

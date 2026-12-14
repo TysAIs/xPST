@@ -4205,6 +4205,7 @@ version = "1.3.0"
 dependencies = [
  "jiff",
  "serde_json",
+ "url",
  "uuid",
  "xpst-auth",
  "xpst-authflow",

@@ -45,7 +45,6 @@ use crate::analytics::{
     freshness, normalise_collection_status, parse_utc_timestamp, python_str, python_str_or_empty,
     resolve_platform_post_id, row_to_dict, truthy, utc_isoformat,
 };
-use crate::isotime::fromisoformat;
 
 /// The render order `get_summary_stats` uses for `platform_counts` and
 /// `engagement_by_platform`.
@@ -826,11 +825,15 @@ pub fn normalised_status(value: Option<&Json>) -> &'static str {
     normalise_collection_status(value)
 }
 
-/// `datetime.fromisoformat` re-exported so a caller can prove the parser is the
-/// one the rest of the surface uses.
+/// A stored stamp re-rendered as `YYYY-MM-DDTHH:MM:SS[.ffffff]±HH:MM`, or
+/// `None` when it does not parse.
 #[must_use]
 pub fn parse_isoformat(raw: &str) -> Option<String> {
-    fromisoformat(raw).ok().map(|stamp| stamp.isoformat())
+    let stamp = crate::isotime::parse(raw)?;
+    let zoned = stamp
+        .instant(&jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    Some(crate::isotime::render(&zoned))
 }
 
 #[cfg(test)]

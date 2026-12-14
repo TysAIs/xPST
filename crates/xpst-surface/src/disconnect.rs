@@ -250,10 +250,10 @@ fn python_str(value: &Value) -> String {
             Some(integer) => integer.to_string(),
             None => number
                 .as_f64()
-                .map(xpst_config::pyyaml::python_float_repr)
+                .map(xpst_config::float::json)
                 .unwrap_or_else(|| number.to_string()),
         },
-        other => xpst_config::pyyaml::dump(other).trim_end().to_string(),
+        other => xpst_config::yaml_write::dump(other).trim_end().to_string(),
     }
 }
 

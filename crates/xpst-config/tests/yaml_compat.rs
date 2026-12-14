@@ -20,8 +20,8 @@
 //! key (PyYAML keeps the last value).
 //!
 //! What is deliberately *not* pinned: the error text (a different parser names
-//! the same problem differently). The rendered YAML bytes are pinned instead by
-//! `tests/pyyaml_parity.rs`, and the round-trip property by
+//! the same problem differently). The rendered YAML is pinned by the writer's
+//! own tests in `src/yaml_write.rs`, and the round-trip property by
 //! `yaml_emission_round_trips_through_the_parser` below.
 
 use xpst_config::{ConfigDocument, Value};

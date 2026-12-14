@@ -273,9 +273,7 @@ fn write_pretty_cfg(value: &crate::Value, depth: usize, ascii_only: bool, out: &
             } else if let Some(integer) = number.as_u64() {
                 out.push_str(&integer.to_string());
             } else {
-                out.push_str(&crate::pyyaml::python_json_float(
-                    number.as_f64().unwrap_or_default(),
-                ));
+                out.push_str(&crate::float::json(number.as_f64().unwrap_or_default()));
             }
         }
         Cfg::NonFinite(kind) => out.push_str(kind.as_json()),

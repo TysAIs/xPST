@@ -107,7 +107,7 @@ pub fn save_document(file: Option<&Value>, request: &SaveRequest<'_>) -> Result<
 
 /// Render a save document exactly as `yaml.safe_dump(..., sort_keys=False)` does.
 pub fn render(document: &Value) -> String {
-    xpst_config::pyyaml::dump(document)
+    xpst_config::yaml_write::dump(document)
 }
 
 /// Write the document the way `_atomic_write_text` does: owner-only, and a

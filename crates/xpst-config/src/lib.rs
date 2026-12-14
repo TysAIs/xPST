@@ -19,10 +19,11 @@ use serde_json::Value as JsonValue;
 use thiserror::Error;
 
 pub mod accounts;
+pub mod float;
 pub mod load;
 pub mod output;
-pub mod pyyaml;
 pub mod yaml;
+pub mod yaml_write;
 
 mod pyyaml_read;
 mod schema;
@@ -212,7 +213,7 @@ impl ConfigDocument {
         } else {
             self.value.clone()
         };
-        Ok(pyyaml::dump(&value))
+        Ok(yaml_write::dump(&value))
     }
 
     /// Read-only validation. Reports checks; never repairs.
@@ -604,9 +605,7 @@ fn write_json_serde(
             } else if let Some(integer) = number.as_u64() {
                 out.push_str(&integer.to_string());
             } else {
-                out.push_str(&pyyaml::python_json_float(
-                    number.as_f64().unwrap_or_default(),
-                ));
+                out.push_str(&float::json(number.as_f64().unwrap_or_default()));
             }
         }
         JsonValue::String(text) => write_json_pretty_string(text, ascii_only, out),
@@ -709,9 +708,7 @@ fn write_json(value: &Value, out: &mut String) -> Result<(), String> {
             } else if let Some(integer) = number.as_u64() {
                 out.push_str(&integer.to_string());
             } else {
-                out.push_str(&pyyaml::python_json_float(
-                    number.as_f64().unwrap_or_default(),
-                ));
+                out.push_str(&float::json(number.as_f64().unwrap_or_default()));
             }
         }
         Value::NonFinite(kind) => out.push_str(kind.as_json()),
