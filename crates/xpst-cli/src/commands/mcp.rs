@@ -9,7 +9,7 @@
 //! Parity target: `src/xpst/cli.py::mcp_list`, which prints
 //! `json.dumps([{"name", "description"}], indent=2)` over `xpst.mcp.server.TOOLS`
 //! in Python's order. The list is served from the registry fixture the MCP crate
-//! already captures from the shipped Python
+//! captured from the shipped Python
 //! (`crates/xpst-mcp/tests/fixtures/python_tool_registry.json`), so the two
 //! engines cannot drift: the MCP crate's own parity test fails if the Rust
 //! registry stops matching the fixture. The capture script was removed with the

@@ -158,9 +158,8 @@ regexes = [
 [[allowlists]]
 description = """RFC 5849 §3.4.1's published OAuth 1.0a worked example.
 
-  `crates/xpst-verify/tests/fixtures/oauth1_vectors.json` and
-  `xtask/scripts/capture_x_oauth1_vectors.py` (removed with the parity harness in
-  M0.2) carry the credential quartet and
+  `crates/xpst-verify/tests/fixtures/oauth1_vectors.json` and the RFC 5849 test
+  module in `crates/xpst-verify/src/oauth1.rs` carry the credential quartet and
   nonce from RFC 5849's own worked example, because that vector's expected
   signature (`hCtSmYh+iHYCEqBWrE7C7hYmtUk=`) is published in the RFC and is the
   one check every OAuth 1.0a implementation is held to. generic-api-key's
