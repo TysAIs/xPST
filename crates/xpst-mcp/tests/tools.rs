@@ -491,72 +491,6 @@ fn best_time_is_empty_without_a_ledger_and_shapes_both_forms() {
     assert_eq!(one, json!({"platform": "youtube", "best_time": null}));
 }
 
-#[test]
-fn kb_query_reports_a_bad_workspace_as_pythons_exception_text() {
-    let dir = profile("kb_query");
-    let error = registry()
-        .dispatch(
-            &ctx(&dir),
-            "kb_query",
-            &json!({"text": "x", "workspace": "../escape"}),
-        )
-        .expect_err("invalid workspace");
-    // Python raises `ValueError`, `handle_call_tool` serves `Error: {str(e)}`.
-    assert_eq!(error.code(), "handler_error");
-    assert!(
-        error
-            .to_string()
-            .starts_with("Error: Invalid workspace name"),
-        "{error}"
-    );
-}
-
-#[test]
-fn kb_query_without_text_reports_the_key_error() {
-    let dir = profile("kb_query_missing");
-    let error = registry()
-        .dispatch(&ctx(&dir), "kb_query", &json!({}))
-        .expect_err("missing text");
-    assert_eq!(error.to_string(), "Error: 'text'");
-}
-
-#[test]
-fn bio_get_lists_enabled_accounts_then_custom_links() {
-    let dir = profile("bio");
-    std::fs::write(
-        dir.join("config.yaml"),
-        r#"version: 4
-accounts:
-  youtube:
-    enabled: true
-    username: '@example'
-  x:
-    enabled: false
-    username: example
-bio:
-  handle: Example Creator
-  links:
-    - label: Site
-      url: https://example.invalid
-    - label: Bad
-      url: javascript:alert(1)
-"#,
-    )
-    .expect("write config");
-
-    let payload = call(&ctx(&dir), "xpst_bio_get", json!({}));
-    assert_eq!(payload["url"], json!("http://127.0.0.1:8080/bio"));
-    assert_eq!(payload["handle"], json!("Example Creator"));
-    assert_eq!(
-        payload["links"],
-        json!([
-            {"label": "YouTube", "url": "https://youtube.com/@example"},
-            {"label": "Site", "url": "https://example.invalid"},
-        ]),
-        "an enabled account with a handle comes first; a non-http link is dropped"
-    );
-}
-
 /// `xpst_activity`: one row per (video, platform) failure, `retry` only when the
 /// uploader classified the failure as retryable, newest first.
 ///
@@ -719,27 +653,6 @@ fn capabilities_serves_the_offline_catalog_and_the_content_contract() {
     assert!(payload["content"]["platforms"]["youtube"].is_object());
 }
 
-/// `xpst_transcript` refuses an unsafe id before touching the workspace, and the
-/// wire body has no `Error: ` prefix — the handler answers with its own
-/// `CallToolResult(isError=True, ...)` rather than raising.
-#[test]
-fn transcript_rejects_an_unsafe_video_id() {
-    let dir = profile("transcript-invalid");
-    let error = registry()
-        .dispatch(
-            &ctx(&dir),
-            "xpst_transcript",
-            &json!({"video_id": "../escape"}),
-        )
-        .expect_err("an unsafe id is refused");
-    assert_eq!(
-        error.to_string(),
-        "Invalid video_id: must contain only alphanumeric, dash, underscore, colon, or dot \
-         characters (got: '../escape')"
-    );
-    assert_eq!(error.code(), "reported_error");
-}
-
 // ── the three tools this tranche added ──────────────────────────────────────
 
 /// `xpst_byo_app` reads the registry's `store_id_key`/`store_secret_key`, not a
@@ -816,75 +729,6 @@ fn byo_app_refuses_a_store_on_a_read_only_platform() {
             .starts_with("Messenger keeps its app credential in its own connect flow"),
         "{error}"
     );
-}
-
-/// `xpst_chat` reports a configured channel as ready and an unconfigured one as
-/// `no_channel` — the two answers that differ in their next step.
-#[test]
-fn chat_readiness_separates_a_missing_channel_from_a_missing_credential() {
-    let dir = profile("chat");
-    std::fs::write(
-        dir.join("config.yaml"),
-        "version: 4\nchat:\n  twitch_channels:\n    - paritychannel\n",
-    )
-    .expect("write config");
-    let payload = call(&ctx(&dir), "xpst_chat", json!({}));
-    assert_eq!(payload["ok"], json!(true));
-    assert_eq!(payload["read_only"], json!(true));
-
-    let rows = payload["platforms"].as_array().expect("platforms");
-    let twitch = rows
-        .iter()
-        .find(|row| row["platform"] == json!("twitch"))
-        .expect("twitch row");
-    assert_eq!(twitch["status"], json!("ready"));
-    assert_eq!(twitch["channels"], json!(["paritychannel"]));
-
-    let youtube = rows
-        .iter()
-        .find(|row| row["platform"] == json!("youtube"))
-        .expect("youtube row");
-    assert_eq!(youtube["status"], json!("unavailable"));
-    assert_eq!(youtube["missing"], json!(["oauth_token"]));
-    assert_eq!(youtube["unavailable"]["code"], json!("credentials_missing"));
-
-    // A platform with no read path is a row, not a silent omission.
-    let unknown = call(&ctx(&dir), "xpst_chat", json!({"platforms": ["nope"]}));
-    assert_eq!(unknown["platforms"][0]["status"], json!("unavailable"));
-    assert_eq!(
-        unknown["platforms"][0]["unavailable"]["code"],
-        json!("not_supported")
-    );
-}
-
-/// `xpst_stream` serves the whole registry, and an unknown platform is the
-/// payload with `code: unknown_platform` — an error result whose body is still
-/// the document, exactly as Python answers.
-#[test]
-fn stream_reports_the_registry_and_refuses_an_unknown_platform() {
-    let dir = profile("stream");
-    let context = ctx(&dir);
-
-    let payload = call(&context, "xpst_stream", json!({}));
-    assert_eq!(payload["contract_version"], json!(1));
-    assert_eq!(payload["stream"]["ready_to_relay"], json!(false));
-    let rows = payload["stream"]["platforms"]
-        .as_array()
-        .expect("platforms");
-    assert_eq!(rows.len(), 10, "the captured registry has ten ingest paths");
-    assert_eq!(rows[0]["platform"], json!("youtube"));
-    // A key never appears in the payload.
-    assert!(rows.iter().all(|row| row["key_present"] == json!(false)));
-
-    let error = registry()
-        .dispatch(&context, "xpst_stream", &json!({"platform": "nope"}))
-        .expect_err("refused");
-    assert_eq!(error.code(), "reported_error");
-    let body: Value = serde_json::from_str(&error.to_string()).expect("the body is the payload");
-    assert_eq!(body["ok"], json!(false));
-    assert_eq!(body["code"], json!("unknown_platform"));
-    assert_eq!(body["platform"], Value::Null);
-    assert!(body["known"].as_array().expect("known").len() == 10);
 }
 
 /// `xpst_analytics`'s `live: true` half runs a real collection against every

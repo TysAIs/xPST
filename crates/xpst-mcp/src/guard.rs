@@ -195,9 +195,10 @@ const PATH_ARG_NAMES: [&str; 7] = [
 
 /// Argument names that carry a URL xPST will fetch (`_URL_ARG_NAMES`).
 ///
-/// `source` is deliberately included: it is a URL for `kb_add` (knowledge-base
-/// ingest) and a bare platform name for `xpst_run` — the `://` check below skips
-/// the latter, so only real URLs are validated.
+/// `source` is deliberately included: it is a URL for `kb_add` (a stub since
+/// M0.4, but its schema still declares the argument) and a bare platform name
+/// for `xpst_run` — the `://` check below skips the latter, so only real URLs
+/// are validated.
 const URL_ARG_NAMES: [&str; 6] = [
     "url",
     "webhook_url",

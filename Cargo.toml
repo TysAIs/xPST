@@ -1,8 +1,12 @@
 [workspace]
 resolver = "2"
 # The Rust engine rebuild (docs/PROPOSAL-RUST-REBUILD.md, P0). The existing
-# Tauri shell keeps its own manifest and is deliberately NOT a member: the
-# proposal folds it into `xpst-app` at P4+, and P0 must not touch it.
+# Tauri shell keeps its own manifest and is deliberately NOT a member: it is
+# re-pointed at the single `xpst` binary at M3, and P0 must not touch it.
+#
+# `crates/xpst-app` (a five-line stub that duplicated the shell) and
+# `crates/xpst-provider-meta` (a five-line Messenger stub) were removed in M0.4
+# with the rest of the non-cross-poster scope creep. Neither had a dependent.
 members = [
     "crates/xpst-cli",
     "crates/xpst-core",
@@ -17,7 +21,6 @@ members = [
     "crates/xpst-provider-instagram",
     "crates/xpst-provider-tiktok",
     "crates/xpst-provider-threads",
-    "crates/xpst-provider-meta",
     "crates/xpst-provider-bluesky",
     "crates/xpst-source",
     "crates/xpst-media",
@@ -25,7 +28,6 @@ members = [
     "crates/xpst-limits",
     "crates/xpst-api",
     "crates/xpst-mcp",
-    "crates/xpst-app",
     "crates/xpst-pipeline",
     "crates/xpst-publish",
     "crates/xpst-jobs",

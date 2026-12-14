@@ -52,7 +52,7 @@
     "`cargo build --release --workspace` and `cargo build --release -p xpst-cli` differ by the workspace feature unification reaching serde/clap differently (961,960 vs 961,912 measured on 2026-11-17; 1,325,944 vs 1,324,672 on 2026-11-19; 6,154,856 vs 6,143,080 on 2026-11-25). The gate is run on the workspace build; the smaller number is recorded only so the difference is not mistaken for nondeterminism.",
     "`measured` names the tree it was taken on. On 2026-11-25 that is the Rust CLI stack tip (`feat/rust-cli-tranche-11-2026-11-25` @ 95918c1), not `main`, because the ceiling has to cover the tree that lands: `main` @ b8d1553 still measures 1,704,896 B for `xpst` and 2,274,048 B for `xpst-mcp`. When the stack merges, the recorded numbers and the built numbers agree again.",
     "A binary with no entry in `budgets` is a gate failure (exit 2), not a pass: an unmeasured binary cannot be claimed to be within a budget.",
-    "Two binaries are budgeted because the workspace emits two: `xpst` (crates/xpst-cli) and `xpst-mcp` (crates/xpst-mcp). `xpst-app` and `src-tauri` are libraries/bundles, not workspace binaries; the desktop installer size is gated separately in .github/workflows/tauri-release.yml.",
+    "Two binaries are budgeted because the workspace emits two: `xpst` (crates/xpst-cli) and `xpst-mcp` (crates/xpst-mcp). `src-tauri` is a library/bundle, not a workspace binary; the desktop installer size is gated separately in .github/workflows/tauri-release.yml.",
     "Cold start is measured by scripts/measure_rust_boot.py, whose report carries the host, the binary SHA-256 and per-sample cache_purge flags; the 1 s number is D-4's target for the desktop shell on the Mac mini host class, so the CLI number is a floor, not a substitute."
   ]
 }

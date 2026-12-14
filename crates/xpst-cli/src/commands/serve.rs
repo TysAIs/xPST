@@ -64,7 +64,7 @@ use xpst_config::Value;
 use xpst_surface::server_launch;
 use xpst_surface::wrap::{console_width, RichLog};
 
-use crate::commands::bio::{ensure_api_token, API_TOKEN_KEY};
+use crate::commands::api_token::{ensure_api_token, API_TOKEN_KEY};
 use crate::commands::bootstrap;
 use crate::{clickargs, exit, flag, leaf_flag, leaf_string, pythonnum, GlobalOptions};
 
@@ -554,7 +554,7 @@ pub fn ui(
     // `serve_ui` mints a per-launch token for the browser session; it is
     // accepted by the server either way, so the credential count matches
     // Python's (the persisted token plus this one).
-    let ui_token = crate::commands::bio::generate_token();
+    let ui_token = crate::commands::api_token::generate_token();
     let extra_tokens = 1;
     let log_start_line = false;
     let auth = auth_config(&dir, Some(&ui_token), require_read_auth);

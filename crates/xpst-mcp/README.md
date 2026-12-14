@@ -44,17 +44,10 @@ safe).
 | `xpst_readiness` | `config.yaml`, credential store, helper binaries | `build_readiness_report()`: the same checks, summary and role rows the CLI prints, wrapped in `{ok, contract_version, readiness}`. Compact render, as Python's handler does. |
 | `xpst_security_audit` | `config.yaml`, credential file modes, env | `run_security_checks()`: every check reports what was observed; `dashboard_localhost` is `unobserved` because a CLI process never binds the socket. |
 | `xpst_best_time` | `analytics.db` | `BestTimeAnalyzer`: `{platform, best_time}` for one platform, `{best_times}` for all. |
-| `kb_query` | `$XPST_HOME/knowledge/<workspace>/nuggets.json` | `query_nuggets()` on the substring path (no embedding stack), `k=8` as the handler defaults. |
-| `xpst_search` | `$XPST_HOME/knowledge/default/nuggets.json` | The top-level alias: `default` workspace, `k` from `limit` (default 10). |
-| `xpst_bio_get` | `config.yaml` | `collect_links()`: enabled accounts with a usable handle, then the http(s) custom links. |
 | `xpst_capabilities` | captured provider catalog + content contract | `canonical_provider_catalog()` projected to `name`/`display_name`/`roles`/`capabilities`/`state`/`docs_url`, plus `capability_document()` verbatim. Offline: every live-derived fact is `null`. |
 | `xpst_followers` | `analytics.db` | `latest_followers()` + `follower_history(limit=7)`: per-platform count, growth and history, oldest first. |
 | `xpst_activity` | `state.json` | `posted_videos.<id>.errors.<platform>` flattened to one row per (video, platform) with the `retry`/`review` action. Compact render, as Python's handler does. |
-| `kb_areas` | `$XPST_HOME/knowledge/<workspace>/areas.json` | `kb_areas()`: areas in course order with `order` (1-based) and `nugget_count`. |
-| `xpst_transcript` | `$XPST_HOME/knowledge/default/transcripts/` | `get_transcript()`: direct id, then `content:<id>`, then a filename substring match. A miss is a payload, an invalid id is an error result. |
 | `xpst_byo_app` | credential store, `config.yaml` | `byo_status()` / `byo_status_for_platform()`, plus the two writers (`store_byo_app` / `clear_byo_app`). The secret goes only to the encrypted store; the payload carries a 4-char id tail. Not consent-gated, exactly as in Python. |
-| `xpst_chat` | captured chat read-path registry, `config.yaml`, credential store | `chat_readiness()`: per-platform transport, channels, missing credentials and the next step. `read: true` is the network half and answers `not_implemented`. |
-| `xpst_stream` | captured stream registry, credential store, `config.yaml` | `stream_report()`: every platform's ingest class, `key_present`, and whether xPST could fetch a key itself. An unknown `platform` is the payload with `code: unknown_platform` and `isError: true`. `include_live: true` answers `not_implemented`. |
 | `xpst_preflight` | `config.yaml`, credential store, quota ledger, ffprobe | The composite: `resolve_targets`, `content_verdict`, `PostPreflightService.plan` and `build_route_plan` in one document. Never uploads, never touches the network. |
 | `xpst_post` | `config.yaml`, credential store, quota ledger, ffprobe | `_handle_post()` with `dry_run: true`: the resolved destination set, the content verdict, the per-destination route plan, the ingest plan, the visibility advisories and the posting-window deferral, composed by `xpst-publish` into the pipeline's `plan`/`confirm`. Never uploads, never touches the network, never writes the limits ledger. The document is NOT the CLI's: a 100-character caption preview, no `items`/`target_source`/`visibility`/`video_mode`, a `plan` and an `error` object, `network_calls: false`, and every plan blocker (the CLI de-duplicates). Without `dry_run` it answers `not_implemented` — the provider adapters are tranche 5. |
 | `xpst_auth_start` | captured provider registry | The human-only auth plan: `platform`, `status: human_action_required`, `browser_opened: false`, the `xpst connect <platform>` command and the provider's docs URL. Never opens a browser, never accepts a secret. Compact render, as Python's handler does. |
@@ -65,34 +58,47 @@ safe).
 | `xpst_setup_reset` | `setup_transaction.json` | `reset_json()`: deletes the transaction and every recovery copy, answering the `state: reset` document with the old id. |
 | `xpst_cross_post_analytics` | `analytics.db` | `get_cross_post_analytics()`: one entry per source video with its per-platform breakdown, aggregated totals, engagement rate and tier. A missing metric keeps the total `null` and the group rate `null` — never a rate computed from a fabricated zero. |
 | `xpst_analytics` | `analytics.db`, `state.json` | `_handle_analytics()` with `live=false`: `build_outcome_report()` over the ledger and the publish records, the ownership gate (YouTube fails closed — its check is a network call) and `_collection_status` from the persisted run ledger. `totals` is `null` for a platform with no metric-bearing owned post, and a row recorded during a failed collection stays visible but out of the totals. `live: true` answers `not_implemented`. |
-| `xpst_suggest_caption` | nothing (pure string algorithm) | `generate_caption_deterministic()` over the `video_path` argument, which the shipped handler passes as the **transcript text** rather than reading the file. The LLM path is unreachable over MCP: `asyncio.run` inside the server's event loop always raises, so the deterministic branch is the contract. |
-| `xpst_generate_ideas` | nothing (pure string algorithm) | `generate_ideas_deterministic()`: the shipped template rotation, `count` clamped to 1–10 after Python's `int()`. Same `asyncio.run` fallback, so no LLM is required or reachable. |
 | `xpst_health` | `config.yaml`, `state.json`, `quotas.json`, `rate_cooldowns.json`, credential files | `_handle_health()`: `check_health(include_platforms=False)` — sources, the canonical auth table, circuit breakers, state statistics, quotas and the persisted cooldown view. The CLI's `health` adds `sessions` and `network` on top; this tool serves neither, because the Python handler never adds them. A provider that HOLDS a credential is reported `unverified` (probe class `unverified`, badge `unknown`) rather than probed — the Rust engine has no live transport yet. |
 | `xpst_publish_job` | writes `publish_jobs.json` | The unified publish job: one request envelope with the destination as a field, per-destination validation against the capability table, a durable state machine (`queued`/`scheduled` → `publishing` → `published`/`failed`, with the platform's own error preserved and `published` requiring evidence), and per-platform daily caps in the scheduler path. A cap DEFERS a job to the instant a slot frees; it never drops it. A create that would publish nowhere is an `isError` result carrying every refusal, never an empty job. Nothing here publishes: the job is the durable record a publisher acts on. |
-| `messenger_set_rules` | writes `config.yaml` | `_handle_messenger_set_rules`: `rules or {}` (truthiness, so a truthy non-object is Python's `'<type>' object has no attribute 'items'`), `bool(args.get("auto_reply", True))`, `str()` on both sides of the map, then `config.save()` — the whole-file rewrite in `xpst_surface::config_save`, byte-compared against the shipped engine over nine profiles and 70 `XPST_*` overrides. |
 | `xpst_disconnect` | credential store, `credentials/`, `sessions/`, `config.yaml` | `disconnect_platform()`: the platform's encrypted-store keys, its library-native plaintext file and its `sessions/*<platform>*` artifacts are removed, `accounts.<platform>.enabled` flips to false and the config is saved. An unknown platform returns the failure document before anything is touched. No platform-side revoke — Python does not call one either. |
 | `xpst_run` | `config.yaml`, credential store, `state.json`, source (yt-dlp child process or a local folder) | `_handle_run()`: the route resolver's own zero-destination refusal, the source fetch (`xpst-source`, which records a failure in `health.sources`), `filter_new`, then one publish per new video through the composition root. The document is the handler's own — `{ok, attempted, uploads, published, processed, exit_code, batch_status, failed_destinations, results}` with `results` the whole `CrossPostResult` — and `ok` is derived from the same per-platform `is_published` the engine's flags use, so a run where nothing published is never `ok`. `dry_run` serves `{dry_run, fetch_count, videos}` with a 100-character caption preview. |
 | `xpst_backfill` | `config.yaml`, credential store, `state.json`, `downloads/` | `_handle_backfill()`: candidate selection over `posted_videos` (a destination is missing when its key is absent from `posted_to`; an EMPTY object is not missing), `<download_dir>/<video_id>.mp4` as the file, `max_count` applied after the source filter, then one publish per candidate to exactly its missing destinations, keyed on the FILE (`<stem>-<content_hash[:8]>`) as `post_manual` does. The document is `{attempted, successful, exit_code, batch_status, failed_destinations, results}`; `dry_run` is the handler's own `{dry_run, source, max_count, targets}` plan, which never resolves candidates. |
 | `xpst_failures_retry` | `config.yaml`, credential store, `state.json`, `downloads/` | `recovery_service.retry_failed_post` verbatim: the side-effect-free plan (`VIDEO_NOT_FOUND` / `NO_RECORDED_FAILURE` / `NO_LOCAL_FILE` / `RETRY_FAILED`), one real upload to the named destination, `posted` true only when it accepted, and the dead-letter entry cleared on success. An `ok: false` payload is an `isError` result. |
 
-Forty-two ported, five stubbed. Nothing is half-implemented: a tool is
+Thirty-two ported, fifteen stubbed. Nothing is half-implemented: a tool is
 either answering from a real local store or saying `not_implemented` with the
 reason.
 
 ## Stubbed tools
 
-Each one is listed in `registry.rs` with the reason it is not ported. The
-common reasons are: it needs platform credentials or the network, it reads a
-store that is not ported (analytics/SQLite, knowledge vector store, activity
-ledger), or it writes through an engine service that does not exist in Rust yet.
+Each one is listed in `registry.rs` with the reason it is not ported. Two
+reasons appear here: the tool needs platform credentials or the network, or it
+served a product that is not the cross-poster and was removed from the Rust tree
+in M0.4 (the knowledge base, live chat and stream relay, the link-in-bio page,
+the caption generator, transcript lookup, the Messenger auto-replier).
+
+The rows stay in the registry even for the removed ones. The Python registry is
+the contract and the frozen fixture still lists all 47 names, so an agent sees
+the same surface it always did and gets an honest `not_implemented` instead of
+`unknown_tool` for the ten this engine no longer carries.
 
 | Tool | Why it is a stub |
 |---|---|
 | `xpst_delete` | deletes posts on the platform, which needs provider adapters |
 | `messenger_send` | sends through the Meta Graph API |
 | `xpst_messenger_check_comments` | reads and replies on the Meta Graph API |
-| `kb_add` | ingests into the knowledge store, which is not ported |
-| `kb_organize` | writes the knowledge store, which is not ported |
+| `messenger_set_rules` | the Messenger auto-replier is not a cross-poster and was removed from the Rust tree in M0.4 |
+| `kb_add` | the knowledge base was removed from the Rust tree in M0.4 |
+| `kb_query` | the knowledge base was removed from the Rust tree in M0.4 |
+| `kb_organize` | the knowledge base was removed from the Rust tree in M0.4 |
+| `kb_areas` | the knowledge base was removed from the Rust tree in M0.4 |
+| `xpst_search` | knowledge-base search was removed from the Rust tree in M0.4 |
+| `xpst_transcript` | transcript lookup belongs to the knowledge base, which was removed from the Rust tree in M0.4 |
+| `xpst_bio_get` | the link-in-bio page is not a cross-poster concern and was removed from the Rust tree in M0.4 |
+| `xpst_chat` | live-chat ingest is not a cross-poster concern and was removed from the Rust tree in M0.4 |
+| `xpst_stream` | live-stream relay is not a cross-poster concern and was removed from the Rust tree in M0.4 |
+| `xpst_suggest_caption` | the caption generator is not a cross-poster concern and was removed from the Rust tree in M0.4 |
+| `xpst_generate_ideas` | the idea generator is not a cross-poster concern and was removed from the Rust tree in M0.4 |
 
 That list is not a promise that they will be ported in that order. It is the
 current truth, and the parity test fails if this document and the registry
@@ -199,9 +205,10 @@ of scope for this crate.
   and an in-flight cap, and a timeout answers Python's own
   `Could not resolve host: …` sentence — fail-closed, same wire document.
 - The URL half only ever sees a URL on the tools whose schema declares one:
-  `kb_add` and `xpst_backfill` (`source`). `xpst_run` also declares `source`,
-  but its schema pins an `enum` of platform names, so the SDK rejects a URL
-  there before the guard runs. An argument the schema does not declare never
+  `xpst_backfill` (`source`), plus `kb_add` — a stub since M0.4, but its schema
+  still declares `source` and the guard runs before dispatch, so the row stays
+  honest. `xpst_run` also declares `source`, but its schema pins an `enum` of
+  platform names, so the SDK rejects a URL there before the guard runs. An argument the schema does not declare never
   reaches the guard at all — the Python SDK answers
   `Input validation error: Additional properties are not allowed` first.
 - `xpst_setup_*` reproduces a Python quirk rather than fixing it: `_reconcile`

@@ -232,33 +232,29 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_suggest_caption",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::generate::suggest_caption,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the caption generator is not a cross-poster concern and was removed from the Rust tree in M0.4",
         },
     ),
     (
         "xpst_generate_ideas",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::generate::generate_ideas,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the idea generator is not a cross-poster concern and was removed from the Rust tree in M0.4",
         },
     ),
     (
         "xpst_transcript",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::transcript::run,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "transcript lookup belongs to the knowledge base, which was removed from the Rust tree in M0.4",
         },
     ),
     (
         "xpst_search",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::kb::search,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "knowledge-base search was removed from the Rust tree in M0.4",
         },
     ),
     (
@@ -376,9 +372,8 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_bio_get",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::bio::run,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the link-in-bio page is not a cross-poster concern and was removed from the Rust tree in M0.4",
         },
     ),
     (
@@ -446,9 +441,8 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "messenger_set_rules",
         Consent::Mutating,
-        Implementation::Ported {
-            handler: crate::tools::messenger_rules::run,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the Messenger auto-replier is not a cross-poster and was removed from the Rust tree in M0.4",
         },
     ),
     (
@@ -462,30 +456,28 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
         "kb_add",
         Consent::Mutating,
         Implementation::Stub {
-            reason: "ingests into the knowledge store, which is not ported",
+            reason: "the knowledge base was removed from the Rust tree in M0.4",
         },
     ),
     (
         "kb_query",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::kb::query,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the knowledge base was removed from the Rust tree in M0.4",
         },
     ),
     (
         "kb_organize",
         Consent::Mutating,
         Implementation::Stub {
-            reason: "writes the knowledge store, which is not ported",
+            reason: "the knowledge base was removed from the Rust tree in M0.4",
         },
     ),
     (
         "kb_areas",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::kb::areas,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "the knowledge base was removed from the Rust tree in M0.4",
         },
     ),
     (
@@ -523,17 +515,15 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_stream",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::stream::run,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "live-stream relay is not a cross-poster concern and was removed from the Rust tree in M0.4",
         },
     ),
     (
         "xpst_chat",
         Consent::ReadOnly,
-        Implementation::Ported {
-            handler: crate::tools::chat::run,
-            render: Render::Pretty,
+        Implementation::Stub {
+            reason: "live-chat ingest is not a cross-poster concern and was removed from the Rust tree in M0.4",
         },
     ),
     (
