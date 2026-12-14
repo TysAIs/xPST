@@ -200,8 +200,8 @@ fn help_covers_the_full_documented_surface_count() {
 fn the_manifest_records_click_envvars() {
     // `dashboard --port` is the only option in the Python tree with an
     // `envvar=`. The manifest has to carry it: without the name the Rust engine
-    // cannot honour `XPST_DASHBOARD_PORT`, and the re-capture gate would stay
-    // green while a documented knob was silently dropped.
+    // cannot honour `XPST_DASHBOARD_PORT`, and the manifest would stay green
+    // while a documented knob was silently dropped.
     let mut found: Vec<(String, String, String)> = Vec::new();
     for command in &parity::manifest().commands {
         for param in &command.params {

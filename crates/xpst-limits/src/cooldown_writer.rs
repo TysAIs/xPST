@@ -45,7 +45,7 @@ use crate::store::{ladder_pause_ms, StoreError};
 ///
 /// Python honours `TZ` (after `tzset()`); jiff's `TimeZone::system()` reads
 /// `/etc/localtime` and ignores it. A CI runner is `Etc/UTC` while the capture
-/// pins `TZ=America/Denver`, so a cooldown stamp rendered in the system zone
+/// pinned `TZ=America/Denver`, so a cooldown stamp rendered in the system zone
 /// would carry a different offset than the shipped engine's.
 #[must_use]
 pub fn local_zone() -> jiff::tz::TimeZone {
