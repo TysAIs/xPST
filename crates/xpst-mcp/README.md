@@ -218,7 +218,7 @@ of scope for this crate.
 - `xpst_auth_start` serves the static plan from the captured provider registry.
   It is not the auth *flow*: `xpst connect` (which opens a browser and exchanges
   a code) is still a stub, and this tool never claims otherwise.
-- The served schemas come from the captured fixture, so they track Python by
+- The served schemas come from the captured fixture, so they tracked Python by
   regeneration rather than by parallel hand-editing.
 - `messenger_set_rules` and `xpst_disconnect` both persist through
   `XPSTConfig.save()`, which rebuilds the WHOLE `config.yaml` from the dataclass

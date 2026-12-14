@@ -32,7 +32,7 @@
 //! `normalize_upload_result` drops an AT-URI (`_real_identifier` refuses a value
 //! containing `://`) and keeps only the `bsky.app` permalink. The AT-URI is the
 //! id every later call takes — `xpst delete`, the readback, the reconcile — so
-//! this engine reports it. The ledger records the divergence.
+//! this engine reports it. The ledger recorded the divergence.
 
 use serde_json::{json, Value};
 

@@ -381,7 +381,7 @@ where
                     // auth_mode}`. The media id is minted by X's INIT and the
                     // client does not surface it, so it is not fabricated here:
                     // the two fields this engine can prove are served, and the
-                    // ledger records the missing one.
+                    // ledger recorded the missing one.
                     metadata.insert("caption_length".to_owned(), serde_json::json!(text_length));
                 }
                 metadata.insert("auth_mode".to_owned(), serde_json::json!("api_v2"));

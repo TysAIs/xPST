@@ -343,8 +343,8 @@ fn banner_port(port: &Result<u16, String>) -> String {
 /// The frames name `asyncio`, `uvicorn` and the interpreter's own install path —
 /// a property of the Python installation, not of the engine — so the engine
 /// prints the exception line itself, bare, exactly as Python's traceback body
-/// does. The ledger records the frames as a named deviation and the harness
-/// collapses them to a marker.
+/// does. The ledger recorded the frames as a named deviation; the
+/// `server_launch` test collapses them to a marker.
 fn overflow_line(err: &mut dyn Write) {
     let _ = writeln!(err, "OverflowError: bind(): port must be 0-65535.");
 }

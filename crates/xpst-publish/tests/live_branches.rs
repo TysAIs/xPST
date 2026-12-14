@@ -9,7 +9,7 @@
 //! defers here). Those rows are held *here*, on the Rust side, with the exact
 //! document the shipped engine would serve for the same fact.
 //!
-//! The rest of this file covers branches the capture cannot reach without a
+//! The rest of this file covers branches the capture could not reach without a
 //! live account or a second PDS behaviour:
 //!
 //! * a rejected app password — the shipped `BLUESKY_AUTH_FAILED` sentence, the
@@ -21,7 +21,7 @@
 //!   the retry budget's own attempt count;
 //! * a pacing deferral — the gate's `Defer`, which is a `deferred` row and not
 //!   the uploader's failure;
-//! * the `NothingToPublish` document, which the capture reaches only through a
+//! * the `NothingToPublish` document, which the capture reached only through a
 //!   disabled destination and which must carry the same `platforms`/`results`
 //!   shape as a run that attempted something.
 //!
@@ -422,7 +422,7 @@ async fn a_limits_refusal_is_a_deferred_row_with_its_instant() {
 ///
 /// The shape was read off the shipped engine (`classify_upload_result`,
 /// `_result_to_dict`, `_serialize_result` over the branch's own `UploadResult`),
-/// not guessed: the capture never reaches this branch, because its text post has
+/// not guessed: the capture never reached this branch, because its text post has
 /// no cooldown gate.
 #[tokio::test]
 async fn a_pacing_deferral_is_the_shipped_cooldown_document() {

@@ -54,7 +54,7 @@ pub struct ParsedStamp {
 }
 
 impl ParsedStamp {
-    /// `datetime.isoformat()` — the rendering the capture fixture compares.
+    /// `datetime.isoformat()` — the rendering the capture fixture compared.
     ///
     /// The fraction is six digits when the microsecond field is non-zero and
     /// absent when it is zero; the offset is `±HH:MM`, gaining `:SS` and then

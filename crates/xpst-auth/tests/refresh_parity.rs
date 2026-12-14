@@ -163,7 +163,7 @@ fn no_credential_survives_the_redactor() {
 #[test]
 fn the_backoff_schedule_matches_the_shipped_arithmetic() {
     // `_attempt_platform` sleeps `base * 2^(attempt-1)` and stops when the next
-    // delay would exceed the remaining budget. The capture records the delays
+    // delay would exceed the remaining budget. The capture recorded the delays
     // the shipped sleeper was asked for, so this compares the schedule itself.
     let document = fixture();
     let mut checked = 0;
@@ -248,7 +248,7 @@ fn the_report_document_matches_the_shipped_bytes() {
 #[test]
 fn the_persisted_report_is_mode_0600() {
     // `save_refresh_report` writes through `write_text_0600`. The capture
-    // records the mode the shipped writer produced, so a port that used a plain
+    // recorded the mode the shipped writer produced, so a port that used a plain
     // `fs::write` would leave a world-readable credential report.
     let document = fixture();
     let mut checked = 0;

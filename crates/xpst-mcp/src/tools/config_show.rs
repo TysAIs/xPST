@@ -23,7 +23,8 @@ use crate::error::ToolError;
 
 use super::ToolContext;
 
-/// Captured from the shipped model; regenerate, never edit by hand.
+/// Captured from the shipped model; never edit by hand (the capture script was
+/// removed with the parity harness in M0.2; no regeneration path).
 const MODEL: &str = xpst_config::PYTHON_CONFIG_MODEL;
 
 /// The sections `_handle_config_show()` projects, in its order.

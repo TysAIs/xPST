@@ -74,7 +74,7 @@ crates/xpst-config   config read path: YAML, masking, validation, typed account 
 crates/xpst-state    state.json v2 + schedule read path
 crates/xpst-media    ffmpeg/ffprobe discovery (no execution)
 crates/xpst-jobs     the unified publish job: request validation, state machine, daily caps, ledger
-xtask                parity capture/diff and release-binary size report
+xtask                release-binary size report
 ```
 
 ## Working on it
