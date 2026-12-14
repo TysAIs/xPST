@@ -322,6 +322,14 @@ fn a_failed_attempt_is_recorded_in_state_json() {
         xpst_source::service::FetchOutcome::Fetched(videos) => videos,
         other => panic!("the scripted source must answer: {other:?}"),
     };
+    // The planner and the YouTube adapter resolve `ffprobe` from the REAL
+    // environment (`XPST_FFPROBE_PATH`, then `PATH`, then `<config dir>/bin`),
+    // so the publish runs with the profile's stub pinned — serialized against
+    // the other test in this binary that does the same. Without the pin this
+    // test only passed when a sibling test happened to hold the pin: the
+    // planner then refused the media on the HOST's ffprobe (or on none), the
+    // credential-failure branch was never reached, and no record was written.
+    let _probe = ProbeGuard::pin(&dir);
     let runtime = runtime();
     let batch = BatchContext {
         runtime: Some(&runtime),
