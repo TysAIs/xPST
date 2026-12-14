@@ -1,7 +1,7 @@
 # Getting Started with xPST
 
 > **Free · Local-first · Open-source · Cross-platform**
-> The repository includes paths for YouTube, Instagram, X/Twitter, TikTok, Threads, and Messenger, but current capability is not uniform. YouTube, X, and Instagram are live-verified; TikTok is source-only; Threads and Messenger are disabled/unauthenticated. See [INSTALL.md](INSTALL.md#capability-truth-table).
+> The repository includes paths for YouTube, Instagram, X/Twitter, TikTok, Threads, and Messenger, but current capability is not uniform. YouTube, X and Instagram are live-verified in the Python engine; TikTok has source plus draft/browser/zernio destination routes; Threads and Messenger are disabled/unauthenticated. The Rust engine wires only Bluesky, X and YouTube. See [INSTALL.md](INSTALL.md#capability-truth-table).
 
 xPST (Cross-Posting Suite) watches configured video sources, downloads new
 videos, re-encodes them with FFmpeg, and cross-posts only to destinations that
@@ -126,7 +126,7 @@ Each platform has its own setup guide with screenshots-level detail:
 | **YouTube** | Live-verified (account-dependent) | OAuth 2.0 (Google Cloud) | [setup-youtube.md](setup-youtube.md) |
 | **Instagram** | Live-verified (account-dependent) | Meta Graph API (recommended) | [setup-instagram.md](setup-instagram.md) |
 | **X / Twitter** | Live-verified (account-dependent) | Login via twikit (cookies saved) | [setup-x-twitter.md](setup-x-twitter.md) |
-| **TikTok** | Source-only; destination pending external review | yt-dlp source path | [setup-tiktok.md](setup-tiktok.md) |
+| **TikTok** | Source + draft/browser/zernio destination; public Direct Post pending audit | yt-dlp source path / Content Posting API | [setup-tiktok.md](setup-tiktok.md) |
 | **Threads** | Disabled / unauthenticated; opt-in destination | Meta Threads API | [setup-threads.md](setup-threads.md) |
 | **Messenger** | Disabled / unauthenticated; opt-in messaging/auto-reply | Static Page Access Token | [setup-messenger.md](setup-messenger.md) |
 
@@ -246,7 +246,7 @@ xpst diagnostics          # Export a REDACTED support bundle (secrets stripped)
 - 📺 [YouTube setup](setup-youtube.md) — Google Cloud OAuth, one-time
 - 📸 [Instagram setup](setup-instagram.md) — Meta Graph API (ban-safe)
 - 🐦 [X/Twitter setup](setup-x-twitter.md) — login-based, no cookie export
-- 🎵 [TikTok setup](setup-tiktok.md) — source-only today; destination publishing awaits external review
+- 🎵 [TikTok setup](setup-tiktok.md) — source + draft/browser destination; public Direct Post awaits audit
 - 🧵 [Threads setup](setup-threads.md) — opt-in, currently disabled/unauthenticated
 - 💬 [Messenger setup](setup-messenger.md) — opt-in auto-reply, currently disabled/unauthenticated
 - 🛠️ [Troubleshooting](troubleshooting.md) — common errors and fixes

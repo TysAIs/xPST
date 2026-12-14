@@ -7,7 +7,7 @@ the remaining repo-doc claims were purged (t_934ed1b4). This scan keeps the
 repo from regressing: an agent reading AGENTS.md or docs/ must not conclude it
 can publish to TikTok.
 
-Rule set mirrors missions/work/xpst-site-check.py claim patterns, scoped to
+Rule set mirrors the retired site-check claim patterns, scoped to
 repo markdown (AGENTS.md + docs/*.md). Historical records and files that
 already frame TikTok honestly are excluded.
 """

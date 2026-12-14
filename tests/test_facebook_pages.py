@@ -92,9 +92,9 @@ class GraphStub:
         next_page: str | None = None,
         inline_page_token: bool = True,
     ) -> None:
-        self.pages = pages if pages is not None else [self.page_entry(PAGE_A, "Alex's Test Page")]
-        self.user = user if user is not None else {"id": USER_ID, "name": "Alex"}
-        self.page_info = page_info or {"id": PAGE_A, "name": "Alex's Test Page", "followers_count": 42}
+        self.pages = pages if pages is not None else [self.page_entry(PAGE_A, "Example Test Page")]
+        self.user = user if user is not None else {"id": USER_ID, "name": "Example User"}
+        self.page_info = page_info or {"id": PAGE_A, "name": "Example Test Page", "followers_count": 42}
         self.code_token = code_token
         self.long_lived_token = long_lived_token
         self.empty_accounts = empty_accounts

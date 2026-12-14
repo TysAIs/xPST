@@ -149,7 +149,7 @@ means it.
 Every claim in §1 was measured on `origin/main` (2026-11-06) rather than assumed:
 
 - `xpst capabilities --json` returns the destination contract (YouTube, X, Instagram,
-  Threads, Facebook, TikTok, Messenger) with implemented content types and media
+  Threads, Facebook, TikTok, Rumble, Bluesky, Messenger) with implemented content types and media
   transport; `docs/PLATFORM-CAPABILITY-MATRIX.md` §3 is generated from it and pinned
   by `tests/test_platform_capability_matrix.py`.
 - `xpst run --dry-run --json` completes with no uploads and reports the same target

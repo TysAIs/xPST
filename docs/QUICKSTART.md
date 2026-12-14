@@ -61,7 +61,7 @@ This will:
 1. Check system requirements (Python, FFmpeg, yt-dlp)
 2. **Automatically install yt-dlp if missing** — no manual `pip install` needed
 3. Ask for your TikTok username
-4. Ask which platforms to configure; current live status is YouTube/X/Instagram live-verified, TikTok source-only, and Threads/Messenger disabled or unauthenticated
+4. Ask which platforms to configure; current live status is YouTube/X/Instagram live-verified in the Python engine, TikTok has source plus draft/browser/zernio destination routes, and Threads/Messenger are disabled or unauthenticated. The Rust engine currently wires only Bluesky, X and YouTube
 5. Create configuration file at `~/.xpst/config.yaml`
 6. Create credentials directory at `~/.xpst/credentials/`
 
@@ -128,14 +128,15 @@ Set `graph_access_token` and `graph_ig_user_id` in `~/.xpst/config.yaml` under t
 
 > **Note:** Instagram max caption 2200 chars, carousels up to 10 items.
 
-#### TikTok (source-only today)
+#### TikTok (source + draft/browser destination)
 
-TikTok is currently a **source-only** path: xPST can pull videos from it for
-cross-posting elsewhere. Destination publishing awaits external TikTok
-developer review and approved app credentials.
+TikTok is a source and has draft/browser/zernio destination routes: xPST can
+pull videos from it for cross-posting elsewhere, and can publish back through
+the opt-in browser-native publisher or the inbox-draft fallback. Public Direct
+Post awaits TikTok's audit and approved app credentials.
 
 1. **Source:** log into [tiktok.com](https://tiktok.com) in your browser for HD / no-watermark downloads, or run `xpst auth tiktok`
-2. **Destination:** do not enable or present as ready until the external review is complete
+2. **Destination:** draft/browser routes work today; public Direct Post needs TikTok's audit
 
 #### Threads (currently disabled)
 

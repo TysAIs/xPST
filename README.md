@@ -10,7 +10,7 @@
   <a href="https://www.python.org"><img alt="Python" src="https://img.shields.io/badge/python-3.10%20|%203.11%20|%203.12%20|%203.13-blue"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green"></a>
   <a href="https://github.com/TysAIs/xPST/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/TysAIs/xPST/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="#"><img alt="Platforms" src="https://img.shields.io/badge/platforms-10-blue"></a>
+  <a href="#"><img alt="Supported providers" src="https://img.shields.io/badge/providers-10-blue"></a>
   <a href="#"><img alt="Platform" src="https://img.shields.io/badge/os-Linux%20|%20macOS%20|%20Windows-lightgrey"></a>
   <a href="#"><img alt="MCP Server" src="https://img.shields.io/badge/MCP-47%20tools-orange"></a>
   <a href="#"><img alt="Desktop" src="https://img.shields.io/badge/desktop-Tauri%202-blueviolet"></a>
@@ -44,11 +44,11 @@
 
 **xPST** (Cross-Posting Suite) is a local-first, open-source automation tool that takes a creator's short-form video from one source platform and republishes it to connected destinations. It tracks per-post performance across configured platforms in one place, and feeds the creator's published content into a personal knowledge base that any connected AI agent can semantically query.
 
-xPST includes integrations for **eight platforms** — YouTube, Instagram, X/Twitter, TikTok, Threads, Facebook Pages, (opt-in) Facebook Messenger, and (opt-in) Bluesky — but their current availability is not uniform. YouTube, X, and Instagram are live-verified; TikTok works as a source and a draft-mode destination (drafts finished in-app; public Direct Post pending TikTok's audit); Bluesky publishes text, image and multi-image posts over the open AT Protocol with no app review; Threads, Facebook Pages, Messenger and Bluesky are not authenticated in the current live environment. See the [capability truth table](docs/INSTALL.md#capability-truth-table) before treating an integration as ready.
+xPST includes **eight publish destinations** — YouTube, X/Twitter, Instagram, TikTok, Threads, Facebook Pages, Rumble, and (opt-in) Bluesky — plus Messenger as an opt-in messaging/auto-reply integration and local files as a source, but their current availability is not uniform. In the Python engine YouTube, X and Instagram are live-verified; TikTok works as a source and a draft-mode destination (drafts finished in-app; public Direct Post pending TikTok's audit); Bluesky publishes text, image and multi-image posts over the open AT Protocol with no app review; Threads, Facebook Pages, Messenger and Bluesky are not authenticated in the current live environment. The Rust engine wires only Bluesky, X and YouTube. See the [capability truth table](docs/INSTALL.md#capability-truth-table) before treating an integration as ready.
 
 It runs three ways:
 - **Desktop shell** — one Tauri 2 app (a native window over the local dashboard)
-- **CLI** — 52 top-level commands (86 including subcommands) covering the entire workflow
+- **CLI** — 52 top-level commands (88 including subcommands) covering the entire workflow
 - **MCP server** — 47 tools so AI agents can drive the entire product
 
 No subscriptions, no cloud servers, no vendor lock-in. Your content and credentials never leave your machine.
@@ -104,7 +104,7 @@ secret appears in the tree or in a built artifact. See
 
 ### Three Drivable Surfaces
 - **Desktop shell** — Tauri 2 wrapper around the local dashboard: one native app, built from `src-tauri/` plus the Python engine sidecar. Platform installers (`.dmg`, NSIS `.exe`/`.msi`, `.deb`/`.AppImage`) come from `.github/workflows/tauri-release.yml`
-- **CLI** — 52 Click-based commands (86 including subcommands) with `--json` output, `--dry-run` mode, and meaningful exit codes
+- **CLI** — 52 Click-based commands (88 including subcommands) with `--json` output, `--dry-run` mode, and meaningful exit codes
 - **MCP server** — 47 tools (41 `xpst_*` + 2 `messenger_*` + 4 `kb_*`) for AI agent integration
 
 #### Surface counts
@@ -191,9 +191,10 @@ exceeded → `xpst quota`) instead of just the raw error.
 Client secrets: xPST never ships platform client secrets. YouTube, X,
 Instagram and Threads use your own developer app/keys with a guided
 copy-paste setup wizard (BYO app) — sharing a secret in an open-source
-repo would let anyone burn your API quota. TikTok can be used as a source;
-destination publishing is pending external developer review and approved app
-credentials.
+repo would let anyone burn your API quota. TikTok can be used as a source. Its
+destination has three routes: official Direct Post (pending TikTok's audit), an
+opt-in browser-native publisher, and an inbox-draft fallback; the rented zernio
+aggregator route is implemented but not connected.
 
 ---
 
@@ -287,7 +288,7 @@ See `Dockerfile` and `docker-compose.yml` for details.
 
 ## CLI Reference
 
-xPST provides 52 top-level commands (86 including subcommands). Run `xpst --help` for the full list. Most commands accept `--json` for machine-readable output, and the CLI auto-enables JSON mode when stdout is piped (non-TTY).
+xPST provides 52 top-level commands (88 including subcommands). Run `xpst --help` for the full list. Most commands accept `--json` for machine-readable output, and the CLI auto-enables JSON mode when stdout is piped (non-TTY).
 
 ### Setup & Accounts
 
@@ -297,7 +298,7 @@ xPST provides 52 top-level commands (86 including subcommands). Run `xpst --help
 | `xpst onboard` | Guided first-run onboarding for configured platforms (`--dry-run` previews) |
 | `xpst doctor` | Diagnose auth health, quotas and environment; prints a prioritized fix-it checklist |
 | `xpst connect [PLATFORM]` | Streamlined account connection wizard; use `--test` to test existing |
-| `xpst auth [PLATFORM]` | Authenticate with a specific platform (youtube/x/instagram/tiktok/threads/facebook/messenger) |
+| `xpst auth [PLATFORM]` | Authenticate with a specific platform (youtube/x/instagram/tiktok/threads/facebook/messenger/bluesky) |
 | `xpst auth status` | Show authentication and quota status for all platforms, with a truthful per-platform badge derived from a live check |
 | `xpst refresh-tokens` | Refresh expiring/expired access tokens in the background (bounded retry, no prompts, no token material printed) |
 | `xpst config show` | Display current configuration as YAML (sensitive values masked) |
@@ -627,7 +628,7 @@ See [docs/TUTORIAL_MCP.md](docs/TUTORIAL_MCP.md) for a full MCP walkthrough with
 
 ## Platform Setup Guides
 
-xPST includes eight platform integrations, but the live status is not uniform. The current capability snapshot is in the [truth table](docs/INSTALL.md#capability-truth-table). Each setup guide documents the configuration path and platform-specific prerequisites:
+xPST includes eight publish destinations (YouTube, X, Instagram, TikTok, Threads, Facebook Page, Rumble, Bluesky) plus Messenger messaging and local-file sourcing, but the live status is not uniform. The current capability snapshot is in the [truth table](docs/INSTALL.md#capability-truth-table). Each setup guide documents the configuration path and platform-specific prerequisites:
 
 | Platform | Current role/status | Auth method | Guide |
 |----------|---------------------|-------------|-------|
@@ -713,7 +714,7 @@ xpst connect tiktok   # asks for the username to watch + optional browser cookie
 Enabling browser cookies (`cookies_from_browser: true`) can unlock HD,
 watermark-free downloads via `yt-dlp`.
 
-TikTok as a **destination** works today in **inbox-draft mode**: with OAuth
+In the Python engine, TikTok as a **destination** works today in **inbox-draft mode**: with OAuth
 credentials (`video.upload` scope), xPST uploads the video to your TikTok
 inbox as a draft and you finish the post in the TikTok app — no developer-app
 audit required. Set `accounts.tiktok.draft_mode: always` (or the default
@@ -727,7 +728,7 @@ and the draft-mode destination setup.
 
 ### Threads (Meta Threads API — opt-in, currently disabled)
 
-Threads is implemented as an official Meta API destination, but it is currently
+In the Python engine, Threads is implemented as an official Meta API destination, but it is currently
 **disabled and unauthenticated**. The configuration below describes the
 opt-in requirements only; it is not a claim that Threads is ready in the
 current live environment.
@@ -757,7 +758,7 @@ requirement spelled out. xPST cannot deliver a media URL to Threads either yet:
 its publish pipeline prepares a local file before an uploader runs and no
 CLI/MCP surface accepts a URL, so **Threads media publishing is not offered at
 all today** — post that content from the Threads app. Text posts need no URL,
-but xPST has no Threads text sender yet, so they are not offered either.
+and they are implemented through `ThreadsUploader.post_text`; media still requires a public URL and is refused for local files.
 
 ### Facebook Page (Facebook Login for Business — opt-in, currently unauthenticated)
 
@@ -783,8 +784,9 @@ wave declares; Reels / photo / text follow in the next wave. See
 
 Messenger is an **opt-in messaging/auto-reply** integration, not a video-posting
 target. It is currently disabled and unauthenticated. The configuration below
-is a future opt-in path, not a live-readiness claim. When enabled, xPST can
-receive Page webhooks and match incoming messages against your `reply_rules`.
+is a future opt-in path, not a live-readiness claim. In the Python engine, when
+enabled, xPST can receive Page webhooks and match incoming messages against your
+`reply_rules`; the Rust engine has no Messenger provider crate.
 
 1. Create a Meta app + a Facebook Page you manage
 2. Generate a **Page Access Token** with `pages_messaging` + `pages_manage_metadata`

@@ -165,7 +165,7 @@ reason). "Reference behaviour" is what the public documentation describes;
 
 | # | Reference behaviour | xPST target | Priority | Notes |
 |---|---|---|---|---|
-| 14 | Comment and DM automation on two destinations only | **Messaging automation on the destinations whose APIs allow it**, opt-in and disabled by default | P3 | The Messenger adapter already ships disabled by default; broadening it is a per-platform API question, not a design question. |
+| 14 | Comment and DM automation on two destinations only | **Messaging automation on the destinations whose APIs allow it**, opt-in and disabled by default | P3 | The Python engine's Messenger adapter already ships disabled by default (the Rust engine has no Messenger provider crate); broadening it is a per-platform API question, not a design question. |
 | 15 | Reply-only DM automation | **Rule-based auto-reply with an explicit rule store** | P3 | Same adapter; the rule store already exists. |
 
 ### 3.5 Generation

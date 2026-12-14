@@ -37,7 +37,7 @@ live availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-t
 │  │  Anti-Bot Pacing │ Quota Manager │ Credential Store  │   │
 │  └──────────────────────────────────────────────────────┘   │
 │                                                              │
-│  Surfaces: CLI (46 cmds) │ Desktop shell (Tauri + engine)  │
+│  Surfaces: CLI (52 cmds) │ Desktop shell (Tauri + engine)  │
 │            Dashboard (FastAPI) │ MCP Server (47 tools)      │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -47,7 +47,7 @@ live availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-t
 ### 1. Separation of Concerns
 Each component has a single responsibility:
 - **Sources**: Fetch/download videos (TikTok, Instagram Reels, YouTube, local files)
-- **Platforms**: Upload videos (YouTube, Instagram, X/Twitter; TikTok code exists but publishing is blocked pending external TikTok review — see INSTALL.md capability truth table)
+- **Platforms**: Upload videos (YouTube, Instagram, X/Twitter; TikTok has draft/browser/zernio routes, with official Direct Post pending audit; the Rust engine's TikTok provider is still a stub — see INSTALL.md capability truth table)
 - **Engine**: Orchestrate workflow via single CrossPostEngine orchestrator
 - **State**: Persist data atomically (write-then-rename, thread-safe)
 - **Config**: Pydantic settings with auto-migration (v1→v4)
@@ -106,7 +106,7 @@ class VideoSource(ABC):
 
 Responsible for uploading videos to target platforms.
 
-**Current**: YouTube, X/Twitter, Instagram as live-verified upload destinations; TikTok/Threads destination code exists but publishing is blocked (TikTok awaits external app review, Threads is unauthenticated); Messenger (messaging/auto-reply, opt-in)
+**Python engine**: YouTube, X/Twitter and Instagram are live-verified upload destinations; TikTok/Threads/Facebook/Rumble/Bluesky have adapters; Messenger (messaging/auto-reply, opt-in). **Rust engine**: only Bluesky, X and YouTube are wired; Instagram has a provider crate but no adapter.
 
 **Interface**:
 ```python
@@ -372,9 +372,10 @@ WantedBy=multi-user.target
 ## Future Roadmap
 
 ### Implemented code paths (not a live-readiness claim)
-- [x] Threads provider implementation (currently disabled/unauthenticated)
-- [x] Messenger provider implementation (opt-in auto-reply; currently disabled/unauthenticated)
-- [x] TikTok destination code path (currently source-only pending external review)
+- [x] Threads provider implementation (Python engine; currently disabled/unauthenticated)
+- [x] Messenger provider implementation (Python engine; opt-in auto-reply, currently disabled/unauthenticated)
+- [x] TikTok destination code path (Python engine: draft/browser/zernio routes; public Direct Post pending audit)
+- [ ] Rust engine: Threads/TikTok are five-line stubs and there is no Messenger crate
 - [x] Web dashboard (FastAPI)
 
 ### Phase 2

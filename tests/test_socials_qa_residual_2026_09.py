@@ -1,7 +1,7 @@
 """Regression tests for the 2026-09-28 socials-QA residual defect set (D2–D7).
 
 Every test here reproduces one defect logged against the deployed CLI at
-main@3282207 (log: missions/work/xpst-redeploy-2026-09-28.md) and pins the
+main@3282207 (the 2026-09-28 redeploy log) and pins the
 fixed behaviour. No test touches the network or a real account: destination
 readiness is local-configuration-only, exactly what the defects were about.
 

@@ -13,8 +13,8 @@ a phase lands with tests.
 
 ## 1. Why this is a rewrite and not a port
 
-The engine is 146 Python files / 69,302 lines under `src/`, plus 242 test files /
-66,420 lines. What it ships is one PyInstaller sidecar of ~95 MB inside a ~192 MB
+The engine is 176 Python files / 92,231 lines under `src/`, plus 288 test files /
+86,044 lines. What it ships is one PyInstaller sidecar of ~95 MB inside a ~192 MB
 app, and what it costs is a Python ≥ 3.10 install, a venv, 20 runtime
 dependencies plus eight optional extras (anti-ban, mcp, browser, windows,
 dashboard, knowledge, full, dev), and 2.4 s of cold boot on the reference host.
@@ -27,9 +27,9 @@ carries the architecture of the workarounds is not worth doing.
 
 | Surface | Today | Rust target |
 |---|---|---|
-| CLI | `click`, 35 top-level commands plus groups, `cli.py` 7,029 lines | `clap` derive, same command names/flags, `--help` parity list checked in a test |
+| CLI | `click`, 52 top-level commands plus groups, `cli.py` 7,029 lines | `clap` derive, same command names/flags, `--help` parity list checked in a test |
 | Dashboard API | FastAPI + uvicorn on localhost | `axum` + `tower-http`, same routes and JSON shapes |
-| MCP server | 41 tools over the Python MCP SDK | `rmcp` (official Rust MCP SDK), same tool names/schemas |
+| MCP server | 47 tools over the Python MCP SDK | `rmcp` (official Rust MCP SDK), same tool names/schemas |
 | Desktop | Tauri 2 shell spawning a Python sidecar (1,070 lines Rust) | Tauri 2 shell with the engine *in-process* or as one child binary; UI unchanged |
 | Engine | `asyncio` services + JSON state | `tokio` tasks + SQLite/JSON store, atomic writes preserved |
 
@@ -85,10 +85,10 @@ Rules that keep it "lightweight and easy" in D-4 terms:
 | `engine.py` (1,797), `services/*` (3,754) | orchestration, retry, cooldown | `xpst-core` | Carry cooldown state machine and retry-ownership verbatim |
 | `config.py` (1,650), `config_migration.py` | pydantic settings | `xpst-config` | Same YAML keys, same migrations |
 | `state_manager.py` (977), `schedule_manager.py` (1,171) | atomic JSON | `xpst-state` | Write-then-rename + lock; schedule format unchanged |
-| `platforms/*` (8,780) | 12 modules | `xpst-provider*` | YouTube, X first; Instagram Graph second; TikTok drafts, Threads, Meta messaging after |
+| `platforms/*` (13,083) | 16 modules | `xpst-provider*` | YouTube, X first; Instagram Graph second; TikTok drafts, Threads, Meta messaging after |
 | `sources/*` (2,791), `media/*` (1,988) | yt-dlp/ffmpeg wrappers | `xpst-source`, `xpst-media` | Subprocess adapters with pinned-version checks |
 | `dashboard/*` (4,690) | FastAPI | `xpst-api` | Route-for-route; UI untouched |
-| `mcp/*` (2,958) | Python MCP SDK | `xpst-mcp` | 41 tools, same schemas |
+| `mcp/*` (2,958) | Python MCP SDK | `xpst-mcp` | 47 tools, same schemas |
 | `knowledge/*` (3,890) | extraction + store | `xpst-store` | Deterministic extraction first; LLM client last |
 | `analytics*.py` (1,580+), `best_time.py` | metrics | `xpst-store` | SQLite snapshots |
 | `utils/*` (8,312) | logging, retry, cooldown store | distributed | `tracing` replaces `structlog`; `metrics` replaces prometheus client |
@@ -152,7 +152,7 @@ deliberately last.
 3. Every behavior in [DIRECTION.md](DIRECTION.md) D-7 has a Rust test naming it.
 4. Install ≤ 30 MB without media tools; cold boot ≤ 1.0 s median on the
    reference host class, recorded in `perf/boot-budget.json`.
-5. Dashboard, MCP (41 tools) and CLI surfaces answer with the same shapes as the
+5. Dashboard, MCP (47 tools) and CLI surfaces answer with the same shapes as the
    `1.2.x` engine for the committed fixtures.
 6. Public-safety tree+artifact scan is clean *with* the checked-in deny list
    active, and history scan has no unexpected categories.

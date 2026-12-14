@@ -1,7 +1,7 @@
 """Outcome-sourced analytics: what actually published, recorded vs live.
 
 The dashboard used to aggregate whatever snapshot rows happened to exist and
-render a ``0`` for a platform that had none — Alex's original "the numbers are
+render a ``0`` for a platform that had none — The original "the numbers are
 skewed" complaint. This module builds the ONE report every surface renders
 (HTTP, MCP, CLI, UI) so the numbers cannot disagree between surfaces:
 
