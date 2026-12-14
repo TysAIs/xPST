@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -208,6 +210,15 @@ def test_install_e2e_skips_every_step_that_needs_a_resolved_tag() -> None:
 # ---------------------------------------------------------------------------
 # The shell guards, executed
 # ---------------------------------------------------------------------------
+#
+# POSIX only. Both jobs are `runs-on: ubuntu-latest`, so the step bodies are only
+# ever executed by bash on Linux. On a Windows runner `bash` resolves to
+# `C:\Windows\System32\bash.exe`, the WSL launcher, which exits with "Windows
+# Subsystem for Linux has no installed distributions" -- a failure that says
+# nothing about the guard. Same convention as test_commit_identity_guard.py.
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="the CI jobs run the step bodies under bash on ubuntu-latest"
+)
 
 
 def _run_guard(script: str, tag: str, tmp_path: Path) -> tuple[int, str, str]:
@@ -250,6 +261,7 @@ def _run_guard(script: str, tag: str, tmp_path: Path) -> tuple[int, str, str]:
     return result.returncode, output.read_text(encoding="utf-8"), result.stdout
 
 
+@posix_only
 def test_publish_updater_shell_guard_refuses_the_archive_tag(tmp_path: Path) -> None:
     workflow = _workflow("publish-updater.yml")
     resolve = next(step for step in workflow["jobs"]["publish"]["steps"] if step.get("id") == "release")
@@ -261,6 +273,7 @@ def test_publish_updater_shell_guard_refuses_the_archive_tag(tmp_path: Path) -> 
     assert "python archive tag" in output.lower()
 
 
+@posix_only
 def test_publish_updater_shell_guard_still_accepts_a_release_tag(tmp_path: Path) -> None:
     """The negative control: the guard must not refuse real releases."""
     workflow = _workflow("publish-updater.yml")
@@ -272,6 +285,7 @@ def test_publish_updater_shell_guard_still_accepts_a_release_tag(tmp_path: Path)
     assert "tag=v1.3.0" in output
 
 
+@posix_only
 def test_install_e2e_shell_guard_refuses_the_archive_tag(tmp_path: Path) -> None:
     workflow = _workflow("published-artifact-install-e2e.yml")
     resolve = next(step for step in workflow["jobs"]["install-published-artifact"]["steps"] if step.get("id") == "tag")
@@ -283,6 +297,7 @@ def test_install_e2e_shell_guard_refuses_the_archive_tag(tmp_path: Path) -> None
     assert "python archive tag" in stdout.lower()
 
 
+@posix_only
 def test_install_e2e_shell_guard_still_accepts_a_release_tag(tmp_path: Path) -> None:
     workflow = _workflow("published-artifact-install-e2e.yml")
     resolve = next(step for step in workflow["jobs"]["install-published-artifact"]["steps"] if step.get("id") == "tag")
