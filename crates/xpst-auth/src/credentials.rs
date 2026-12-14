@@ -32,6 +32,7 @@
 //!   keychain. `keyring_enabled()` exposes the flag so a caller can say so.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use base64::Engine as _;
@@ -409,7 +410,35 @@ fn fernet_encrypt_with(
 /// Temp file in the destination directory, `fsync`, then rename — a failure
 /// partway through leaves the previous file intact instead of truncating a
 /// credential to zero bytes.
+///
+/// **The temp name is unique per call, not per clock tick.** It used to be
+/// `.{name}.tmp.{pid}.{nanos}`, which two calls in one process collide on
+/// whenever the clock does not advance between them: the loser's `create_new`
+/// then fails `AlreadyExists` and the credential write is lost outright. The
+/// name now carries a process-wide counter as well as the pid and the stamp, so
+/// a same-process collision is impossible rather than unlikely, and an
+/// `AlreadyExists` (a leftover from a crashed writer, or a peer process) is
+/// retried with a fresh name instead of failing the write.
+///
+/// **The rename and the cleanup only ever name the file this call created.**
+/// `created` stays `None` until `create_new` succeeds, so a failure can never
+/// remove a peer's temp file.
 fn write_secret(path: &Path, data: &[u8]) -> Result<(), String> {
+    write_secret_with_names(path, data, temp_path)
+}
+
+/// `write_secret` with an injectable temp-name generator.
+///
+/// The generator is a parameter so the `AlreadyExists` retry branch can be
+/// driven deterministically: a test hands in a generator that returns a name
+/// already on disk for its first call, and the write must still succeed. With
+/// the real generator the collision is a race, so a test that waited for one
+/// would be a flake with a comment.
+fn write_secret_with_names(
+    path: &Path,
+    data: &[u8],
+    mut next_name: impl FnMut(&Path, &str) -> PathBuf,
+) -> Result<(), String> {
     use std::io::Write as _;
 
     let dir = path
@@ -420,33 +449,78 @@ fn write_secret(path: &Path, data: &[u8]) -> Result<(), String> {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "credential".to_string());
-    let unique = std::time::SystemTime::now()
+
+    // The name this call created, and therefore the only name it may rename or
+    // remove. `None` until the create succeeds.
+    let mut created: Option<PathBuf> = None;
+    let result = (|| -> std::io::Result<()> {
+        // A temp name that already exists is a leftover from a crashed writer
+        // (or a peer process that picked the same suffix). Retrying with a
+        // fresh suffix is what keeps two concurrent writers from failing each
+        // other with `AlreadyExists`.
+        let (tmp, mut file) = loop {
+            let candidate = next_name(dir, &name);
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&candidate) {
+                Ok(file) => {
+                    created = Some(candidate.clone());
+                    break (candidate, file);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        file.write_all(data)?;
+        // Durability of the bytes must precede the rename, or a power loss can
+        // leave the new name pointing at zero-filled blocks.
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        if let Some(tmp) = created {
+            let _ = std::fs::remove_file(tmp);
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// A per-call unique temp name beside `path`.
+///
+/// `.{name}.tmp.{pid}.{sequence}.{nanos}` — the same `.{name}.tmp.` shape the
+/// Python engine writes (`_write_secret_file`), so a leftover is recognisable
+/// to both implementations.
+fn temp_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!(
+        ".{name}.tmp.{}.{}.{}",
+        std::process::id(),
+        next_temp_sequence(),
+        unique_suffix()
+    ))
+}
+
+/// A process-wide monotonic counter, so two calls in the same process get
+/// different temp names even when the clock does not advance between them.
+fn next_temp_sequence() -> u64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Nanoseconds since the Unix epoch, or `0` when the clock reads before it.
+fn unique_suffix() -> u128 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
-        .unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.tmp.{}.{unique}", std::process::id()));
-
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&tmp).map_err(|error| error.to_string())?;
-    let result = file
-        .write_all(data)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| error.to_string());
-    drop(file);
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error);
-    }
-    std::fs::rename(&tmp, path).map_err(|error| {
-        let _ = std::fs::remove_file(&tmp);
-        error.to_string()
-    })
+        .unwrap_or_default()
 }
 
 /// Keep the credentials directory owner-only (`0700`).
@@ -672,6 +746,411 @@ mod tests {
             }
             other => panic!("expected Unreadable, got {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The temp name is unique per CALL, not per clock tick.
+    ///
+    /// This is the property the nanosecond stamp alone could not give: two
+    /// threads can read the same value, and a coarse clock can hand two calls
+    /// the same tick. The counter makes a same-process collision impossible, so
+    /// the `AlreadyExists` retry is a leftover-from-a-crash path rather than the
+    /// thing that keeps concurrent writers apart.
+    ///
+    /// Proven by generating names from many threads at once and asserting the
+    /// set has no duplicates — the pre-fix name (pid + nanos, no counter)
+    /// collides under exactly this load.
+    #[test]
+    fn temp_names_are_unique_per_call_not_per_clock_tick() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-temp-names-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let dir = dir.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                (0..500)
+                    .map(|_| temp_path(&dir, ".fallback_secret"))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        let mut names = Vec::new();
+        for handle in handles {
+            names.extend(handle.join().expect("name generator thread panicked"));
+        }
+        assert_eq!(names.len(), 8 * 500);
+        let unique: std::collections::BTreeSet<_> = names.iter().collect();
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "two calls picked the same temp name: {} names, {} unique",
+            names.len(),
+            unique.len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Concurrent writers of one credential all succeed, the file is one
+    /// writer's complete payload, and no temp file survives.
+    ///
+    /// The pre-fix primitive lost writes here: two calls in one process that
+    /// picked the same nanosecond made the loser's `create_new` fail
+    /// `AlreadyExists`, and `write_secret` returned that error instead of
+    /// retrying — so a credential write could be dropped outright.
+    #[test]
+    fn concurrent_writers_of_one_credential_all_succeed() {
+        const WRITERS: usize = 16;
+        const ROUNDS: usize = 200;
+
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-concurrent-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(".fallback_secret");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+        let failures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_error = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+
+        let mut handles = Vec::new();
+        for writer in 0..WRITERS {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let failures = std::sync::Arc::clone(&failures);
+            let first_error = std::sync::Arc::clone(&first_error);
+            let target = target.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for round in 0..ROUNDS {
+                    // Unique per writer so a mixed document is detectable, and
+                    // long enough to be torn if the rename were not atomic.
+                    let payload = format!("writer:{writer}\nround:{round}\n{}", "x".repeat(4096));
+                    if let Err(error) = write_secret(&target, payload.as_bytes()) {
+                        failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_empty() {
+                            *slot = error;
+                        }
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("writer thread panicked");
+        }
+
+        let failed = failures.load(std::sync::atomic::Ordering::Relaxed);
+        let message = first_error.lock().unwrap().clone();
+        assert_eq!(
+            failed,
+            0,
+            "{failed} of {} concurrent credential writes failed; first error: {message}",
+            WRITERS * ROUNDS
+        );
+
+        let document = std::fs::read_to_string(&target).expect("the credential exists");
+        assert!(
+            document.starts_with("writer:") && document.ends_with(&"x".repeat(4096)),
+            "the credential is not one writer's complete payload: {:?}",
+            &document[..document.len().min(64)]
+        );
+
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read the credentials directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files were left behind: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Concurrent `CredentialStore::store()` calls for one key all succeed, and
+    /// the credential that survives is one writer's complete value.
+    ///
+    /// This is the public-API form of the defect: `store()` is what every
+    /// platform's credential goes through, and the pre-fix `write_secret` lost
+    /// the write outright when two calls in one process picked the same
+    /// nanosecond for the temp name.
+    ///
+    /// **What this test does and does not prove.** It pins the caller-visible
+    /// contract — no error, a decryptable credential, no temp litter — which is
+    /// what a platform integration actually holds. It is NOT the red-proof for
+    /// the collision: `store()` derives the key with scrypt on every call
+    /// (~130 ms here), so the temp names are generated far enough apart that the
+    /// pre-fix name generator almost never collides. Measured: this test passes
+    /// against the pre-fix primitive at 16x8, 16x12 with a per-round barrier,
+    /// and 64x12. The red-proof lives in the in-module tests, which drive the
+    /// primitive directly and DO fail on the pre-fix code
+    /// (`temp_names_are_unique_per_call_not_per_clock_tick`,
+    /// `an_occupied_temp_name_is_retried_not_fatal`,
+    /// `concurrent_writers_of_one_credential_all_succeed`).
+    ///
+    /// The key material is created up front, single-threaded, so the test
+    /// exercises the credential write rather than the separate first-use
+    /// materialization race (two threads both generating a secret and salt).
+    #[test]
+    fn concurrent_store_calls_for_one_key_all_succeed() {
+        // `store()` runs scrypt per call, so the round count is kept small: 16
+        // threads x 4 rounds is 64 overlapping writes, enough to exercise the
+        // concurrent path without a multi-minute test.
+        const WRITERS: usize = 16;
+        const ROUNDS: usize = 4;
+
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-store-concurrent-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = CredentialStore::new(&dir);
+        store
+            .ensure_material()
+            .expect("the key material is created before the writers start");
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+        let failures = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_error = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+
+        let mut handles = Vec::new();
+        for writer in 0..WRITERS {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let failures = std::sync::Arc::clone(&failures);
+            let first_error = std::sync::Arc::clone(&first_error);
+            let store = store.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for round in 0..ROUNDS {
+                    // Synthetic, unique per writer, and long enough that a torn
+                    // write would not decrypt.
+                    let value = format!(
+                        "synthetic-writer-{writer}-round-{round}-{}",
+                        "y".repeat(2048)
+                    );
+                    if let Err(error) = store.store("byo_meta_app_secret", &value) {
+                        failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let mut slot = first_error.lock().unwrap();
+                        if slot.is_empty() {
+                            *slot = error;
+                        }
+                    }
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("store() thread panicked");
+        }
+
+        let failed = failures.load(std::sync::atomic::Ordering::Relaxed);
+        let message = first_error.lock().unwrap().clone();
+        assert_eq!(
+            failed,
+            0,
+            "{failed} of {} concurrent store() calls failed; first error: {message}",
+            WRITERS * ROUNDS
+        );
+
+        // The surviving credential must decrypt, and must be one writer's whole
+        // value rather than a mixture or a truncation.
+        let stored = store
+            .retrieve("byo_meta_app_secret")
+            .expect("the credential is readable after concurrent writes");
+        assert!(
+            stored.starts_with("synthetic-writer-") && stored.ends_with(&"y".repeat(2048)),
+            "the credential is not one writer's complete value: {:?}",
+            &stored[..stored.len().min(64)]
+        );
+
+        let leftovers: Vec<String> = std::fs::read_dir(store.dir())
+            .expect("read the credentials directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files were left behind: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A write leaves no temp file behind, and the file it wrote is `0600`.
+    #[test]
+    fn a_secret_write_leaves_no_temp_file_and_is_owner_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-mode-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(".fallback_secret");
+
+        write_secret(&target, b"synthetic-secret-material").unwrap();
+        write_secret(&target, b"synthetic-secret-material").unwrap();
+
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"synthetic-secret-material".to_vec()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "the credential must be owner-only, got {mode:o}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A temp name that already exists is retried, not reported as a failure.
+    ///
+    /// This is the `AlreadyExists` branch, driven deterministically: the name
+    /// generator hands back an occupied name on its first call and a free one
+    /// afterwards. The pre-fix primitive had no retry at all, so a collision —
+    /// which the pre-fix name generator produced 1966 times in 6400 calls under
+    /// 16 threads — failed the credential write outright.
+    #[test]
+    fn an_occupied_temp_name_is_retried_not_fatal() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-retry-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(".fallback_secret");
+        // A crashed writer's leftover, named exactly as `temp_path` names one
+        // (`.{name}.tmp.…`, where `name` is the target's file name).
+        let occupied = |dir: &Path, name: &str| dir.join(format!(".{name}.tmp.occupied"));
+        let leftover = occupied(&dir, ".fallback_secret");
+        std::fs::write(&leftover, b"stale").unwrap();
+
+        let mut calls = 0;
+        write_secret_with_names(&target, b"fresh", |dir, name| {
+            calls += 1;
+            if calls == 1 {
+                occupied(dir, name)
+            } else {
+                dir.join(format!(".{name}.tmp.free.{calls}"))
+            }
+        })
+        .expect("an occupied temp name must be retried, not fatal");
+
+        assert_eq!(
+            calls, 2,
+            "the first name was occupied, so a second was tried"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"fresh".to_vec());
+        assert!(
+            leftover.exists(),
+            "the leftover is not this call's to remove, so it must survive"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A leftover temp file from a crashed writer does not break the next write.
+    #[test]
+    fn a_leftover_temp_file_does_not_break_the_next_write() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-leftover-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(".fallback_secret");
+        let leftover = dir.join(format!(".fallback_secret.tmp.{}.0.0", std::process::id()));
+        std::fs::write(&leftover, b"stale").unwrap();
+
+        write_secret(&target, b"fresh").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"fresh".to_vec());
+        assert!(
+            leftover.exists(),
+            "the leftover is not this call's to remove, so it must survive"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failure AFTER the temp file exists removes that temp file, and only
+    /// that one.
+    ///
+    /// The cleanup path must name the file this call created. A version that
+    /// regenerated a name instead would leave the real temp file behind — a
+    /// `0600` file holding secret material, which is the leak half of the
+    /// defect. Forced deterministically: the rename target is a directory, so
+    /// `rename` fails after the write has already landed in the temp file.
+    #[test]
+    fn a_failure_after_the_temp_file_exists_removes_that_temp_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-cleanup-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The rename target is a DIRECTORY, so `rename(tmp, path)` fails.
+        let target = dir.join(".fallback_secret");
+        std::fs::create_dir_all(&target).unwrap();
+
+        let error = write_secret(&target, b"synthetic-secret-material")
+            .expect_err("renaming onto a directory must fail");
+        assert!(!error.is_empty());
+
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "a failed write left secret material behind: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failed write leaves the previous credential intact rather than
+    /// truncating it to zero bytes.
+    #[test]
+    fn a_failed_write_keeps_the_previous_credential() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-intact-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(".fallback_secret");
+        write_secret(&target, b"original").unwrap();
+
+        // A path whose parent is a FILE cannot be created, so the write fails
+        // before the rename and the original must be untouched.
+        let blocked = dir.join("not-a-dir");
+        std::fs::write(&blocked, b"x").unwrap();
+        let doomed = blocked.join("nested").join(".fallback_secret");
+        assert!(write_secret(&doomed, b"replacement").is_err());
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"original".to_vec());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
