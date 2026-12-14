@@ -1303,7 +1303,7 @@ def test_json_payload_reports_the_denylist_sizes(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     _commit_with_body(repo, "feat: thing\n\nclean body\n")
 
-    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", sha=DENY_SHA, *["--json"])
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", "--json", sha=DENY_SHA)
 
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
