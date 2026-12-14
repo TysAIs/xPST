@@ -1439,3 +1439,111 @@ fn xpst_delete_dry_run_needs_no_switch_and_contacts_nothing() {
     assert_eq!(payload["network_calls"], json!(false), "{payload}");
     assert_eq!(payload["destinations"][0]["platform"], json!("bluesky"));
 }
+
+/// `C-16`: `xpst_post`'s LIVE half is guarded.
+///
+/// The tool used to be exempt from the live-publish guard on the theory that a
+/// human had already said "publish this now" — but this is precisely the surface
+/// with NO human in the loop, so an agent that decided to "test the pipeline"
+/// posted to the operator's real accounts. A live call now needs
+/// `XPST_ALLOW_LIVE_PUBLISH=1`; `dry_run: true` is still free.
+///
+/// The refusal is a REPORTED error (not a payload) so an agent that only checks
+/// `isError` cannot mistake a refused post for a success.
+#[test]
+fn post_live_half_is_refused_without_the_switch() {
+    let dir = profile("post_guard");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: true\n\
+         \x20   auth_mode: cookies\n    cookies_file: PROFILE/credentials/x_cookies.json\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+
+    // The switch is process-wide, so take the same lock the other env helpers
+    // take and make sure it is unset for this call.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_ALLOW_LIVE_PUBLISH").ok();
+    std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH");
+
+    let error = registry()
+        .dispatch(
+            &ctx(&dir),
+            "xpst_post",
+            &json!({"text": "hello world", "platforms": ["x"]}),
+        )
+        .expect_err("a live post must be refused without the switch");
+    let rendered = error.to_string();
+    assert!(
+        rendered.contains("LIVE_PUBLISH_DISABLED"),
+        "the refusal names its code: {rendered}"
+    );
+    assert!(
+        rendered.contains("XPST_ALLOW_LIVE_PUBLISH=1"),
+        "the refusal names the switch: {rendered}"
+    );
+    assert!(
+        rendered.contains("--dry-run"),
+        "the refusal names the dry run: {rendered}"
+    );
+
+    // Nothing was written: no state, no queue, no limits ledger.
+    for absent in ["state.json", "schedule.json", "rate_limits.json"] {
+        assert!(
+            !dir.join(absent).exists(),
+            "a refused live post wrote {absent} into the profile"
+        );
+    }
+
+    match previous {
+        Some(value) => std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", value),
+        None => std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH"),
+    }
+}
+
+/// The dry-run half of `xpst_post` needs no switch, because it writes nothing.
+#[test]
+fn post_dry_run_half_needs_no_switch() {
+    let dir = profile("post_guard_dry");
+    std::fs::write(
+        dir.join("config.yaml"),
+        "version: 4\n\
+         accounts:\n  youtube:\n    enabled: false\n  x:\n    enabled: true\n\
+         \x20   auth_mode: cookies\n    cookies_file: PROFILE/credentials/x_cookies.json\n\
+         \x20 instagram:\n    enabled: false\n  tiktok:\n    enabled: false\n"
+            .replace("PROFILE", &dir.display().to_string()),
+    )
+    .expect("seed config");
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_ALLOW_LIVE_PUBLISH").ok();
+    std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH");
+
+    let payload = registry()
+        .dispatch(
+            &ctx(&dir),
+            "xpst_post",
+            &json!({"dry_run": true, "text": "hello world"}),
+        )
+        .expect("a dry run is always allowed");
+    assert_eq!(payload["dry_run"], json!(true));
+    assert!(
+        payload.get("error").is_none()
+            || payload["error"]["code"] != json!("LIVE_PUBLISH_DISABLED"),
+        "the guard must not fire on a dry run: {payload}"
+    );
+
+    match previous {
+        Some(value) => std::env::set_var("XPST_ALLOW_LIVE_PUBLISH", value),
+        None => std::env::remove_var("XPST_ALLOW_LIVE_PUBLISH"),
+    }
+}

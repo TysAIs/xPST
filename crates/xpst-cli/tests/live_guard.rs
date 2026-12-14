@@ -423,6 +423,17 @@ fn a_delete_without_the_switch_refuses() {
     let (code, stdout) = run(&profile, &["delete", "tiktok:111", "--json"], &[]);
     assert_eq!(code, 1, "a delete with no switch must refuse: {stdout}");
     assert!(stdout.contains("LIVE_PUBLISH_DISABLED"), "{stdout}");
+    // `C-16`: the sentence names the DELETE, not the publish. An operator who
+    // typed `xpst delete` and read "live publishing is disabled" would have to
+    // work out whether the guard understood the command.
+    assert!(
+        stdout.contains("live deleting is disabled"),
+        "the refusal names the delete: {stdout}"
+    );
+    assert!(
+        stdout.contains("nothing was deleted"),
+        "the refusal says nothing was deleted: {stdout}"
+    );
     assert_eq!(
         tree(&profile),
         before,

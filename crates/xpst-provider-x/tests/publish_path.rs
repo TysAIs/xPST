@@ -248,8 +248,13 @@ fn text_post_is_signed_and_sent_verbatim() {
 
     let authorization = sent.header_value("Authorization").expect("signed");
     assert!(authorization.starts_with("OAuth "));
-    assert!(authorization.contains("\"oauth_signature_method\"=\"HMAC-SHA1\""));
-    assert!(authorization.contains("\"oauth_signature\"=\""));
+    // RFC 5849 §3.5.1: the parameter name is NOT quoted (`C-01`).
+    assert!(authorization.contains("oauth_signature_method=\"HMAC-SHA1\""));
+    assert!(authorization.contains("oauth_signature=\""));
+    assert!(
+        !authorization.contains("\"oauth_signature_method\""),
+        "a quoted parameter name is the C-01 defect: {authorization}"
+    );
 }
 
 #[test]

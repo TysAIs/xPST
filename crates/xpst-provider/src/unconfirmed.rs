@@ -23,11 +23,14 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// The platform a request was sent to.
 ///
 /// Stated as data so log lines, dashboards and reconciliation tooling agree on
 /// one spelling instead of one per provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Platform {
     /// Bluesky, over the AT Protocol.
     Bluesky,
@@ -43,6 +46,8 @@ pub enum Platform {
     TikTok,
     /// YouTube.
     YouTube,
+    /// LinkedIn, over the versioned Posts API.
+    LinkedIn,
 }
 
 impl Platform {
@@ -56,6 +61,7 @@ impl Platform {
             Self::X => "x",
             Self::TikTok => "tiktok",
             Self::YouTube => "youtube",
+            Self::LinkedIn => "linkedin",
         }
     }
 
@@ -69,6 +75,7 @@ impl Platform {
             Self::X => "X",
             Self::TikTok => "TikTok",
             Self::YouTube => "YouTube",
+            Self::LinkedIn => "LinkedIn",
         }
     }
 }
@@ -82,13 +89,22 @@ impl fmt::Display for Platform {
 /// The platform call whose outcome is unknown.
 ///
 /// Named after the operations themselves, because that is what a reconciliation
-/// query has to be written against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// query has to be written against. Every platform that can lose an answer has
+/// a variant here: a provider that cannot name its operation cannot honestly
+/// report [`Unconfirmed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
     /// `com.atproto.repo.createRecord`.
     CreateRecord,
     /// `POST /<ig-user-id>/media_publish`.
     PublishContainer,
+    /// `POST /2/tweets`.
+    CreatePost,
+    /// `videos.insert` — the resumable upload session that may have completed.
+    UploadVideo,
+    /// `POST /rest/posts` — LinkedIn's versioned Posts API.
+    CreateLinkedInPost,
 }
 
 impl Operation {
@@ -97,6 +113,9 @@ impl Operation {
         match self {
             Self::CreateRecord => "create_record",
             Self::PublishContainer => "publish_container",
+            Self::CreatePost => "create_post",
+            Self::UploadVideo => "upload_video",
+            Self::CreateLinkedInPost => "create_linkedin_post",
         }
     }
 
@@ -105,6 +124,9 @@ impl Operation {
         match self {
             Self::CreateRecord => "createRecord",
             Self::PublishContainer => "media_publish",
+            Self::CreatePost => "POST /2/tweets",
+            Self::UploadVideo => "videos.insert",
+            Self::CreateLinkedInPost => "POST /rest/posts",
         }
     }
 }
@@ -116,16 +138,36 @@ impl fmt::Display for Operation {
 }
 
 /// What kind of id a [`Candidate`] is, and therefore how to look it up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CandidateKind {
     /// An AT-URI (`at://<did>/<collection>/<rkey>`).
     AtUri,
     /// A Meta media container id.
     ContainerId,
+    /// An X post id.
+    PostId,
+    /// A YouTube video id.
+    VideoId,
+    /// A LinkedIn post URN (`urn:li:share:…` / `urn:li:ugcPost:…`).
+    PostUrn,
+}
+
+impl CandidateKind {
+    /// The stable machine spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtUri => "at_uri",
+            Self::ContainerId => "container_id",
+            Self::PostId => "post_id",
+            Self::VideoId => "video_id",
+            Self::PostUrn => "post_urn",
+        }
+    }
 }
 
 /// An id that may now exist on the platform.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Candidate {
     /// The id itself.
     pub id: String,
@@ -149,13 +191,38 @@ impl Candidate {
             kind: CandidateKind::ContainerId,
         }
     }
+
+    /// An X post id.
+    pub fn post(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: CandidateKind::PostId,
+        }
+    }
+
+    /// A YouTube video id.
+    pub fn video(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: CandidateKind::VideoId,
+        }
+    }
+
+    /// A LinkedIn post URN.
+    pub fn urn(urn: impl Into<String>) -> Self {
+        Self {
+            id: urn.into(),
+            kind: CandidateKind::PostUrn,
+        }
+    }
 }
 
 /// How to find out whether the request landed.
 ///
 /// A URL or an operation name, not a sentence asking the caller to invent a
 /// check: reconciliation is the one step that must not be guesswork.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Reconciliation {
     /// Read the record at this AT-URI. Present means the write landed.
     ReadRecord {
@@ -169,6 +236,34 @@ pub enum Reconciliation {
         /// The concrete `GET` to make.
         url: String,
     },
+    /// Read this post back by id. Present means the write landed.
+    ReadPost {
+        /// The post id.
+        post_id: String,
+        /// The concrete `GET` to make.
+        url: String,
+    },
+    /// Read this video resource back by id.
+    ReadVideo {
+        /// The video id.
+        video_id: String,
+        /// The concrete `GET` to make.
+        url: String,
+    },
+    /// The platform offers no readback this client may use, so a human has to
+    /// look.
+    ///
+    /// LinkedIn's personal-profile readback is the case this exists for:
+    /// `r_member_social` is closed, so a lost `POST /rest/posts` answer cannot
+    /// be resolved by the client at all. Naming the URL a person should open is
+    /// the honest answer — better than `Unknown` with no next step, and far
+    /// better than a blind retry that double-posts.
+    ManualVerification {
+        /// The page a person opens to check.
+        url: String,
+        /// Why the client cannot check it itself.
+        reason: String,
+    },
 }
 
 impl Reconciliation {
@@ -179,7 +274,17 @@ impl Reconciliation {
                 format!("a `com.atproto.repo.getRecord` for {uri}")
             }
             Self::ReadContainerStatus { url, .. } => format!("a `GET {url}`"),
+            Self::ReadPost { url, .. } => format!("a `GET {url}`"),
+            Self::ReadVideo { url, .. } => format!("a `GET {url}`"),
+            Self::ManualVerification { url, reason } => {
+                format!("a manual check at {url} ({reason})")
+            }
         }
+    }
+
+    /// Whether a person has to resolve this one.
+    pub fn is_manual(&self) -> bool {
+        matches!(self, Self::ManualVerification { .. })
     }
 }
 
@@ -188,7 +293,7 @@ impl Reconciliation {
 /// Construct one only when the request was written and the answer was not
 /// received — not for a request that was never sent, and not for one the
 /// platform explicitly refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unconfirmed {
     /// Which platform.
     pub platform: Platform,
@@ -205,6 +310,16 @@ pub struct Unconfirmed {
 
 impl Unconfirmed {
     /// Build one. The caller is asserting the request may have landed.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `candidates` is empty. The invariant is documented on the
+    /// type and it is load-bearing: an `Unconfirmed` with no candidate id tells
+    /// a caller to reconcile against nothing, which is indistinguishable from
+    /// "retry blindly" — the exact defect this type exists to prevent. A
+    /// provider that cannot name a candidate must report a failure instead.
+    /// [`try_new`](Self::try_new) is the non-panicking form for a provider that
+    /// wants to handle it.
     pub fn new(
         platform: Platform,
         operation: Operation,
@@ -212,13 +327,31 @@ impl Unconfirmed {
         reconciliation: Reconciliation,
         detail: impl Into<String>,
     ) -> Self {
-        Self {
+        Self::try_new(platform, operation, candidates, reconciliation, detail)
+            .expect("an Unconfirmed must name at least one candidate id")
+    }
+
+    /// Build one, or `None` when no candidate id was named.
+    ///
+    /// The non-panicking form of [`new`](Self::new): a provider that discovers
+    /// it has no id to reconcile against gets `None` and reports a failure.
+    pub fn try_new(
+        platform: Platform,
+        operation: Operation,
+        candidates: Vec<Candidate>,
+        reconciliation: Reconciliation,
+        detail: impl Into<String>,
+    ) -> Option<Self> {
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(Self {
             platform,
             operation,
             candidates,
             reconciliation,
             detail: detail.into(),
-        }
+        })
     }
 
     /// The ids a reconciliation query would look for.
@@ -242,8 +375,13 @@ impl Unconfirmed {
     pub fn container_id(&self) -> Option<&str> {
         match &self.reconciliation {
             Reconciliation::ReadContainerStatus { container_id, .. } => Some(container_id),
-            Reconciliation::ReadRecord { .. } => None,
+            _ => None,
         }
+    }
+
+    /// Whether a person has to resolve this one.
+    pub fn needs_manual_verification(&self) -> bool {
+        self.reconciliation.is_manual()
     }
 
     /// The single sentence a surface should show instead of "failed".
@@ -324,7 +462,128 @@ mod tests {
     fn platform_and_operation_spellings_are_stable() {
         assert_eq!(Platform::Bluesky.as_str(), "bluesky");
         assert_eq!(Platform::Instagram.as_str(), "instagram");
+        assert_eq!(Platform::LinkedIn.as_str(), "linkedin");
         assert_eq!(Operation::CreateRecord.as_str(), "create_record");
         assert_eq!(Operation::PublishContainer.as_str(), "publish_container");
+        assert_eq!(Operation::CreatePost.as_str(), "create_post");
+        assert_eq!(Operation::UploadVideo.as_str(), "upload_video");
+        assert_eq!(
+            Operation::CreateLinkedInPost.as_str(),
+            "create_linkedin_post"
+        );
+        assert_eq!(CandidateKind::PostId.as_str(), "post_id");
+        assert_eq!(CandidateKind::VideoId.as_str(), "video_id");
+        assert_eq!(CandidateKind::PostUrn.as_str(), "post_urn");
+    }
+
+    /// `L-03`: the documented non-empty `candidates` invariant is enforced, not
+    /// merely written down. An `Unconfirmed` with no id to look for is
+    /// indistinguishable from "retry blindly".
+    #[test]
+    #[should_panic(expected = "at least one candidate id")]
+    fn an_unconfirmed_with_no_candidate_panics() {
+        let _ = Unconfirmed::new(
+            Platform::X,
+            Operation::CreatePost,
+            Vec::new(),
+            Reconciliation::ReadPost {
+                post_id: "1".to_owned(),
+                url: "https://api.x.com/2/tweets/1".to_owned(),
+            },
+            "the answer was lost",
+        );
+    }
+
+    #[test]
+    fn the_non_panicking_constructor_refuses_an_empty_candidate_set() {
+        assert!(Unconfirmed::try_new(
+            Platform::X,
+            Operation::CreatePost,
+            Vec::new(),
+            Reconciliation::ReadPost {
+                post_id: "1".to_owned(),
+                url: "https://api.x.com/2/tweets/1".to_owned(),
+            },
+            "the answer was lost",
+        )
+        .is_none());
+
+        let built = Unconfirmed::try_new(
+            Platform::X,
+            Operation::CreatePost,
+            vec![Candidate::post("1")],
+            Reconciliation::ReadPost {
+                post_id: "1".to_owned(),
+                url: "https://api.x.com/2/tweets/1".to_owned(),
+            },
+            "the answer was lost",
+        )
+        .expect("one candidate is enough");
+        assert_eq!(built.primary_candidate(), Some("1"));
+    }
+
+    /// The LinkedIn seam: a platform with no client-side readback names the page
+    /// a person should open, and says why.
+    #[test]
+    fn manual_verification_round_trips_and_says_why() {
+        let reconciliation = Reconciliation::ManualVerification {
+            url: "https://www.linkedin.com/in/me/recent-activity/all/".to_owned(),
+            reason: "r_member_social is closed, so a personal-profile post cannot be read back"
+                .to_owned(),
+        };
+        assert!(reconciliation.is_manual());
+        let described = reconciliation.describe();
+        assert!(described.contains("manual check"), "{described}");
+        assert!(
+            described.contains("https://www.linkedin.com/in/me/recent-activity/all/"),
+            "{described}"
+        );
+        assert!(described.contains("r_member_social"), "{described}");
+
+        let unconfirmed = Unconfirmed::new(
+            Platform::LinkedIn,
+            Operation::CreateLinkedInPost,
+            vec![Candidate::urn("urn:li:share:7000000000000000000")],
+            reconciliation,
+            "the answer was lost",
+        );
+        assert!(unconfirmed.needs_manual_verification());
+        assert_eq!(unconfirmed.container_id(), None);
+        let message = unconfirmed.user_message();
+        assert!(message.contains("LinkedIn"), "{message}");
+        assert!(message.contains("POST /rest/posts"), "{message}");
+        assert!(message.contains("manual check"), "{message}");
+        assert!(
+            !message.contains("could not be sent"),
+            "an unconfirmed publish may have arrived: {message}"
+        );
+    }
+
+    #[test]
+    fn a_post_and_a_video_reconciliation_describe_their_own_request() {
+        let post = Reconciliation::ReadPost {
+            post_id: "1800000000000000001".to_owned(),
+            url: "https://api.x.com/2/tweets/1800000000000000001".to_owned(),
+        };
+        assert_eq!(
+            post.describe(),
+            "a `GET https://api.x.com/2/tweets/1800000000000000001`"
+        );
+        assert!(!post.is_manual());
+
+        let video = Reconciliation::ReadVideo {
+            video_id: "dQw4w9WgXcQ".to_owned(),
+            url: "https://www.googleapis.com/youtube/v3/videos?id=dQw4w9WgXcQ&part=id".to_owned(),
+        };
+        assert!(video.describe().contains("dQw4w9WgXcQ"));
+        assert_eq!(Candidate::video("dQw4w9WgXcQ").kind, CandidateKind::VideoId);
+        assert_eq!(
+            Candidate::post("1800000000000000001").kind,
+            CandidateKind::PostId
+        );
+        assert_eq!(
+            Candidate::urn("urn:li:share:1").kind,
+            CandidateKind::PostUrn
+        );
     }
 }

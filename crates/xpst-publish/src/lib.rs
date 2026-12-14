@@ -59,7 +59,8 @@ pub use defer::{defer_manual_post, paused_verdict, DeferContext, WindowVerdict};
 pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
 pub use gate::{DualLedgerGate, RecordedHit};
 pub use guard::{
-    live_guard, live_guard_for, live_guard_with, pause_reason, LiveGuard, ALLOW_LIVE_PUBLISH_ENV,
+    live_delete_guard, live_delete_guard_for, live_delete_guard_with, live_guard, live_guard_for,
+    live_guard_with, pause_reason, LiveGuard, LiveOperation, ALLOW_LIVE_PUBLISH_ENV,
     LIVE_PUBLISH_DISABLED, POSTING_PAUSED,
 };
 pub use live::{publish_live, LiveContext, LiveOutcome, PUBLISHABLE};

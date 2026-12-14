@@ -14,8 +14,15 @@ default = []
 # it. Off by default: a crate that only classifies an answer must not link an
 # HTTP stack, which is what the provider crates' module docs promise.
 live-http = ["dep:reqwest"]
+# `xpst_provider::testing::FakePublisher`, for a crate that wants the scripted
+# publisher in its own tests. Off by default so a shipping binary cannot link a
+# fake by accident.
+test-support = []
 
 [dependencies]
+# The canonical `DestinationPublisher` trait is `#[async_trait]`, exactly as the
+# pipeline's is, so an adapter can implement either without a second shape.
+async-trait = "0.1"
 # RFC 9110 date parsing for Retry-After (MIT OR Apache-2.0). Pure, no network,
 # so it is not behind the feature.
 httpdate = "1"
@@ -35,11 +42,19 @@ reqwest = { version = "0.13", default-features = false, features = [
 base64 = "0.22"
 hmac = "0.12"
 sha1 = "0.10"
+# The `oauth_nonce` is 128 bits from the OS CSPRNG (`H-07`). `getrandom` is the
+# same crate `xpst-auth` and `xpst-cli` already use for their tokens, so this
+# adds no new dependency tree.
+getrandom = "0.4"
+# The contract's vocabulary is serialised into the durable job record, so the
+# types derive `Serialize`/`Deserialize`.
+serde = { workspace = true }
 
 [dev-dependencies]
 # The signer's vectors are JSON, captured from Python's own `hmac`/`hashlib`.
 serde_json = "1"
+# `FakePublisher`'s tests are `#[tokio::test]` because the trait is async.
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true
-

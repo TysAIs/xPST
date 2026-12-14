@@ -22,12 +22,14 @@ pub const NO_BODY_RESPONSES: &[EndpointShape] = &[
         endpoint: "videos.insert?uploadType=resumable (initiate)",
         success_statuses: &[200],
         body: BodyShape::Empty,
+        required_headers: &[],
     },
     EndpointShape {
         provider: "youtube",
         endpoint: "upload session PUT (resume)",
         success_statuses: &[308],
         body: BodyShape::Empty,
+        required_headers: &[],
     },
     // The finalise: `PUT {session}` with `Content-Range: bytes */{total}` and an
     // empty body ends the session and answers `200`/`201` with the video
@@ -38,5 +40,6 @@ pub const NO_BODY_RESPONSES: &[EndpointShape] = &[
         endpoint: "upload session PUT (finalise)",
         success_statuses: &[200, 201],
         body: BodyShape::JsonObject,
+        required_headers: &[],
     },
 ];

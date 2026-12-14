@@ -22,10 +22,17 @@ use std::fmt;
 use crate::content::ContentContractError;
 
 /// Product classification thresholds (explicit by design — a routing decision,
-/// not a hidden heuristic). ≤ 60 s and square-or-taller is short-form; ≥ 180 s
+/// not a hidden heuristic). ≤ 180 s and square-or-taller is short-form; ≥ 180 s
 /// or wider-than-tall is long-form; anything between is ambiguous and must be
 /// asked about, never guessed.
-pub const SHORTS_CLASSIFICATION_MAX_SECONDS: u32 = 60;
+///
+/// **180 s, not 60 s (`M-04`).** YouTube raised the Shorts ceiling to three
+/// minutes; a 61–180 s vertical video is a Short on the platform and was being
+/// refused locally as "over 1:00", which is a refusal for something the
+/// destination accepts. The two constants now meet at 180 s, so a video of
+/// exactly 180 s is unambiguously short-form rather than falling into the
+/// ambiguous band.
+pub const SHORTS_CLASSIFICATION_MAX_SECONDS: u32 = 180;
 pub const LONG_FORM_CLASSIFICATION_MIN_SECONDS: u32 = 180;
 
 /// The publishing format a video is routed as.
@@ -347,7 +354,9 @@ pub static VIDEO_ENVELOPES: [VideoEnvelope; 7] = [
         display_name: "YouTube",
         // YouTube's upload ceiling is 12 hours or 256 GB, whichever comes first.
         max_duration_seconds: Some(43_200),
-        shorts_max_duration_seconds: Some(60),
+        // YouTube raised the Shorts ceiling to three minutes (`M-04`); a 61-180 s
+        // vertical video is a Short on the platform.
+        shorts_max_duration_seconds: Some(180),
         max_bytes: Some(256 * 1024 * 1024 * 1024),
         containers: &[".mp4", ".mov"],
         video_codec: "h264",
@@ -559,6 +568,26 @@ pub fn envelope_violation(
     }
     let cap = envelope.duration_cap(mode);
     if let (Some(duration), Some(cap)) = (media.duration_s, cap) {
+        // `M-04`: `NaN > cap` is false, so a `NaN` duration sailed through every
+        // duration check — and a `NaN` is exactly what a broken probe or a
+        // division by a zero frame rate produces. A non-finite or non-positive
+        // duration is a measured-and-impossible value, so it is refused rather
+        // than treated as "fits".
+        if !duration.is_finite() || duration <= 0.0 {
+            return Some(EnvelopeViolation {
+                code: VIDEO_ENVELOPE_DURATION_CODE,
+                message: format!(
+                    "the measured duration ({duration}) is not a positive finite number of \
+                     seconds, so {} cannot be checked against its {} limit. Refused rather than \
+                     guessed. {}",
+                    envelope.display_name,
+                    format_seconds(Some(f64::from(cap))),
+                    envelope.describe()
+                ),
+                severity: Severity::Error,
+                platform: envelope.platform,
+            });
+        }
         if duration > f64::from(cap) {
             let label = if mode == Some(VideoMode::Shorts) {
                 "Short-form"
@@ -639,13 +668,18 @@ pub fn envelope_violation(
 ///
 /// The thresholds are the product decision stated above. `None` means "cannot
 /// tell" — the caller must ask, never guess.
+///
+/// A non-finite or non-positive duration is also `None` (`M-04`): `NaN <= 180`
+/// is false and `NaN >= 180` is false, so a `NaN` fell through to `None` by
+/// accident, and a `0.0` was classified as a Short. Both are "the probe did not
+/// give us a duration", which is exactly what `None` means.
 #[must_use]
 pub fn classify_video_mode(
     duration_s: Option<f64>,
     width: Option<u32>,
     height: Option<u32>,
 ) -> Option<VideoMode> {
-    let duration = duration_s?;
+    let duration = duration_s.filter(|duration| duration.is_finite() && *duration > 0.0)?;
     // Python: `vertical = None if not width or not height else height >= width`
     // — a zero dimension counts as unmeasured, not as landscape.
     let vertical = match (width, height) {
@@ -659,4 +693,133 @@ pub fn classify_video_mode(
         return Some(VideoMode::Long);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A vertical 1080x1920 video, the shape a Short is.
+    fn vertical(seconds: f64) -> MediaMeasurements {
+        MediaMeasurements {
+            duration_s: Some(seconds),
+            width: Some(1080),
+            height: Some(1920),
+            size_bytes: Some(10 * 1024 * 1024),
+        }
+    }
+
+    /// `M-04`: YouTube's Shorts ceiling is 180 s, not 60 s. A 61-180 s vertical
+    /// video is a Short on the platform and must be accepted in `--shorts` mode.
+    #[test]
+    fn a_vertical_video_up_to_180_seconds_is_accepted_as_a_short() {
+        for seconds in [61.0, 90.0, 120.0, 179.9, 180.0] {
+            let violation =
+                video_envelope_violation("youtube", &vertical(seconds), Some(VideoMode::Shorts));
+            assert!(
+                violation.is_none(),
+                "{seconds}s vertical must be accepted as a YouTube Short, got {violation:?}"
+            );
+        }
+    }
+
+    /// The other side of the same boundary: 181 s is over the ceiling.
+    #[test]
+    fn a_vertical_video_over_180_seconds_is_refused_as_a_short() {
+        let violation =
+            video_envelope_violation("youtube", &vertical(181.0), Some(VideoMode::Shorts))
+                .expect("181 s is over the Shorts ceiling");
+        assert_eq!(violation.code, VIDEO_ENVELOPE_DURATION_CODE);
+        assert_eq!(violation.severity, Severity::Error);
+        assert!(
+            violation.message.contains("180 s (3 min)"),
+            "the refusal must name the 180 s (3 min) ceiling: {}",
+            violation.message
+        );
+        assert!(
+            violation.message.contains("Refused rather than truncated"),
+            "{}",
+            violation.message
+        );
+    }
+
+    /// `M-04`: a `NaN` or non-positive duration is refused, not silently
+    /// accepted. `NaN > cap` is false, so the old check let it through.
+    #[test]
+    fn a_nan_or_non_positive_duration_is_refused() {
+        for seconds in [f64::NAN, 0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY] {
+            let violation =
+                video_envelope_violation("youtube", &vertical(seconds), Some(VideoMode::Shorts))
+                    .unwrap_or_else(|| panic!("{seconds} must be refused, not accepted"));
+            assert_eq!(violation.code, VIDEO_ENVELOPE_DURATION_CODE);
+            assert!(
+                violation.message.contains("not a positive finite number"),
+                "{}",
+                violation.message
+            );
+        }
+    }
+
+    /// The classifier agrees with the envelope: 180 s is short-form, 181 s is
+    /// long-form, and an impossible duration is "cannot tell".
+    #[test]
+    fn the_classifier_uses_the_180_second_boundary() {
+        assert_eq!(
+            classify_video_mode(Some(120.0), Some(1080), Some(1920)),
+            Some(VideoMode::Shorts)
+        );
+        assert_eq!(
+            classify_video_mode(Some(180.0), Some(1080), Some(1920)),
+            Some(VideoMode::Shorts),
+            "180 s is the ceiling, so it is still a Short"
+        );
+        assert_eq!(
+            classify_video_mode(Some(181.0), Some(1080), Some(1920)),
+            Some(VideoMode::Long)
+        );
+        // A landscape video is long-form at any duration.
+        assert_eq!(
+            classify_video_mode(Some(30.0), Some(1920), Some(1080)),
+            Some(VideoMode::Long)
+        );
+        // An impossible duration is "cannot tell", never a guess.
+        for seconds in [f64::NAN, 0.0, -5.0, f64::INFINITY] {
+            assert_eq!(
+                classify_video_mode(Some(seconds), Some(1080), Some(1920)),
+                None,
+                "{seconds} must classify as unknown"
+            );
+        }
+        // An unmeasured duration is still unknown.
+        assert_eq!(classify_video_mode(None, Some(1080), Some(1920)), None);
+    }
+
+    /// The two constants meet at 180 s, so no duration is both short and
+    /// ambiguous.
+    #[test]
+    fn the_classification_constants_meet_at_180_seconds() {
+        assert_eq!(SHORTS_CLASSIFICATION_MAX_SECONDS, 180);
+        assert_eq!(LONG_FORM_CLASSIFICATION_MIN_SECONDS, 180);
+        assert_eq!(
+            video_duration_limit("youtube", Some(VideoMode::Shorts)),
+            Some(180)
+        );
+        assert_eq!(
+            video_duration_limit("youtube", Some(VideoMode::Long)),
+            Some(43_200)
+        );
+    }
+
+    /// The envelope's own description names the new ceiling, so a refusal
+    /// message cannot read as if YouTube's Shorts limit were one minute.
+    #[test]
+    fn the_youtube_envelope_describes_a_three_minute_short_ceiling() {
+        let envelope = video_envelope("youtube").expect("a YouTube envelope");
+        assert_eq!(envelope.shorts_max_duration_seconds, Some(180));
+        let described = envelope.describe();
+        assert!(
+            described.contains("short-form mode 180 s"),
+            "the envelope must describe the 180 s Shorts ceiling: {described}"
+        );
+    }
 }

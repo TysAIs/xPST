@@ -3972,12 +3972,16 @@ dependencies = [
 name = "xpst-provider"
 version = "1.3.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
+ "getrandom 0.4.3",
  "hmac",
  "httpdate",
  "reqwest",
+ "serde",
  "serde_json",
  "sha1",
+ "tokio",
 ]
 
 [[package]]

@@ -15,7 +15,7 @@
 //!   and refreshed by `yup-oauth2` (the approved crate), with `invalid_grant`
 //!   surfaced as "needs re-authentication" rather than as a retry loop.
 //! * [`capability`] — the documented limits (256 GB, 12 h, 100 uploads a day per
-//!   project, Shorts ≤ 60 s and width/height ≤ 1.0) built from the registry the
+//!   project, Shorts ≤ 180 s and width/height ≤ 1.0) built from the registry the
 //!   planner also reads, so the two cannot disagree.
 //! * [`http`] — the live [`transport::Transport`]: `reqwest` with rustls,
 //!   verified TLS, no proxy, no redirects and no client-side retries, mapping

@@ -14,7 +14,7 @@
 //! independent of the 10 000-unit pool every other endpoint shares
 //! (<https://developers.google.com/youtube/v3/determine_quota_cost>).
 //!
-//! Sources: YouTube upload limits (12 hours / 256 GB), Shorts (≤ 60 s, square
+//! Sources: YouTube upload limits (12 hours / 256 GB), Shorts (≤ 180 s, square
 //! or taller than wide), and the `videos.insert` quota bucket above.
 
 use xpst_core::envelope::{video_envelope, VideoEnvelope, VideoMode};
@@ -74,7 +74,7 @@ pub struct Capability {
     pub max_bytes: u64,
     /// Absolute duration ceiling from the registry (12 h).
     pub max_duration_seconds: u32,
-    /// Short-form ceiling from the registry (60 s).
+    /// Short-form ceiling from the registry (180 s).
     pub shorts_max_duration_seconds: u32,
     /// Short-form aspect ceiling from the registry (width/height ≤ 1.0).
     pub shorts_max_aspect_ratio: f64,

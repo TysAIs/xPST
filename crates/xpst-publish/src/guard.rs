@@ -51,12 +51,29 @@
 //! The pause is asked through [`crate::window::posting_pause_reason`], the same
 //! function the deferral and the dry run use, so the three cannot disagree about
 //! whether this deployment is paused.
+//!
+//! ## The guard covers every live mutation, deletes included (`C-16`)
+//!
+//! The rule is about the **effect**, not the command: a live publish or a live
+//! delete needs the switch, whichever surface asked. `post` / `xpst_post` used
+//! to be exempt on the theory that a human typing the command had already said
+//! "publish this now" — but `xpst post` is what an agent reaches for, and the
+//! MCP `xpst_post` tool is the same surface with **no human in the loop at all**.
+//! A delete is the same class of risk in the other direction: it destroys
+//! something that exists, and it must not be reachable by an agent that merely
+//! decided to tidy up.
+//!
+//! [`live_delete_guard`] is the delete half. It shares [`live_guard_with`]'s
+//! decision — the pause, then the switch — so a surface cannot be guarded by a
+//! different rule than its sibling, and it exists as its own function so M1.3's
+//! `xpst delete` handler has a named decision to call first rather than a
+//! remembered one.
 
 use xpst_core::preflight::PreflightHost;
 
 use crate::window::{posting_pause_reason, posting_pause_reason_with, POSTING_PAUSED_ENV};
 
-/// The switch that allows a live publish.
+/// The switch that allows a live publish or a live delete.
 pub const ALLOW_LIVE_PUBLISH_ENV: &str = "XPST_ALLOW_LIVE_PUBLISH";
 
 /// The error code a refusal carries when the switch is missing.
@@ -67,6 +84,49 @@ pub const POSTING_PAUSED: &str = "POSTING_PAUSED";
 
 /// Env spellings that turn the switch on, the shipped `_TRUE_SPELLINGS` set.
 const TRUE_SPELLINGS: [&str; 4] = ["1", "true", "yes", "on"];
+
+/// The mutating operation a guard decision is about.
+///
+/// Named so the refusal sentence says what was refused. A delete and a publish
+/// are different risks — a delete destroys something that exists, a publish
+/// creates something that did not — and an operator reading a refusal should not
+/// have to guess which one was blocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveOperation {
+    /// A publish to a real account.
+    Publish,
+    /// A platform-side delete of a real post.
+    Delete,
+}
+
+impl LiveOperation {
+    /// The stable machine spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Publish => "publish",
+            Self::Delete => "delete",
+        }
+    }
+
+    /// The verb a refusal sentence uses.
+    #[must_use]
+    pub const fn verb(self) -> &'static str {
+        match self {
+            Self::Publish => "publishing",
+            Self::Delete => "deleting",
+        }
+    }
+
+    /// The past participle a refusal sentence uses.
+    #[must_use]
+    pub const fn done(self) -> &'static str {
+        match self {
+            Self::Publish => "published",
+            Self::Delete => "deleted",
+        }
+    }
+}
 
 /// What the guard decided for one invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +156,16 @@ impl LiveGuard {
     #[must_use]
     pub fn allows_publish(&self) -> bool {
         matches!(self, Self::Allowed)
+    }
+
+    /// Whether the live path may run, for a delete.
+    ///
+    /// The same decision as [`allows_publish`](Self::allows_publish): a delete is
+    /// a live mutation and needs the same switch. Spelled separately so a call
+    /// site reads as what it is guarding.
+    #[must_use]
+    pub fn allows_delete(&self) -> bool {
+        self.allows_publish()
     }
 
     /// Whether the deployment is paused.
@@ -227,6 +297,65 @@ pub fn pause_reason(
     posting_paused_in_config: bool,
 ) -> String {
     posting_pause_reason(env, posting_paused_in_config)
+}
+
+/// Decide whether this invocation may delete live, for a caller with no config
+/// view.
+///
+/// The delete half of [`live_guard`], and the same decision: a paused deployment
+/// deletes nothing, and an unpaused one still needs the switch. A delete has no
+/// `--dry-run` in the shipped surface, so `dry_run` is `false` at every current
+/// call site; the parameter exists so a future `xpst delete --dry-run` is free
+/// without a second decision function.
+#[must_use]
+pub fn live_delete_guard(env: &dyn Fn(&str) -> Option<String>, dry_run: bool) -> LiveGuard {
+    live_delete_guard_with(env, dry_run, false, POSTING_PAUSED_ENV)
+}
+
+/// Decide whether this invocation may delete live, honouring the profile's own
+/// `schedule.posting_paused`.
+#[must_use]
+pub fn live_delete_guard_for(
+    env: &dyn Fn(&str) -> Option<String>,
+    dry_run: bool,
+    host: &dyn PreflightHost,
+) -> LiveGuard {
+    live_delete_guard_with(env, dry_run, host.posting_paused(), POSTING_PAUSED_ENV)
+}
+
+/// The delete decision, with the pause's two inputs named by the caller.
+///
+/// Shares [`live_guard_with`]'s order — dry run, then the pause, then the switch
+/// — so a surface cannot be guarded by a different rule than its sibling. The
+/// only difference is the sentence, which names the delete.
+#[must_use]
+pub fn live_delete_guard_with(
+    env: &dyn Fn(&str) -> Option<String>,
+    dry_run: bool,
+    posting_paused_in_config: bool,
+    pause_env: &str,
+) -> LiveGuard {
+    match live_guard_with(env, dry_run, posting_paused_in_config, pause_env) {
+        // The pause sentence already says "nothing was fetched and nothing was
+        // published"; for a delete the second half is the wrong verb, so it is
+        // rewritten rather than reused.
+        LiveGuard::Paused { reason, .. } => LiveGuard::Paused {
+            message: format!(
+                "posting is paused ({reason}): nothing was fetched and nothing was deleted. \
+                 Clear the pause (`xpst schedule resume`, or unset {pause_env}) to delete \
+                 again — {ALLOW_LIVE_PUBLISH_ENV}=1 does not override it."
+            ),
+            reason,
+        },
+        LiveGuard::Refused { .. } => LiveGuard::Refused {
+            message: format!(
+                "live deleting is disabled for this command: nothing was fetched and nothing was \
+                 deleted. Set {ALLOW_LIVE_PUBLISH_ENV}=1 to delete for real, or pass --dry-run to \
+                 plan without deleting."
+            ),
+        },
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -381,5 +510,124 @@ mod tests {
         let env = env_with(POSTING_PAUSED_ENV, "1");
         assert!(live_guard(&env, false).is_paused());
         assert!(live_guard_for(&env, false, &PausedHost(false)).is_paused());
+    }
+
+    // ── `C-16`: the manual surfaces and deletes are guarded too ────────────
+
+    /// `C-16`: a manual `post` is refused without the switch.
+    ///
+    /// This is the case the guard used to exempt on purpose. `xpst post` is what
+    /// an agent reaches for, and the MCP `xpst_post` tool is the same surface
+    /// with no human in the loop.
+    #[test]
+    fn a_manual_post_is_refused_without_the_switch() {
+        let guard = live_guard(&no_env, false);
+        assert!(
+            !guard.allows_publish(),
+            "a manual post must be refused without the switch"
+        );
+        let message = guard.refusal().expect("a refusal");
+        assert!(message.contains("live publishing is disabled"), "{message}");
+        assert!(message.contains(ALLOW_LIVE_PUBLISH_ENV), "{message}");
+        assert_eq!(
+            guard.refusal_payload().expect("a payload")["error"]["code"],
+            LIVE_PUBLISH_DISABLED
+        );
+
+        // And the switch lets it through, exactly as for a batch command.
+        let env = env_with(ALLOW_LIVE_PUBLISH_ENV, "1");
+        assert!(live_guard(&env, false).allows_publish());
+    }
+
+    /// `C-16`: a live delete is guarded by the same switch, and says so.
+    #[test]
+    fn a_live_delete_is_refused_without_the_switch() {
+        let guard = live_delete_guard(&no_env, false);
+        assert!(
+            !guard.allows_delete(),
+            "a live delete must be refused without the switch"
+        );
+        let message = guard.refusal().expect("a refusal");
+        assert!(message.contains("live deleting is disabled"), "{message}");
+        assert!(message.contains("nothing was deleted"), "{message}");
+        assert!(message.contains(ALLOW_LIVE_PUBLISH_ENV), "{message}");
+        assert_eq!(
+            guard.refusal_payload().expect("a payload")["error"]["code"],
+            LIVE_PUBLISH_DISABLED
+        );
+
+        // The switch allows it, and a dry-run delete is free.
+        let env = env_with(ALLOW_LIVE_PUBLISH_ENV, "1");
+        assert!(live_delete_guard(&env, false).allows_delete());
+        assert_eq!(live_delete_guard(&no_env, true), LiveGuard::DryRun);
+    }
+
+    /// The pause beats the delete switch too, and the sentence names the delete.
+    #[test]
+    fn a_paused_deployment_refuses_a_delete_even_with_the_switch_set() {
+        let env = |asked: &str| match asked {
+            ALLOW_LIVE_PUBLISH_ENV => Some("1".to_owned()),
+            POSTING_PAUSED_ENV => Some("1".to_owned()),
+            _ => None,
+        };
+        let guard = live_delete_guard(&env, false);
+        assert!(guard.is_paused(), "{guard:?}");
+        assert!(!guard.allows_delete());
+        let message = guard.refusal().expect("a refusal");
+        assert!(message.contains("posting is paused"), "{message}");
+        assert!(message.contains("nothing was deleted"), "{message}");
+        assert_eq!(
+            guard.refusal_payload().expect("a payload")["error"]["code"],
+            POSTING_PAUSED
+        );
+    }
+
+    /// The config pause reaches the delete decision as well.
+    #[test]
+    fn the_config_pause_refuses_a_delete() {
+        let guard = live_delete_guard_for(&no_env, false, &PausedHost(true));
+        assert!(guard.is_paused(), "{guard:?}");
+        assert!(!guard.allows_delete());
+        assert_eq!(
+            live_delete_guard_for(
+                &env_with(ALLOW_LIVE_PUBLISH_ENV, "1"),
+                false,
+                &PausedHost(false)
+            ),
+            LiveGuard::Allowed
+        );
+    }
+
+    /// The two operations share one decision, so a surface cannot be guarded by
+    /// a different rule than its sibling.
+    #[test]
+    fn publish_and_delete_share_the_decision() {
+        for env in [
+            env_with(ALLOW_LIVE_PUBLISH_ENV, "1"),
+            env_with(ALLOW_LIVE_PUBLISH_ENV, "0"),
+            env_with("OTHER", "1"),
+            env_with(POSTING_PAUSED_ENV, "1"),
+        ] {
+            assert_eq!(
+                live_guard(&env, false).allows_publish(),
+                live_delete_guard(&env, false).allows_delete(),
+                "publish and delete must agree"
+            );
+            assert_eq!(
+                live_guard(&env, false).is_paused(),
+                live_delete_guard(&env, false).is_paused(),
+                "publish and delete must agree about the pause"
+            );
+        }
+    }
+
+    #[test]
+    fn the_operation_spellings_are_stable() {
+        assert_eq!(LiveOperation::Publish.as_str(), "publish");
+        assert_eq!(LiveOperation::Delete.as_str(), "delete");
+        assert_eq!(LiveOperation::Publish.verb(), "publishing");
+        assert_eq!(LiveOperation::Delete.verb(), "deleting");
+        assert_eq!(LiveOperation::Publish.done(), "published");
+        assert_eq!(LiveOperation::Delete.done(), "deleted");
     }
 }

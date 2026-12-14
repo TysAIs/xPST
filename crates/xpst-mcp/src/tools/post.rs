@@ -20,7 +20,7 @@
 //! `schedule.json` untouched. A live run writes all three through the same
 //! crates the CLI does.
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use xpst_publish::dry_run::{
     dry_run_mcp, mcp_invalid_overrides, mcp_nothing_to_post, DryRunContext,
@@ -84,17 +84,29 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
 
     // ── The live half ──────────────────────────────────────────────────────
     //
-    // The live guard first: `xpst_post` is a manual surface, but "manual" is not
-    // "exempt". A paused deployment publishes nothing (whatever the hour), and a
-    // live publish still needs `XPST_ALLOW_LIVE_PUBLISH=1` (Gate L). The refusal
-    // is an ERROR result — an agent that only checks `isError` must not treat a
-    // refused post as a success, or as a deferral it can wait on.
+    // `C-16`: the live-publish guard covers this tool too. `xpst_post` is the
+    // manual surface, and it used to be exempt on the theory that a human had
+    // already said "publish this now" — but this tool is precisely the surface
+    // with NO human in the loop, so an agent that decides to "test the
+    // pipeline" posted to the operator's real accounts. A live call now needs
+    // `XPST_ALLOW_LIVE_PUBLISH=1`; `dry_run: true` is still free.
+    //
+    // `live_guard_for` rather than `live_guard`: the pause is a fact about the
+    // deployment, so it has to come from the config this handler already
+    // resolved. A paused deployment publishes nothing whatever the hour and
+    // whatever the switch says.
+    //
+    // The refusal is a REPORTED error (not a payload) so an agent that only
+    // checks `isError` cannot mistake a refused post for a success, and it
+    // carries the same `LIVE_PUBLISH_DISABLED` / `POSTING_PAUSED` code the CLI
+    // serves.
     let guard = xpst_publish::guard::live_guard_for(&env, false, &host);
     if guard.refusal().is_some() {
+        let payload = guard
+            .refusal_payload()
+            .unwrap_or_else(|| serde_json::json!({}));
         return Err(ToolError::Reported {
-            message: xpst_config::output::python_pretty_json(
-                &guard.refusal_payload().unwrap_or_else(|| json!({})),
-            ),
+            message: xpst_config::output::python_pretty_json(&payload),
         });
     }
 

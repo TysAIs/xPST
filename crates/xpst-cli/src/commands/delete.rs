@@ -78,7 +78,12 @@ pub fn run(
     // nothing), so the guard is asked with the dry-run flag: a paused deployment
     // can still be inspected, and a live delete needs both the pause cleared and
     // `XPST_ALLOW_LIVE_PUBLISH=1`.
-    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
+    //
+    // `live_delete_guard_for` rather than `live_guard_for` (`C-16`): the decision
+    // is the same one, but the sentence names the delete. An operator reading
+    // "live publishing is disabled" after typing `xpst delete` has to work out
+    // whether the guard understood what they asked for.
+    let guard = xpst_publish::guard::live_delete_guard_for(&env, dry_run, &host);
     if let Some(message) = guard.refusal() {
         if json_mode {
             let payload = guard

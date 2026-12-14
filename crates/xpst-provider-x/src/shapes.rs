@@ -22,6 +22,7 @@ pub const ENDPOINT_SHAPES: &[EndpointShape] = &[
         endpoint: "media/upload?command=INIT",
         success_statuses: &[200, 202],
         body: BodyShape::JsonObject,
+        required_headers: &[],
     },
     EndpointShape {
         provider: "x",
@@ -30,12 +31,14 @@ pub const ENDPOINT_SHAPES: &[EndpointShape] = &[
         // both, but a body is not part of the contract either way.
         success_statuses: &[204, 200],
         body: BodyShape::Empty,
+        required_headers: &[],
     },
     EndpointShape {
         provider: "x",
         endpoint: "media/upload?command=FINALIZE",
         success_statuses: &[200, 201],
         body: BodyShape::JsonObject,
+        required_headers: &[],
     },
     EndpointShape {
         provider: "x",
@@ -43,12 +46,14 @@ pub const ENDPOINT_SHAPES: &[EndpointShape] = &[
         // STATUS reports processing progress and, once ready, the media id.
         success_statuses: &[200],
         body: BodyShape::JsonObject,
+        required_headers: &[],
     },
     EndpointShape {
         provider: "x",
         endpoint: "2/tweets",
         success_statuses: &[200, 201],
         body: BodyShape::JsonObject,
+        required_headers: &[],
     },
 ];
 
