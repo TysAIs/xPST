@@ -14,7 +14,15 @@ name: Release
 on:
   push:
     tags:
+      # Version tags only. The negative pattern is load-bearing: `v*.*.*` also
+      # matches the Python archive tag (`v1.3.0-python-archive`), because the
+      # trailing `*` swallows `0-python-archive`. Without the exclusion, pushing
+      # that tag would build and publish a GitHub release for a source snapshot.
+      # `tags` and `tags-ignore` cannot both be set on one event (GitHub rejects
+      # the file as invalid), so the exclusion is a negative pattern in this
+      # list, and it must follow the positive pattern it qualifies.
       - "v*.*.*"
+      - "!v*-python-archive"
   workflow_dispatch:
 
 permissions:

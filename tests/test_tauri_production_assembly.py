@@ -486,7 +486,12 @@ def test_tauri_workflow_marks_a_documented_dry_run_tag_as_a_draft() -> None:
 
     triggers = yaml.safe_load((ROOT / ".github" / "workflows" / "tauri-release.yml").read_text(encoding="utf-8"))[True]
     assert "paths" not in triggers["push"]
-    assert triggers["push"]["tags"] == ["v*.*.*", "dryrun-tauri-*"]
+    # The archive tag is excluded by a negative pattern, not by `tags-ignore`
+    # (GitHub rejects a file that sets both filters on one event). `v*.*.*`
+    # alone matches `v1.3.0-python-archive`, so without the exclusion a push of
+    # that tag would build and publish desktop installers for a source snapshot.
+    assert triggers["push"]["tags"] == ["v*.*.*", "!v*-python-archive", "dryrun-tauri-*"]
+    assert "tags-ignore" not in triggers["push"]
 
 
 def test_release_asset_assertion_runs_and_gates(tmp_path: Path) -> None:

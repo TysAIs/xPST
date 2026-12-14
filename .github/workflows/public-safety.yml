@@ -38,6 +38,23 @@ name: Public Safety
 
 on:
   push:
+    # Branch pushes only. A bare `push:` also fires on tag pushes, so pushing
+    # the Python archive tag (`v1.3.0-python-archive`) would run the whole
+    # public-safety scan against a source snapshot that is not a release. This
+    # is the one tag-triggered lane with no `tags:` filter, so it is the one
+    # that takes `tags-ignore` (the two filters cannot be combined on one
+    # event).
+    #
+    # `branches: ['**']` is not decoration: a filter on one ref kind makes the
+    # workflow ignore the other, so declaring `tags-ignore` alone would stop
+    # this workflow running on branch pushes entirely. `'**'` matches every
+    # branch name and is GitHub's own default for an unfiltered `push`, so the
+    # branch behaviour is unchanged. (Do not use `branches-ignore: ['**']` here
+    # -- that excludes every branch and silently disables the scan.)
+    branches:
+      - "**"
+    tags-ignore:
+      - "v*-python-archive"
   pull_request:
   workflow_dispatch:
     inputs:

@@ -94,10 +94,20 @@ jobs:
     # A freshly published release, a successful Tauri Shell Release run, or a
     # manual dispatch. Tagged releases are the only ones that can carry updater
     # artifacts; a non-tag run is skipped by the "Resolve release tag" step.
+    #
+    # The archive-tag exclusion is a guard, not a trigger filter: this workflow
+    # has no `push: tags:` trigger to put a negative pattern in, and a `release`
+    # event cannot be filtered by tag name in `on:`. Without it, publishing the
+    # Python archive tag (`v1.3.0-python-archive`) as a release would advertise
+    # it as an update to every installed client. The "Resolve the release tag"
+    # step repeats the check in shell, so a future trigger added here cannot
+    # silently reopen the hole.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' ||
       github.event_name == 'release' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success') &&
+      !contains(github.event.release.tag_name, '-python-archive') &&
+      !contains(github.event.workflow_run.head_branch, '-python-archive')
     runs-on: ubuntu-latest
     steps:
       # Always the branch that Pages serves, whatever ref the event carries: a
@@ -132,6 +142,16 @@ jobs:
             printf 'reason=no release tag in this event (%s); nothing to publish\n' "$EVENT_NAME" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # The Python archive tag is a source snapshot, not a release. It is
+          # SemVer-shaped (`v1.3.0-python-archive` parses as a prerelease), so
+          # the regex below would accept it and the manifest would advertise it
+          # to every installed client. Refuse it by name, before the regex.
+          case "$tag" in
+            *-python-archive)
+              printf 'reason=%s is the Python archive tag, not a release; nothing to publish\n' "$tag" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
           if [[ ! "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
             printf 'reason=%s is not a SemVer release tag; nothing to publish\n' "$tag" >> "$GITHUB_OUTPUT"
             exit 0

@@ -53,7 +53,10 @@ Every lane runs the same ordered steps and fails closed at each one:
 
 ## Triggers
 
-- `push` of a **version tag** (`v*.*.*`): build, smoke, publish.
+- `push` of a **version tag** (`v*.*.*`, excluding the Python archive tag
+  `v*-python-archive`): build, smoke, publish. The exclusion is a negative
+  pattern in the `tags:` list — `v*.*.*` is a glob that also matches
+  `v1.3.0-python-archive`, and that tag is a source snapshot with no installers.
 - `push` of a **documented dry-run tag** (`dryrun-tauri-*`): identical build,
   smoke and upload path, but the release it creates is a **draft** and the
   legacy `release.yml` lane ignores the tag entirely. Nothing is published and

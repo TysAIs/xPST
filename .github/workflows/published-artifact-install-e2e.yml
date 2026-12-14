@@ -50,6 +50,14 @@ concurrency:
 jobs:
   install-published-artifact:
     name: Install and smoke a published artifact (${{ matrix.leg }})
+    # The Python archive tag (`v1.3.0-python-archive`) is a source snapshot with
+    # no installers, so there is nothing to install-test. It is excluded here
+    # rather than in `on:` because a `release` event cannot be filtered by tag
+    # name in the trigger block; the "Resolve the release tag under test" step
+    # repeats the check in shell so a future trigger cannot reopen the hole.
+    if: >-
+      !contains(github.event.release.tag_name, '-python-archive') &&
+      !contains(inputs.tag, '-python-archive')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -84,6 +92,15 @@ jobs:
             echo "::error::no release tag resolved"
             exit 1
           fi
+          # The Python archive tag is a source snapshot: it carries no
+          # installers, so there is nothing to install-test. Refuse it by name
+          # instead of failing later on a missing asset.
+          case "$TAG" in
+            *-python-archive)
+              echo "::notice::$TAG is the Python archive tag, not a release; nothing to install-test"
+              exit 0
+              ;;
+          esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           VERSION="${TAG#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -95,7 +112,7 @@ jobs:
         # initialize GTK"), which used to surface only as "no /health in 90s".
         # xvfb gives the bundled app the display a stranger's desktop has; the
         # harness launches under xvfb-run automatically when DISPLAY is unset.
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && steps.tag.outputs.tag != ''
         shell: bash
         run: |
           sudo apt-get update -qq
@@ -109,7 +126,7 @@ jobs:
         # bare runner, which is exactly the exit-127 loader failure PR #347
         # diagnosed. t64 is the ABI name from Ubuntu 24.04 on; older images use
         # the pre-t64 name, so accept either and fail loudly if neither exists.
-        if: matrix.leg == 'linux-appimage'
+        if: matrix.leg == 'linux-appimage' && steps.tag.outputs.tag != ''
         shell: bash
         run: |
           set -uo pipefail
@@ -145,7 +162,7 @@ jobs:
         # A runner without /dev/fuse cannot mount a type-2 AppImage; the app
         # still runs, via the AppImage runtime's own self-extraction. Record
         # which path this run took instead of silently testing the other one.
-        if: matrix.leg == 'linux-appimage'
+        if: matrix.leg == 'linux-appimage' && steps.tag.outputs.tag != ''
         shell: bash
         run: |
           if [ -w /dev/fuse ] && command -v fusermount >/dev/null; then
@@ -157,6 +174,10 @@ jobs:
 
       - name: Install a published artifact in a clean profile and smoke it
         id: e2e
+        # Empty when the tag guard above refused the ref (the Python archive
+        # tag): there is no release to install, so the leg skips instead of
+        # running the harness against an empty --release.
+        if: steps.tag.outputs.tag != ''
         shell: bash
         run: |
           set -o pipefail
