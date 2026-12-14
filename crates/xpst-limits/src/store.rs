@@ -63,8 +63,10 @@ pub const LOCK_FILE_NAME: &str = ".rate_limits.lock";
 pub const STATE_VERSION: u32 = 1;
 
 /// The escalation ladder in milliseconds, ported verbatim from
-/// `DEFAULT_ESCALATION_S` in `src/xpst/utils/cooldown_store.py` and pinned by
-/// the checked-in parity fixture: 60 s doubling to a 24 h cap.
+/// `DEFAULT_ESCALATION_S` in `src/xpst/utils/cooldown_store.py`: 60 s doubling
+/// to a 24 h cap. The captured fixture that pinned it was removed with the
+/// parity harness in M0.2; `tests/store.rs` still pins the ladder's behaviour
+/// (it walks `LADDER_MS` itself, so a wrong constant fails there).
 pub const LADDER_MS: [i64; 11] = [
     60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_840_000, 7_680_000, 15_360_000,
     34_560_000, 86_400_000,

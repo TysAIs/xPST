@@ -1083,7 +1083,10 @@ pub fn upload_result_to_dict(platform: &str, outcome: &DestinationOutcome) -> Va
 /// family comes from the failure text (`post_failure_exit_code`), and a run with
 /// no attempted destination is `EXIT_PLATFORM_UNAVAILABLE`.
 ///
-/// Two shapes are easy to get wrong and are pinned by the fixture:
+/// Two shapes are easy to get wrong and were pinned by the fixture (removed
+/// with the parity harness in M0.2; `tests/live_branches.rs` holds both now —
+/// `a_limits_refusal_is_a_deferred_row_with_its_instant` for the first,
+/// `a_server_error_is_unconfirmed_and_never_retried` for the second):
 ///
 /// * a **limits refusal** is a deferral, so it exits 0 (the shipped engine's
 ///   `attempted()` drops a `deferred` row before the verdict);

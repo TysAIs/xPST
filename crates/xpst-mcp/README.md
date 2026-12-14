@@ -253,8 +253,10 @@ of scope for this crate.
   account, which is what its description says.
 - `config_save`'s `_validate` runs at save time and reports Python's
   `Configuration errors:` sentence. Python validates in `load()`, so an invalid
-  config fails the server at STARTUP there and fails the call here. The fixture
-  never holds an invalid config, so the two engines agree on every scenario.
+  config fails the server at STARTUP there and fails the call here. The deleted
+  `mcp_stdio.json` fixture never held an invalid config, so the two engines
+  agreed on every scenario it replayed; nothing compares the two engines now
+  (the fixture went with the parity harness in M0.2).
 
 ## Dependencies
 
