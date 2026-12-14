@@ -91,8 +91,8 @@ pub enum CredentialPattern {
 
 /// The shipped pattern strings, in `_CREDENTIAL_PATTERNS` order.
 ///
-/// The capture compares these against the Python module's own `pattern`
-/// attributes, so a Python change fails the Rust test instead of silently
+/// The capture compared these against the Python module's own `pattern`
+/// attributes, so a Python change failed the Rust test instead of silently
 /// widening the redactor.
 pub const CREDENTIAL_PATTERNS: [&str; 6] = [
     r"ya29\.[A-Za-z0-9._\-]+",

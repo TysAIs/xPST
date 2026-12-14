@@ -328,7 +328,7 @@ fn a_non_numeric_override_fails_the_load_with_pythons_sentence() {
         store_secret: &|_, _, _| true,
     };
     let error = save_document(None, &request).expect_err("must fail");
-    // The capture records `f"{type(exc).__name__}: {exc}"`; the writer returns
+    // The capture recorded `f"{type(exc).__name__}: {exc}"`; the writer returns
     // the sentence, so the type prefix is asserted here rather than dropped.
     assert_eq!(
         format!("ValueError: {error}"),

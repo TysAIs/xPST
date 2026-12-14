@@ -25,7 +25,8 @@ use thiserror::Error;
 use crate::error::ToolError;
 use crate::tools::{Handler, ToolContext};
 
-/// Captured from the shipped Python registry; regenerate, never edit by hand.
+/// Captured from the shipped Python registry; never edit by hand (the capture
+/// script was removed with the parity harness in M0.2; no regeneration path).
 const PYTHON_REGISTRY: &str = include_str!("../tests/fixtures/python_tool_registry.json");
 
 /// Whether a call changes state or can publish to a real account.
