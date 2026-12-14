@@ -90,6 +90,11 @@ serde-saphyr = { version = "2.2", default-features = false, features = [
 # (RUSTSEC-2026-0543/-0555). Carries the IANA database for platforms without a
 # system copy and reads the system database where one exists.
 jiff = "1"
+# URL parsing for the outbound-URL guard. The WHATWG parser is the point: it
+# normalises `0x7f.0.0.1`, `2130706433` and `0177.0.0.1` to `127.0.0.1`, so the
+# guard's address check sees the address a client would actually connect to
+# instead of an unrecognised hostname. Already in the graph via `reqwest`.
+url = "2.5"
 thiserror = "2"
 # A setup transaction's identifier is a v4 UUID (`uuid.uuid4()` in Python), and
 # `_validate_transaction` parses it back with `uuid.UUID(...)`. The crate is

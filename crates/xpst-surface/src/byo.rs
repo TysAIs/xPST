@@ -525,7 +525,7 @@ pub fn clear_note(spec: &Spec) -> String {
 
 /// Write the config document with the PyYAML-identical emitter, owner-only.
 pub fn write_config(path: &std::path::Path, document: &YamlValue) -> Result<(), String> {
-    std::fs::write(path, xpst_config::pyyaml::dump(document))
+    std::fs::write(path, xpst_config::yaml_write::dump(document))
         .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     #[cfg(unix)]
     {

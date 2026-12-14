@@ -193,17 +193,19 @@ of scope for this crate.
   `video_path`/`carousel_paths`/`file_path`/`path`/`output_path` argument outside
   the config dir, the user's media folders, the system temp dir or
   `XPST_MEDIA_ROOTS` is refused before dispatch. The URL half
-  (`net_guard.validate_public_url`, ported into `xpst-surface`): a `url`/
-  `webhook_url`/`callback_url`/`source_url`/`media_url`/`source` argument that
-  contains `://` is resolved and refused when it points at loopback, a private,
-  link-local, reserved, multicast or metadata address, or embeds credentials.
+  (`xpst_surface::net_guard`): a `url`/`webhook_url`/`callback_url`/
+  `source_url`/`media_url`/`source` argument that contains `://` is parsed with
+  the WHATWG `url` crate and refused when its scheme is not http(s), it embeds
+  credentials, its hostname means this machine or a metadata service, or it
+  resolves to any non-public address (loopback, link-local, private,
+  carrier-grade NAT, reserved, multicast, unspecified, or a cloud metadata
+  endpoint).
   The two halves are independent — `XPST_MCP_ALLOW_ANY_PATH` scopes to paths
   only, so loosening the media root cannot disarm SSRF protection.
-- The URL half's resolver is bounded. Python's `getaddrinfo` blocks with no
-  timeout, and so does `ToSocketAddrs`; a hostile hostname would park the stdio
-  server. `SystemResolver` runs the lookup on a worker thread with a 5 s bound
-  and an in-flight cap, and a timeout answers Python's own
-  `Could not resolve host: …` sentence — fail-closed, same wire document.
+- The URL half's resolver is bounded. `ToSocketAddrs` blocks with no timeout, so
+  a hostile hostname would park the stdio server. `SystemResolver` runs the
+  lookup on a worker thread with a 5 s bound and an in-flight cap, and a timeout
+  answers `Could not resolve host: …` — fail-closed, same wire document.
 - The URL half only ever sees a URL on the tools whose schema declares one:
   `xpst_backfill` (`source`), plus `kb_add` — a stub since M0.4, but its schema
   still declares `source` and the guard runs before dispatch, so the row stays

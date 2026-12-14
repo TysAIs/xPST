@@ -405,13 +405,13 @@ pub fn from_str(text: &str) -> Result<Value, Error> {
 
 /// Render a value as block-style YAML.
 ///
-/// The emitted style is not byte-identical to the deprecated parser's: this one
-/// double-quotes scalars a YAML 1.1 reader could mistype and folds long lines.
-/// Both are still valid YAML that re-parses to the same value. The *file* write
-/// path does not use this — it uses [`crate::pyyaml::dump`], which is
-/// byte-identical to `yaml.dump`.
+/// This is the one writer: [`crate::yaml_write`] decides quoting by asking the
+/// reader's own resolver, so a document written here re-reads to the same
+/// value. `serde_saphyr`'s serializer is not used for output — it quotes a
+/// scalar the resolver would read back as a string (`2026-01-01`) and emits a
+/// block scalar for a long line, both of which change the file a user diffs.
 pub fn to_string(value: &Value) -> Result<String, Error> {
-    serde_saphyr::to_string(value).map_err(|err| Error(err.to_string().trim().to_string()))
+    Ok(crate::yaml_write::dump(value))
 }
 
 // ---------------------------------------------------------------------------

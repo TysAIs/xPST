@@ -336,9 +336,10 @@ fn a_concurrent_invocation_is_refused_while_the_loop_holds_the_lock() {
         stdout.contains("Another xPST instance is already running."),
         "the shipped refusal sentence, got {stdout:?}"
     );
-    // Rich wraps the sentence at the console width, so the path can be split
-    // across lines; compare with the wrapping removed.
-    let unwrapped = stdout.replace('\n', "");
+    // The sentence is wrapped at the console width, so the path can be split
+    // across lines; compare with the wrapping removed. A break replaces a
+    // space, so the newline becomes a space rather than vanishing.
+    let unwrapped = stdout.replace('\n', " ");
     assert!(
         unwrapped.contains(&format!("lock file: {}", profile.pidfile().display())),
         "the refusal names the lock file, got {stdout:?}"

@@ -18,8 +18,8 @@
 //! `removed` key and an `entry_id` inside `error`; `xpst_schedule_cancel` serves
 //! `ScheduleCancelPlan.to_payload` verbatim. `xpst schedule add` takes a FILE
 //! argument and a `--at` wall clock; `xpst_schedule_add` takes `video_path` and
-//! an ISO-8601 `scheduled_time` parsed by `datetime.fromisoformat`. Both write
-//! the same store document, which is why the store is shared and the projections
+//! an ISO-8601 `scheduled_time` parsed by [`crate::isotime`]. Both write the
+//! same store document, which is why the store is shared and the projections
 //! are not.
 //!
 //! Nothing here posts, uploads or contacts a provider: every write is a local
@@ -89,7 +89,7 @@ pub fn add(
         }
     }
 
-    // ── 2. `scheduled_time` (`arguments["scheduled_time"]`, then fromisoformat) ──
+    // ── 2. `scheduled_time` (`arguments["scheduled_time"]`, then the parser) ──
     let raw_time = arguments
         .get("scheduled_time")
         .ok_or_else(|| AddFailure::Raised("'scheduled_time'".to_string()))?;
@@ -101,16 +101,11 @@ pub fn add(
             ))
         }
     };
-    let stamp = isotime::fromisoformat(text).map_err(|message| {
-        AddFailure::Reported(format!("Bad scheduled_time (need ISO-8601): {message}"))
+    let stamp = isotime::parse(text).ok_or_else(|| {
+        AddFailure::Reported(format!(
+            "Bad scheduled_time (need ISO-8601): {text:?} is not an ISO-8601 timestamp"
+        ))
     })?;
-    if let Some(offset) = stamp.offset {
-        if let Some(message) = isotime::offset_range_error(offset) {
-            return Err(AddFailure::Reported(format!(
-                "Bad scheduled_time (need ISO-8601): {message}"
-            )));
-        }
-    }
 
     // ── 3. `overrides` (`parse_destination_texts`, insertion order kept) ────
     let overrides = match crate::content_request::parse_destination_texts_ordered(
@@ -499,41 +494,13 @@ fn requested_platforms(value: Option<&Value>) -> Result<Option<Vec<String>>, Add
     Ok(Some(items))
 }
 
-/// `to_utc(scheduled_time, zone).isoformat()`.
+/// The scheduled instant, rendered in UTC.
 ///
-/// A naive stamp is local wall-clock time in `zone` (Python's
-/// `dt.replace(tzinfo=zone)`, whose default `fold=0` is jiff's `compatible`
-/// disambiguation); an aware one keeps its instant.
-fn to_utc_isoformat(stamp: isotime::ParsedStamp, zone: &jiff::tz::TimeZone) -> String {
-    let utc = match stamp.offset {
-        None => zone
-            .to_ambiguous_zoned_datetime(stamp.civil)
-            .compatible()
-            .map(|zoned| zoned.timestamp())
-            .unwrap_or_else(|_| {
-                stamp
-                    .civil
-                    .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-                    .map(|zoned| zoned.timestamp())
-                    .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-            }),
-        Some(offset) => {
-            let base = stamp
-                .civil
-                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
-                .map(|zoned| zoned.timestamp())
-                .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-            let nanos = base.as_nanosecond()
-                - (i128::from(offset.seconds) * 1_000_000_000 + i128::from(offset.micros) * 1_000);
-            jiff::Timestamp::from_nanosecond(nanos).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
-        }
-    };
-    let zoned = utc.to_zoned_datetime(jiff::tz::TimeZone::UTC);
-    if zoned.subsec_nanosecond() / 1_000 == 0 {
-        zoned.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
-    } else {
-        zoned.strftime("%Y-%m-%dT%H:%M:%S%.6f%:z").to_string()
-    }
+/// A naive stamp is local wall-clock time in `zone`; an aware one keeps its
+/// instant.
+fn to_utc_isoformat(stamp: isotime::Stamp, zone: &jiff::tz::TimeZone) -> String {
+    let utc = stamp.instant(zone);
+    isotime::render(&utc.to_zoned_datetime(jiff::tz::TimeZone::UTC))
 }
 
 /// `datetime.now().isoformat()` — naive local wall clock, six fractional digits

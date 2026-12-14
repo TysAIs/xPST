@@ -264,7 +264,7 @@ fn argument_shape_block_with(
         }
     }
 
-    let policy = xpst_surface::net_guard::UrlPolicy::default();
+    let policy = xpst_surface::net_guard::Policy::default();
     let resolver = xpst_surface::net_guard::SystemResolver::default();
     for (argument, value) in map {
         if !URL_ARG_NAMES.contains(&argument.as_str()) {
@@ -276,9 +276,7 @@ fn argument_shape_block_with(
             if !candidate.contains("://") {
                 continue;
             }
-            if let Err(error) =
-                xpst_surface::net_guard::validate_public_url(&candidate, &policy, &resolver)
-            {
+            if let Err(error) = xpst_surface::net_guard::validate(&candidate, &policy, &resolver) {
                 return Some(refusal(name, argument, &error.reason));
             }
         }
