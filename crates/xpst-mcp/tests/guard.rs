@@ -99,11 +99,24 @@ fn confirmation_mode_requires_confirm_true_per_call() {
         .is_err());
 }
 
+/// Pausing writes a file, so it is gated; resuming writes and re-enables
+/// publishing, so it is gated too.
+///
+/// The shipped Python registry deliberately leaves `xpst_schedule_pause` out of
+/// `_MUTATING_TOOLS` ("stopping posts is always safe"). That reasoning is about
+/// the POSTING effect and is wrong about the WRITE: under `XPST_MCP_READONLY=1`
+/// an agent could still create `schedule.paused.json`, and the only way back
+/// (`xpst_schedule_resume`) is gated. Read-only mode means "cannot write", so
+/// both are gated here.
 #[test]
-fn pausing_is_deliberately_not_gated_but_resuming_is() {
-    assert!(entry("xpst_schedule_pause").is_read_only());
+fn pausing_and_resuming_are_both_gated_because_both_write() {
+    assert!(!entry("xpst_schedule_pause").is_read_only());
     assert!(!entry("xpst_schedule_resume").is_read_only());
-    assert!(entry("xpst_setup_start").is_read_only());
+    // The setup tools that write are gated; the one that only reads is not.
+    assert!(!entry("xpst_setup_start").is_read_only());
+    assert!(!entry("xpst_setup_resume").is_read_only());
+    assert!(!entry("xpst_setup_reset").is_read_only());
+    assert!(entry("xpst_setup_status").is_read_only());
 }
 
 // ── The per-action consent tier (`xpst_publish_job`) ────────────────────────

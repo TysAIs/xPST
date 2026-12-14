@@ -134,7 +134,40 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
             message: xpst_config::output::python_pretty_json(&payload),
         });
     }
+    // A live post where every attempted destination failed is an ERROR result
+    // too. The shipped handler served it as a success with `status: "failed"`,
+    // so an agent that only checks `isError` reported a post that landed nowhere
+    // as a completed one. A partial success (at least one destination posted)
+    // stays a success, and a run with nothing attempted stays a success.
+    if every_attempt_failed(&payload) {
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(&payload),
+        });
+    }
     Ok(payload)
+}
+
+/// True when the document reports at least one failed destination and no
+/// success at all.
+///
+/// Read from the tool's own `results` map, so the rule is the same one the
+/// payload states: `success: true` on any row means something landed.
+fn every_attempt_failed(payload: &Value) -> bool {
+    let Some(rows) = payload.get("results").and_then(Value::as_object) else {
+        return false;
+    };
+    if rows.is_empty() {
+        return false;
+    }
+    let mut failed = 0usize;
+    for row in rows.values() {
+        match row.get("success").and_then(Value::as_bool) {
+            Some(true) => return false,
+            Some(false) => failed += 1,
+            None => {}
+        }
+    }
+    failed > 0
 }
 
 /// Drive the async publish from the synchronous handler.

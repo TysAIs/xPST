@@ -303,6 +303,31 @@ impl Store {
         Self::open_with(path, OpenOptions::default())
     }
 
+    /// Open an EXISTING ledger without creating, migrating or writing anything.
+    ///
+    /// This is the read-only-mode open: `open` runs `create_dir_all`, creates
+    /// the file and applies DDL, all of which change the operator's profile. A
+    /// missing file is [`StoreError::NotFound`] rather than a fresh empty
+    /// ledger, so a caller can answer "no ledger yet" instead of inventing one.
+    ///
+    /// The connection is `SQLITE_OPEN_READ_ONLY`, so a write that slips through
+    /// fails at SQLite instead of silently landing.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let path = path.as_ref();
+        if !path.is_file() {
+            return Err(StoreError::NotFound(path.display().to_string()));
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+        )?;
+        conn.busy_timeout(OpenOptions::default().busy_timeout)?;
+        Ok(Self {
+            conn,
+            applied_migrations: Vec::new(),
+        })
+    }
+
     pub fn open_with(path: impl AsRef<Path>, options: OpenOptions) -> Result<Self, StoreError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {

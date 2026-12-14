@@ -17,10 +17,12 @@
 //! * A `ByoAppError` is a JSON document (`{"ok": false, "error", "errors"}`),
 //!   also with no prefix.
 //!
-//! The tool is classified read-only by the Python registry (`xpst_byo_app` is
-//! not in `_MUTATING_TOOLS`), so a store/clear call is not consent-gated — it
-//! writes only the local encrypted store and the config mirror, never a
-//! platform account.
+//! The tool is tiered per CALL: a status read is free, and
+//! `app_id`/`app_secret`/`clear` are gated because they write the encrypted
+//! credential store AND rewrite `config.yaml`. Python leaves `xpst_byo_app` out
+//! of `_MUTATING_TOOLS` because the write never reaches a platform account,
+//! which is the wrong test for a read-only mode: the operator's profile is
+//! exactly what `XPST_MCP_READONLY=1` protects.
 
 use serde_json::{json, Map, Value};
 use xpst_auth::credentials::CredentialStore;

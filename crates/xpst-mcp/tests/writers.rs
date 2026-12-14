@@ -32,6 +32,20 @@ fn call(ctx: &ToolContext, tool: &str, args: Value) -> Value {
         .unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// [`call`] for a tool that answers an ERROR result carrying its own document.
+///
+/// A refusal is an error result, so the document is read from the error's text.
+fn call_error_document(ctx: &ToolContext, tool: &str, args: &Value) -> Value {
+    match registry().dispatch(ctx, tool, args) {
+        Ok(payload) => panic!("{tool} answered a success payload instead of an error: {payload}"),
+        Err(err) => {
+            let text = err.to_string();
+            serde_json::from_str(&text)
+                .unwrap_or_else(|parse| panic!("{tool} error body is not JSON ({parse}): {text}"))
+        }
+    }
+}
+
 const CONNECTED_YOUTUBE: &str = "version: 4\n\
 accounts:\n  youtube:\n    enabled: true\n    channel_id: chan-parity\n\
   messenger:\n    enabled: true\n    auto_reply: false\n    comment_reply_enabled: true\n";
@@ -129,7 +143,8 @@ fn an_unknown_platform_touches_nothing() {
     seed_connected(&dir);
     let before = std::fs::read_to_string(dir.join("config.yaml")).expect("config");
 
-    let payload = call(&ctx(&dir), "xpst_disconnect", json!({"platform": "nope"}));
+    // An unknown platform is a refusal, so it is an ERROR result.
+    let payload = call_error_document(&ctx(&dir), "xpst_disconnect", &json!({"platform": "nope"}));
 
     assert_eq!(payload["success"], json!(false));
     assert_eq!(payload["error"], json!("Unknown platform: nope"));
@@ -148,7 +163,7 @@ fn a_non_string_platform_is_echoed_raw_and_named_with_str() {
     let dir = profile("disconnect_number");
     seed_connected(&dir);
 
-    let payload = call(&ctx(&dir), "xpst_disconnect", json!({"platform": 5}));
+    let payload = call_error_document(&ctx(&dir), "xpst_disconnect", &json!({"platform": 5}));
 
     // Python echoes the argument it was given, not a coerced string.
     assert_eq!(payload["platform"], json!(5));

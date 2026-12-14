@@ -227,6 +227,23 @@ pub fn build(
     probe: &dyn ProbeSource,
     surface: Surface,
 ) -> Value {
+    build_with_mode(view, dir, now, probe, surface, false)
+}
+
+/// [`build`] with the write mode passed in.
+///
+/// `read_only` skips the quota-ledger write-back. The convergence still happens
+/// in memory, so the document is identical; only the persisted file is left
+/// alone.
+#[must_use]
+pub fn build_with_mode(
+    view: &ConfigView,
+    dir: &Path,
+    now: f64,
+    probe: &dyn ProbeSource,
+    surface: Surface,
+    read_only: bool,
+) -> Value {
     let facts = provider_facts(view, dir);
     let mut probes = probe.collect(&facts);
 
@@ -272,10 +289,10 @@ pub fn build(
     // the six `rate_limits` rows and Threads/Facebook answer a number. The
     // surface therefore decides whether the ledger is converged.
     let mut quotas = Quotas::load(dir);
-    if surface == Surface::Mcp && quotas.apply_config_limits(view) {
+    if surface == Surface::Mcp && quotas.apply_config_limits(view) && !read_only {
         // The shipped `QuotaManager` writes the converged ledger back; a status
         // read that skipped the write would report a different document on the
-        // next call.
+        // next call. A read-only server converges in memory only.
         let _ = quotas.save(dir);
     }
     let quota_now = jiff::ZonedDateTime::now();

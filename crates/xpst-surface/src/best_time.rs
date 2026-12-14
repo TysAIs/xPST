@@ -33,8 +33,15 @@ fn slot_value(slot: &xpst_store::best_time::Slot) -> Value {
 
 /// `_handle_best_time`'s payload: `{platform, best_time}` when a platform was
 /// named, `{best_times}` otherwise.
-pub fn payload(db: &Path, platform: Option<&str>) -> Value {
-    let slots = xpst_store::best_time::analyze(db, platform);
+///
+/// `read_only` opens an existing ledger without creating it; a profile with no
+/// `analytics.db` answers no slots instead of materialising one.
+pub fn payload(db: &Path, platform: Option<&str>, read_only: bool) -> Value {
+    let slots = if read_only {
+        xpst_store::best_time::analyze_read_only(db, platform)
+    } else {
+        xpst_store::best_time::analyze(db, platform)
+    };
     match platform {
         Some(name) => object(vec![
             ("platform", string(name)),

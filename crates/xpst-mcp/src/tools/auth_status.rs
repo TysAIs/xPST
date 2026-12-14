@@ -41,5 +41,14 @@ pub fn run(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
 
     let transport = HttpTransport::new();
     let probe = auth_status::live_probe(view, &dir, now, &transport);
-    Ok(auth_status::build(view, &dir, now, &probe, Surface::Mcp))
+    // A read-only server converges the quota ledger in memory but never writes
+    // it back, so `XPST_MCP_READONLY=1` leaves `quotas.json` untouched.
+    Ok(auth_status::build_with_mode(
+        view,
+        &dir,
+        now,
+        &probe,
+        Surface::Mcp,
+        ctx.is_read_only(),
+    ))
 }

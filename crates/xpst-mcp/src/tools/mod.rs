@@ -42,7 +42,7 @@ pub mod setup;
 mod stamp;
 pub mod status;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 use xpst_surface::config_view::ConfigView;
@@ -58,9 +58,30 @@ use crate::store::StorePaths;
 /// reads config must not fail because the file is broken. A load failure is
 /// cached too, so a broken config reports the same error on every call instead
 /// of re-reading the file.
+///
+/// **`read_only` is the confinement flag.** Under `XPST_MCP_READONLY=1` the
+/// server must not change the operator's profile, and several reads have a
+/// write on their normal path — `config()` materializes a first-run
+/// `config.yaml`, the quota ledger is converged and re-saved, `analytics.db` is
+/// created and migrated on open. A read-only context skips each of those and
+/// answers from what is already on disk, so the flag confines the whole server
+/// rather than only the tools the guard happens to gate.
 pub struct ToolContext {
     pub paths: StorePaths,
-    config: OnceLock<Result<ConfigView, String>>,
+    /// Shared so a read-only clone of the context reuses the same loaded view
+    /// instead of re-reading (and re-materializing) the config.
+    config: Arc<OnceLock<Result<ConfigView, String>>>,
+    read_only: bool,
+}
+
+impl Clone for ToolContext {
+    fn clone(&self) -> Self {
+        Self {
+            paths: self.paths.clone(),
+            config: Arc::clone(&self.config),
+            read_only: self.read_only,
+        }
+    }
 }
 
 impl std::fmt::Debug for ToolContext {
@@ -68,6 +89,7 @@ impl std::fmt::Debug for ToolContext {
         f.debug_struct("ToolContext")
             .field("paths", &self.paths)
             .field("config_loaded", &self.config.get().is_some())
+            .field("read_only", &self.read_only)
             .finish()
     }
 }
@@ -76,8 +98,20 @@ impl ToolContext {
     pub fn new(paths: StorePaths) -> Self {
         Self {
             paths,
-            config: OnceLock::new(),
+            config: Arc::new(OnceLock::new()),
+            read_only: false,
         }
+    }
+
+    /// A context that must not write to the profile.
+    pub fn read_only(mut self) -> Self {
+        self.read_only = true;
+        self
+    }
+
+    /// True when this context may not write to the profile.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Resolve the real config dir. Only the binary does this; tests pass an
@@ -95,11 +129,26 @@ impl ToolContext {
     /// The operator's config, resolved the way `XPSTConfig.load` resolves it:
     /// a first run materializes the default `config.yaml`, then the file is
     /// parsed and the environment overrides applied.
+    ///
+    /// A read-only context never materializes the file: a missing `config.yaml`
+    /// is answered from the shipped defaults in memory, which is the same
+    /// document `ensure_config_in` would have written.
     pub fn config(&self) -> Result<&ConfigView, ToolError> {
         let loaded = self.config.get_or_init(|| {
             let dir = self.paths.config_dir();
-            let path =
-                xpst_surface::bootstrap::ensure_config_in(dir).map_err(|error| error.message())?;
+            let path = if self.read_only {
+                let path = self.paths.config_file();
+                if !path.exists() {
+                    let document =
+                        xpst_config::yaml::from_str(xpst_surface::bootstrap::DEFAULT_CONFIG_YAML)
+                            .map_err(|error| error.to_string())?;
+                    let env = |name: &str| std::env::var(name).ok();
+                    return ConfigView::load(&document, dir, &env);
+                }
+                path
+            } else {
+                xpst_surface::bootstrap::ensure_config_in(dir).map_err(|error| error.message())?
+            };
             let document = xpst_config::ConfigDocument::read(&path)
                 .map_err(|error| error.to_string())?
                 .raw()

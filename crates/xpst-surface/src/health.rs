@@ -89,6 +89,17 @@ pub fn build(view: &ConfigView, dir: &Path, now: f64) -> Value {
     build_with_ytdlp(view, dir, now, resolve_ytdlp_path())
 }
 
+/// [`build`] for a read-only caller: the quota ledger is converged in memory
+/// but never written back.
+///
+/// `QuotaManager` rewrites `quotas.json` when it disagrees with config, which is
+/// a write a read-only server must not perform. The payload is identical — the
+/// convergence still happens, it just is not persisted.
+#[must_use]
+pub fn build_read_only(view: &ConfigView, dir: &Path, now: f64) -> Value {
+    build_with_ytdlp_mode(view, dir, now, resolve_ytdlp_path(), true)
+}
+
 /// [`build`] with the `yt-dlp` binary supplied by the caller.
 ///
 /// `resolve_ytdlp_path()` reads `XPST_YTDLP_PATH` from the process environment,
@@ -102,6 +113,20 @@ pub fn build_with_ytdlp(
     dir: &Path,
     now: f64,
     ytdlp_path: Option<String>,
+) -> Value {
+    build_with_ytdlp_mode(view, dir, now, ytdlp_path, false)
+}
+
+/// [`build_with_ytdlp`] with the write mode passed in.
+///
+/// `read_only` skips the quota-ledger write-back; every other block is a read.
+#[must_use]
+pub fn build_with_ytdlp_mode(
+    view: &ConfigView,
+    dir: &Path,
+    now: f64,
+    ytdlp_path: Option<String>,
+    read_only: bool,
 ) -> Value {
     let mut payload = Map::new();
 
@@ -135,9 +160,11 @@ pub fn build_with_ytdlp(
 
     // 5. Quota. `QuotaManager(config_dir, config=config)` converges the ledger
     //    to config and rewrites it when it disagrees — a real side effect the
-    //    shipped engine has, so it is reproduced rather than skipped.
+    //    shipped engine has, so it is reproduced rather than skipped. A
+    //    read-only caller converges in memory only: the payload is the same and
+    //    the operator's `quotas.json` is untouched.
     let mut quotas = Quotas::load(dir);
-    if quotas.apply_config_limits(view) {
+    if quotas.apply_config_limits(view) && !read_only {
         let _ = quotas.save(dir);
     }
     payload.insert(

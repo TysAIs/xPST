@@ -182,20 +182,57 @@ fn mutating_classification_matches_python() {
     assert_eq!(rust, python, "consent tiers drifted from _MUTATING_TOOLS");
 }
 
+/// The registry's tier is the Python tier, EXCEPT for the tools this build
+/// deliberately gates harder.
+///
+/// The audit's parity rule is "classify by real effect": a tool that writes is
+/// gated even when Python left it out of `_MUTATING_TOOLS`. The divergence is
+/// therefore one-directional and explicit — a tool may be gated MORE than Python
+/// gates it, never less — and every name below is a tool that writes to disk
+/// while Python classifies it read-only.
 #[test]
-fn registry_rows_carry_the_python_consent_tier() {
+fn registry_rows_carry_the_python_consent_tier_or_gate_harder() {
+    /// Tools this build gates although Python does not, with the write that
+    /// justifies it. A tool may never be LESS gated than Python.
+    const GATED_HARDER: &[(&str, &str)] = &[
+        (
+            "xpst_byo_app",
+            "writes the credential store and config.yaml",
+        ),
+        ("xpst_setup_start", "writes setup_transaction.json"),
+        ("xpst_setup_resume", "writes setup_transaction.json"),
+        ("xpst_setup_reset", "deletes setup_transaction.json"),
+        ("xpst_schedule_pause", "writes schedule.paused.json"),
+        (
+            "xpst_analytics",
+            "`live: true` collects from every platform API and writes snapshots",
+        ),
+    ];
+
     let configured = guard::mutating_names();
     let mut problems = Vec::new();
     for entry in registry().entries() {
-        let expected = if configured.contains(entry.name) {
-            Consent::Mutating
-        } else {
-            Consent::ReadOnly
-        };
-        if entry.consent != expected {
+        let gated = !matches!(entry.consent, Consent::ReadOnly);
+        let python_gates = configured.contains(entry.name);
+        let documented = GATED_HARDER.iter().any(|(name, _)| *name == entry.name);
+
+        if python_gates && !gated {
             problems.push(format!(
-                "{}: registry says {:?}, _MUTATING_TOOLS says {:?}",
-                entry.name, entry.consent, expected
+                "{}: Python gates it (_MUTATING_TOOLS) but the registry says {:?}",
+                entry.name, entry.consent
+            ));
+        }
+        if gated && !python_gates && !documented {
+            problems.push(format!(
+                "{}: gated ({:?}) but not in _MUTATING_TOOLS and not a documented \
+                 gate-harder divergence",
+                entry.name, entry.consent
+            ));
+        }
+        if documented && !gated {
+            problems.push(format!(
+                "{}: listed as a gate-harder divergence but classified {:?}",
+                entry.name, entry.consent
             ));
         }
     }
@@ -416,12 +453,15 @@ fn read_only_actions_match_python() {
     }
     python.sort();
 
-    let mut rust: Vec<(String, Vec<String>)> = guard::READ_ONLY_ACTIONS
+    let mut rust: Vec<(String, Vec<String>)> = registry()
+        .entries()
         .iter()
-        .map(|(tool, actions)| {
-            let mut actions: Vec<String> = actions.iter().map(|a| a.to_string()).collect();
+        .filter(|entry| !entry.read_actions().is_empty())
+        .map(|entry| {
+            let mut actions: Vec<String> =
+                entry.read_actions().iter().map(|a| a.to_string()).collect();
             actions.sort();
-            (tool.to_string(), actions)
+            (entry.name.to_string(), actions)
         })
         .collect();
     rust.sort();
@@ -436,10 +476,14 @@ fn read_only_actions_match_python() {
 /// the generated docs and the security audit keep telling the truth about it.
 #[test]
 fn read_only_action_tools_are_still_mutating() {
-    for (tool, _) in guard::READ_ONLY_ACTIONS {
+    for entry in registry().entries() {
+        if entry.read_actions().is_empty() {
+            continue;
+        }
         assert!(
-            guard::MUTATING_TOOLS.contains(tool),
-            "{tool} has read actions but is not in MUTATING_TOOLS"
+            guard::MUTATING_TOOLS.contains(&entry.name),
+            "{} has read actions but is not in MUTATING_TOOLS",
+            entry.name
         );
     }
 }

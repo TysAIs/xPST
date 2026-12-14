@@ -31,10 +31,35 @@ use crate::tools::{Handler, ToolContext};
 const PYTHON_REGISTRY: &str = include_str!("../tests/fixtures/python_tool_registry.json");
 
 /// Whether a call changes state or can publish to a real account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// The tier is a property of the TOOL, and it is decided by what the handler
+/// actually does — not by what the Python registry happened to list. A tool that
+/// writes to disk is gated even when Python left it out of `_MUTATING_TOOLS`,
+/// because `XPST_MCP_READONLY=1` is a promise that the server cannot change the
+/// operator's profile, and a tool that rewrites `config.yaml` breaks it whether
+/// or not the write reaches a platform.
+///
+/// Deliberately NOT `PartialEq`: the per-call variant carries a function
+/// pointer, and comparing those is meaningless (the compiler warns about it).
+/// Match on the variant instead.
+#[derive(Debug, Clone, Copy)]
 pub enum Consent {
+    /// Never gated: every call only reads. A read that cannot answer is an
+    /// error, never a write.
     ReadOnly,
+    /// Gated on every call, whatever the arguments.
     Mutating,
+    /// Gated per CALL: the predicate says whether THIS call only reads.
+    ///
+    /// The predicate is the tool's own reading of its arguments — the same field
+    /// the handler branches on (`action` for `xpst_publish_job`, `dry_run` for
+    /// the publishing tools, `platform`/`app_id`/`clear` for `xpst_byo_app`) — so
+    /// the guard cannot disagree with the handler about what a call does.
+    ///
+    /// Fail-closed is the point: a predicate returns `true` only for the shapes
+    /// it positively recognises, so an absent, unrecognised or mistyped argument
+    /// is gated and cannot become a read bypass.
+    ReadOnlyWhen(fn(&Value) -> bool),
 }
 
 /// How much of a tool this build actually implements.
@@ -101,7 +126,38 @@ impl ToolEntry {
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.consent == Consent::ReadOnly
+        matches!(self.consent, Consent::ReadOnly)
+    }
+
+    /// True when this call of the tool only reads.
+    ///
+    /// The predicate is the tool's own reading of its arguments — no trimming,
+    /// no defaulting. A non-boolean, empty or absent value is NOT a read (a
+    /// handler may default an absent argument to a read, but the guard must not
+    /// infer one from a missing field), and anything outside the tool's read
+    /// allowlist — including a value the schema would reject — is gated.
+    pub fn is_read_only_call(&self, arguments: &Value) -> bool {
+        match self.consent {
+            Consent::ReadOnly => true,
+            Consent::Mutating => false,
+            Consent::ReadOnlyWhen(predicate) => predicate(arguments),
+        }
+    }
+
+    /// The read-action names this row declares, or an empty slice when it is
+    /// not tiered per call.
+    ///
+    /// Documentation and the parity test read this; the guard uses the
+    /// predicate. See [`READ_ONLY_ACTION_NAMES`].
+    pub fn read_actions(&self) -> &'static [&'static str] {
+        if !matches!(self.consent, Consent::ReadOnlyWhen(_)) {
+            return &[];
+        }
+        READ_ONLY_ACTION_NAMES
+            .iter()
+            .find(|(tool, _)| *tool == self.name)
+            .map(|(_, actions)| *actions)
+            .unwrap_or(&[])
     }
 
     pub fn stub_reason(&self) -> Option<&'static str> {
@@ -168,12 +224,97 @@ struct CapturedTool {
     input_schema: Value,
 }
 
+/// `dry_run: true` — the publishing tools' read half.
+///
+/// Only a literal JSON `true` counts. The handlers read `dry_run` with
+/// `as_bool().unwrap_or(false)`, so `"true"`, `1` and `null` all mean a LIVE
+/// call; treating them as reads would let a caller bypass the gate by sending a
+/// truthy string.
+fn is_dry_run(arguments: &Value) -> bool {
+    arguments.get("dry_run").and_then(Value::as_bool) == Some(true)
+}
+
+/// `xpst_analytics`'s read half: `live: false`.
+///
+/// The handler reads `live` with `truthy()`, so a falsy value (absent, `false`,
+/// `0`, `""`, `null`) is the recorded report and a truthy one is a live
+/// collection. The predicate mirrors that exactly, so the guard and the handler
+/// cannot disagree about which half a call is.
+fn is_recorded_analytics(arguments: &Value) -> bool {
+    !truthy(arguments.get("live"))
+}
+
+/// `xpst_publish_job`'s read actions: `status` and `list`.
+///
+/// The handler defaults an ABSENT action to `status`, but the guard must not
+/// infer a read from a missing field, so an absent action stays gated.
+fn is_publish_job_read(arguments: &Value) -> bool {
+    matches!(
+        arguments.get("action").and_then(Value::as_str),
+        Some("status" | "list")
+    )
+}
+
+/// `xpst_byo_app`'s read half: a status read.
+///
+/// The handler branches on `platform` first (absent/empty is the whole-platform
+/// status), then on `clear`, then on `app_id`/`app_secret`. A call is a read only
+/// when it names a platform and asks for none of the three writers — the same
+/// order the handler uses, so the guard cannot classify a call the handler would
+/// write.
+fn is_byo_read(arguments: &Value) -> bool {
+    let platform = arguments
+        .get("platform")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if platform.is_empty() {
+        // The whole-platform status read.
+        return true;
+    }
+    !truthy(arguments.get("clear"))
+        && !truthy(arguments.get("app_id"))
+        && !truthy(arguments.get("app_secret"))
+}
+
+/// Python truthiness for a JSON argument: `""`, `0`, `false`, `null`, `[]` and
+/// `{}` are all falsy, and an absent key is `None`.
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|value| value != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+/// The read-action names each per-call tool declares, for the parity test and
+/// the generated docs.
+///
+/// The guard does not read this table — it calls the row's predicate, which is
+/// the tool's own reading of its arguments. This table is the *documented*
+/// vocabulary, and `tests/parity.rs` asserts it against the Python
+/// `_READ_ONLY_ACTIONS` so a tool that gains or loses a read action on one side
+/// fails there instead of silently diverging.
+///
+/// `xpst_byo_app`, the publishing tools and `xpst_analytics` are tiered per call
+/// in this build but are NOT in Python's `_READ_ONLY_ACTIONS` (Python gates them
+/// by name or not at all), so they are absent here: the parity test compares only
+/// the tools both sides tier per call.
+pub const READ_ONLY_ACTION_NAMES: &[(&str, &[&str])] = &[("xpst_publish_job", &["status", "list"])];
+
 /// The surface, in Python's order. Names are `&'static str` here so the parity
 /// test can compare them with the Python source without allocating.
 const ENTRIES: &[(&str, Consent, Implementation)] = &[
     (
         "xpst_run",
-        Consent::Mutating,
+        // `dry_run: true` fetches and plans without publishing; a live run
+        // publishes to real accounts. Tiered per call so a dry run stays
+        // available under `XPST_MCP_READONLY=1` — the shipped handler's own
+        // contract ("`dry_run` is always allowed").
+        Consent::ReadOnlyWhen(is_dry_run),
         // Two `json.dumps` calls in the shipped handler: the batch payload is
         // compact, the dry-run payload is `indent=2`.
         Implementation::PortedByPayload {
@@ -183,7 +324,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_post",
-        Consent::Mutating,
+        // `dry_run: true` is the shipped handler's plan document and contacts
+        // nothing; a live post publishes to real accounts.
+        Consent::ReadOnlyWhen(is_dry_run),
         Implementation::Ported {
             handler: crate::tools::post::run,
             render: Render::Pretty,
@@ -191,7 +334,12 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_analytics",
-        Consent::ReadOnly,
+        // `live: false` reads the ledger; `live: true` runs a real collection
+        // against every platform API (a network write of snapshots). The Rust
+        // handler answers `not_implemented` for the live half, but the tier is a
+        // property of the tool, so the live call is gated rather than left to a
+        // handler that could grow the behaviour later.
+        Consent::ReadOnlyWhen(is_recorded_analytics),
         Implementation::Ported {
             handler: crate::tools::analytics::run,
             render: Render::Compact,
@@ -291,7 +439,15 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_schedule_pause",
-        Consent::ReadOnly,
+        // Writes `schedule.paused.json` — a real file in the operator's profile.
+        // Python leaves it out of `_MUTATING_TOOLS` on the reasoning that
+        // "stopping posts is always safe", which is true of the POSTING effect
+        // and false of the WRITE: under `XPST_MCP_READONLY=1` an agent could
+        // still create a marker file, and a later `xpst_schedule_resume` (which
+        // IS gated) would then be the only way back. Gated here because the
+        // contract is "read-only mode confines writes", not "read-only mode
+        // confines posts".
+        Consent::Mutating,
         Implementation::Ported {
             handler: crate::tools::schedule::pause,
             render: Render::Compact,
@@ -307,7 +463,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_failures_retry",
-        Consent::Mutating,
+        // `dry_run: true` is the side-effect-free plan; a live retry re-uploads
+        // to a real destination.
+        Consent::ReadOnlyWhen(is_dry_run),
         Implementation::Ported {
             handler: crate::tools::batch::failures_retry,
             render: Render::Compact,
@@ -339,7 +497,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_backfill",
-        Consent::Mutating,
+        // `dry_run: true` is the shipped handler's own plan document and
+        // contacts nothing; a live backfill re-posts to real accounts.
+        Consent::ReadOnlyWhen(is_dry_run),
         Implementation::Ported {
             handler: crate::tools::batch::backfill,
             render: Render::Pretty,
@@ -363,7 +523,13 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_byo_app",
-        Consent::ReadOnly,
+        // A status read is free; `app_id`/`app_secret`/`clear` write the
+        // encrypted credential store AND rewrite `config.yaml`. Python leaves
+        // the tool out of `_MUTATING_TOOLS` because the write never reaches a
+        // platform account, which is the wrong test for a read-only mode: the
+        // operator's profile is exactly what `XPST_MCP_READONLY=1` protects.
+        // Tiered per call so the status read stays available under it.
+        Consent::ReadOnlyWhen(is_byo_read),
         Implementation::Ported {
             handler: crate::tools::byo_app::run,
             render: Render::Pretty,
@@ -426,7 +592,9 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_delete",
-        Consent::Mutating,
+        // `dry_run: true` contacts nothing and writes nothing; a live delete
+        // removes real posts.
+        Consent::ReadOnlyWhen(is_dry_run),
         Implementation::Ported {
             handler: crate::tools::delete::run,
             render: Render::Pretty,
@@ -483,7 +651,12 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_setup_start",
-        Consent::ReadOnly,
+        // Writes `setup_transaction.json`. Python's carve-out ("first-run setup
+        // happens before an operator opts into mutations") is about the POSTING
+        // consent, not about a read-only server: an operator who set
+        // `XPST_MCP_READONLY=1` asked for a server that cannot write, and a
+        // transaction file is a write.
+        Consent::Mutating,
         Implementation::Ported {
             handler: crate::tools::setup::start,
             render: Render::PrettySorted,
@@ -491,6 +664,8 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_setup_status",
+        // The one setup tool that only reads: `status()` never creates a
+        // transaction, so it stays available under `XPST_MCP_READONLY=1`.
         Consent::ReadOnly,
         Implementation::Ported {
             handler: crate::tools::setup::status,
@@ -499,7 +674,8 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_setup_resume",
-        Consent::ReadOnly,
+        // Writes `setup_transaction.json` (and may restore a recovery copy).
+        Consent::Mutating,
         Implementation::Ported {
             handler: crate::tools::setup::resume,
             render: Render::PrettySorted,
@@ -507,7 +683,8 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_setup_reset",
-        Consent::ReadOnly,
+        // Deletes `setup_transaction.json` and every recovery copy.
+        Consent::Mutating,
         Implementation::Ported {
             handler: crate::tools::setup::reset,
             render: Render::PrettySorted,
@@ -529,7 +706,11 @@ const ENTRIES: &[(&str, Consent, Implementation)] = &[
     ),
     (
         "xpst_publish_job",
-        Consent::Mutating,
+        // `create` queues real content and `cancel` changes what will go out;
+        // `status` and `list` read the local job ledger and are free — including
+        // under `XPST_MCP_READONLY`, whose contract is "no writes", not "no
+        // reads". An absent or unrecognised action is gated (fail-closed).
+        Consent::ReadOnlyWhen(is_publish_job_read),
         Implementation::Ported {
             handler: crate::tools::publish_job::run,
             render: Render::Pretty,

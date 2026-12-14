@@ -24,6 +24,15 @@
 //! `exit_code` names the shared family and `batch_status` says what happened —
 //! the same rule the CLI exits with (`xpst_publish::batch`), so an agent and a
 //! shell script cannot disagree about a run.
+//!
+//! **A run where every destination failed is an ERROR result.** The document is
+//! still the handler's own (an agent parses `results` either way), but
+//! `isError` is true whenever nothing published and at least one destination was
+//! attempted — the shipped `_handle_run`/`_handle_backfill` served that shape as
+//! a success, so an agent that only checks `isError` reported a fully failed run
+//! as a completed one. A run that published at least one destination stays a
+//! success with a `partial` status, and a run with nothing to do stays a success
+//! (nothing failed).
 
 use serde_json::{json, Value};
 
@@ -67,9 +76,16 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     // default like the CLI `run`. `dry_run: true` is always allowed. The
     // refusal comes before the destination set and before the source, so a
     // refused tool call fetches nothing and writes nothing.
+    //
+    // The refusal is an ERROR result, not a payload: an agent that only checks
+    // `isError` must not read a refused run as a completed cycle.
     let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
-        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(
+                &guard.refusal_payload().unwrap_or_else(|| json!({})),
+            ),
+        });
     }
 
     // No destination means no run: refuse before fetching anything, with the
@@ -355,6 +371,28 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         "failed_destinations": batch["failed_destinations"],
         "results": results,
     }))
+    .and_then(|payload| failed_run_is_an_error(payload, uploads, published))
+}
+
+/// Turn a batch document into an error result when every attempt failed.
+///
+/// `uploads` counts the destination rows the run attempted and `published` the
+/// ones that landed. Nothing attempted is a success (there was nothing to do);
+/// at least one attempt with nothing published is a failure, and an agent that
+/// only checks `isError` must see it as one. The document is served verbatim as
+/// the error body, so a caller that parses `results` loses nothing.
+fn failed_run_is_an_error(
+    payload: Value,
+    uploads: usize,
+    published: usize,
+) -> Result<Value, ToolError> {
+    if uploads > 0 && published == 0 {
+        return Err(ToolError::Reported {
+            message: xpst_config::python_style_json_compact(&payload)
+                .unwrap_or_else(|_| payload.to_string()),
+        });
+    }
+    Ok(payload)
 }
 
 /// `xpst_run`'s renderer, which depends on the payload.
@@ -411,9 +449,14 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
 
     // The live-publish guard: `xpst_backfill` re-posts on its own, so it is off
     // by default like the CLI `backfill`. `dry_run: true` is always allowed.
+    // The refusal is an ERROR result, not a payload.
     let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
-        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(
+                &guard.refusal_payload().unwrap_or_else(|| json!({})),
+            ),
+        });
     }
 
     let targets: Vec<String> = match &platforms {
@@ -561,14 +604,26 @@ pub fn backfill(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError
         .filter(|document| document.get("all_success").and_then(Value::as_bool) == Some(true))
         .count();
 
-    Ok(json!({
+    let payload = json!({
         "attempted": results.len(),
         "successful": successful,
         "exit_code": batch["exit_code"],
         "batch_status": batch["status"],
         "failed_destinations": batch["failed_destinations"],
         "results": results,
-    }))
+    });
+    // A backfill where every attempted destination failed is an ERROR result:
+    // `attempted`/`successful` alone are counts, and an agent that only checks
+    // `isError` read a fully failed backfill as a completed one. Nothing
+    // attempted stays a success (there was nothing to do).
+    let attempted = payload["attempted"].as_u64().unwrap_or(0);
+    if attempted > 0 && successful == 0 {
+        return Err(ToolError::Reported {
+            message: xpst_config::python_style_json_pretty(&payload)
+                .unwrap_or_else(|_| payload.to_string()),
+        });
+    }
+    Ok(payload)
 }
 
 /// `xpst_failures_retry`.
@@ -595,10 +650,15 @@ pub fn failures_retry(ctx: &ToolContext, arguments: &Value) -> Result<Value, Too
 
     // The live-publish guard: `xpst_failures_retry` re-posts on its own, so it
     // is off by default like the CLI `failures retry`. `dry_run: true` is
-    // always allowed. The refusal comes before the target is resolved.
+    // always allowed. The refusal comes before the target is resolved, and it is
+    // an ERROR result, not a payload.
     let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if guard.refusal().is_some() {
-        return Ok(guard.refusal_payload().unwrap_or_else(|| json!({})));
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(
+                &guard.refusal_payload().unwrap_or_else(|| json!({})),
+            ),
+        });
     }
 
     // The record as the shipped `StateManager.get_video` returns it: the RAW

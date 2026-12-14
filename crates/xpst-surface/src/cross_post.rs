@@ -181,8 +181,20 @@ fn members(group: &xpst_store::CrossPostGroup) -> Result<Vec<Member>, CrossPostE
 }
 
 /// `get_cross_post_analytics()` — the list of groups, in the ledger's order.
-pub fn groups(db: &Path) -> Result<Vec<Value>, CrossPostError> {
-    let store = xpst_store::Store::open(db).map_err(CrossPostError::store)?;
+///
+/// `read_only` opens an existing ledger without creating or migrating it; a
+/// profile with no `analytics.db` answers no groups instead of materialising
+/// one.
+pub fn groups(db: &Path, read_only: bool) -> Result<Vec<Value>, CrossPostError> {
+    let store = if read_only {
+        match xpst_store::Store::open_read_only(db) {
+            Ok(store) => store,
+            Err(xpst_store::StoreError::NotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(CrossPostError::store(error)),
+        }
+    } else {
+        xpst_store::Store::open(db).map_err(CrossPostError::store)?
+    };
     let rows = store
         .get_cross_post_groups(GROUP_LIMIT, GROUP_OFFSET)
         .map_err(CrossPostError::store)?;
@@ -294,8 +306,11 @@ pub fn groups(db: &Path) -> Result<Vec<Value>, CrossPostError> {
 }
 
 /// `_handle_cross_post_analytics()`'s payload.
-pub fn payload(db: &Path) -> Result<Value, CrossPostError> {
-    let groups = groups(db)?;
+///
+/// `read_only` is threaded to [`groups`] so a read-only server never creates or
+/// migrates the ledger.
+pub fn payload(db: &Path, read_only: bool) -> Result<Value, CrossPostError> {
+    let groups = groups(db, read_only)?;
     let count = groups.len() as i64;
     Ok(object(vec![
         ("cross_post_groups", array(groups)),

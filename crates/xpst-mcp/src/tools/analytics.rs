@@ -24,8 +24,10 @@ use super::ToolContext;
 
 pub fn cross_post(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
     let db = ctx.paths.config_dir().join("analytics.db");
-    let payload = xpst_surface::cross_post::payload(&db).map_err(|error| ToolError::Handler {
-        message: error.message,
+    let payload = xpst_surface::cross_post::payload(&db, ctx.is_read_only()).map_err(|error| {
+        ToolError::Handler {
+            message: error.message,
+        }
     })?;
     Ok(xpst_config::output::to_json(&payload))
 }
@@ -51,10 +53,9 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     };
 
     let payload =
-        xpst_surface::analytics::payload(ctx.paths.config_dir(), filter).map_err(|error| {
-            ToolError::Handler {
-                message: error.message,
-            }
+        xpst_surface::analytics::payload_with(ctx.paths.config_dir(), filter, ctx.is_read_only())
+            .map_err(|error| ToolError::Handler {
+            message: error.message,
         })?;
     Ok(xpst_config::output::to_json(&payload))
 }
