@@ -207,7 +207,22 @@ def lockfile_packages(path: Path) -> list[tuple[str, str, str | None]]:
 
 
 def cargo_metadata(manifest_dir: Path, allow_network: bool) -> dict:
-    command = ["cargo", "metadata", "--locked", "--format-version", "1"]
+    # `--all-features` on purpose, matching `deny.toml`'s `[graph] all-features =
+    # true`: the lockfile carries the packages an OPTIONAL dependency needs
+    # (`xpst-auth`'s `os-keyring` feature pulls `keyring` -> `dbus-secret-service`
+    # -> `libdbus-sys`), and a plain `cargo metadata` omits them, so every one of
+    # them reported "locked, but cargo metadata reported no such package" and the
+    # gate failed on a lockfile that was correct. Pricing the whole graph is also
+    # the stricter reading: a feature that is off today can be turned on by a
+    # downstream build, and its licences have to be acceptable either way.
+    command = [
+        "cargo",
+        "metadata",
+        "--locked",
+        "--all-features",
+        "--format-version",
+        "1",
+    ]
     if not allow_network:
         command.append("--offline")
     completed = subprocess.run(

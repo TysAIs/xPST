@@ -7,7 +7,7 @@
 //!
 //! **This is the profile-path credential store.** It is the only Rust store
 //! that reads and writes `<config dir>/credentials/`, because it is the only one
-//! whose format the shipped Python engine can read back. `xpst-authflow`'s
+//! whose format the shipped Python engine can read back. The Argon2id store
 //! Argon2id file store writes the same directory in a different envelope and
 //! cannot read a Python-written entry; it stays in that crate for its own
 //! tests, but nothing on the profile path opens it

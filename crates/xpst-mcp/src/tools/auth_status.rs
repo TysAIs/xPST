@@ -27,8 +27,8 @@
 
 use jiff::Timestamp;
 use serde_json::Value;
+use xpst_auth::probe::HttpTransport;
 use xpst_surface::auth_status::{self, Surface};
-use xpst_verify::HttpTransport;
 
 use crate::error::ToolError;
 

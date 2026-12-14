@@ -52,6 +52,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opened on a path inside it; `tests/test_live_profile_isolation.py` pins the source fix
   and the guard's own negative controls.
 
+### Changed
+- **One auth crate: `xpst-authflow` and `xpst-verify` are gone (M0.6).** The
+  credential-acquisition flows (PKCE S256, the RFC 8252 loopback listener, the headless
+  paste-the-redirect shape, the app-password/personal-token shape) and the ban-risk registry
+  are now `xpst-auth::flow`; the read-only live identity probes are `xpst-auth::probe`, next
+  to the offline `ProbeSource` they already shared a trait with. Three things were deleted
+  rather than moved: `xpst-authflow`'s Argon2id + XChaCha20-Poly1305 file store (it wrote
+  `<config>/credentials/` in an envelope the shipped Python engine cannot read, and no
+  production profile ever used it — `xpst-auth::credentials::CredentialStore` is the only
+  store on the profile path), the X OAuth 2.0 PKCE flow (X's canonical credential is the
+  OAuth 1.0a user-context quartet, plan §4.1; the headless paste shape stays, and X now has
+  no default authorize endpoint because the app owner names it), and `xpst-verify`'s
+  duplicate `oauth1.rs` (the one RFC 5849 signer is `xpst-provider::oauth1::OAuth1Signer`,
+  which `xpst-provider-x`'s publishing path and the identity probe both use, so a post and a
+  status check cannot sign differently). The OS keychain is now an opt-in Cargo feature
+  (`xpst-auth/os-keyring`, OFF by default): on Linux `keyring` pulls
+  `dbus-secret-service` → `libdbus-sys`, so the default build of the workspace no longer
+  needs a `libdbus-1` development package — the `libdbus-1-dev` apt step is removed from
+  both `ci.yml` and `rust-binary-size.yml`, and `cargo test --workspace` passes with the
+  `dbus-1` pkg-config file hidden. `xpst-auth` also gains the plan §4.2 read-forward
+  migration: `read_youtube_token` reads `youtube_token.enc` first, and when only the
+  plaintext `youtube_token.json` exists it seals it into the encrypted entry (`0600`,
+  verified by a decrypt round trip) and never writes plaintext again. The standalone
+  `xpst-verify` binary is deleted with its crate; the probe is a library module now.
+
 ### Added
 - **The unified publish job model, and the plan it belongs to.** `docs/PUBLISHING-PLATFORM-PLAN.md`
   maps a best-in-class hosted cross-posting API's documented behaviour onto xPST build

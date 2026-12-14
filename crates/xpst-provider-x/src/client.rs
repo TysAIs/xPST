@@ -56,10 +56,12 @@ use crate::cost::{Cost, CostCap};
 use crate::duplicate::{DuplicatePolicy, PublicationLedger, PublishedEntry};
 use crate::error::{from_response, XError};
 use crate::media::{Media, MEDIA_CHUNK_BYTES};
-use crate::oauth1::{fresh_nonce, percent_encode, unix_timestamp, Credentials, OAuth1Signer};
 use crate::preflight::{self, PreflightReport};
 use crate::request::PublishRequest;
 use crate::transport::{Body, Method, Multipart, Request, Response, Transport, TransportError};
+use xpst_provider::oauth1::{
+    fresh_nonce, percent_encode, unix_timestamp, Credentials, OAuth1Signer,
+};
 
 /// How many `STATUS` polls one upload may spend waiting for media to process.
 ///
@@ -534,7 +536,7 @@ impl<T: Transport> XPublisher<T> {
         signed_form: &[(String, String)],
     ) -> Result<Response, XError> {
         let authorization = self.signer.authorization_header(
-            request.method,
+            request.method.as_str(),
             &request.url,
             signed_form,
             &fresh_nonce(),

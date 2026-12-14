@@ -81,11 +81,50 @@ fn binary() -> &'static str {
 const PROFILE_PATH: &str = "/tmp/xpst-sl";
 
 /// The scratch profile, wiped, so both engines see the identical directory.
+///
+/// The path is fixed (the fixture's masks depend on it), so two `cargo test`
+/// runs of this binary — a workspace run and a single-crate re-run, or two
+/// lanes — would otherwise share it and wipe each other's seeded profile
+/// mid-scenario. That shows up as a `ui_with_build` body mismatch (the seeded
+/// `index.html` vanished, so the fallback page was served) and as spurious
+/// stderr diffs, and it is a flake rather than a behaviour change. The caller
+/// holds [`profile_lock`] for the whole scenario, so only one run uses the
+/// directory at a time.
 fn fresh_profile() -> PathBuf {
     let dir = PathBuf::from(PROFILE_PATH);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch profile");
     dir
+}
+
+/// An exclusive lock on the scratch profile, held for one scenario.
+///
+/// `flock` on a sibling file, not on the profile directory: the directory is
+/// deleted and recreated between scenarios, and a lock on a deleted inode
+/// protects nothing. The lock file lives beside it and is never removed, so
+/// every run locks the same inode. Released when the guard drops (including on
+/// panic), so a failed scenario cannot wedge the next run.
+struct ProfileLock {
+    _file: std::fs::File,
+}
+
+fn profile_lock() -> ProfileLock {
+    let path = PathBuf::from(format!("{PROFILE_PATH}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .expect("open the profile lock");
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsFd;
+        // Blocking: a concurrent run waits its turn rather than failing.
+        rustix::fs::flock(file.as_fd(), rustix::fs::FlockOperation::LockExclusive)
+            .expect("lock the scratch profile");
+    }
+    ProfileLock { _file: file }
 }
 
 /// A TCP port that was free at the moment of asking.
@@ -389,6 +428,7 @@ struct Outcome {
 
 /// Run one scenario against the Rust binary.
 fn run_scenario(scenario: &Value) -> Outcome {
+    let _lock = profile_lock();
     let profile = fresh_profile();
     seed(&profile, scenario);
     let port = free_port();

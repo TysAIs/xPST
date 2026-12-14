@@ -165,7 +165,7 @@ const NOT_MEDIA_STREAM: &str = "media streaming is not ported: the byte-range re
 const NOT_MEDIA_THUMB: &str = "thumbnail rendering is not ported: it shells out to ffmpeg";
 const NOT_MEDIA_INGEST: &str =
     "media ingestion is not ported: staging writes a probe record from ffprobe";
-const NOT_CONNECT: &str = "interactive sign-in is not ported to this surface: xpst-authflow owns the flow, and no HTTP bridge exists yet";
+const NOT_CONNECT: &str = "interactive sign-in is not ported to this surface: xpst-auth::flow owns the flow, and no HTTP bridge exists yet";
 const NOT_POST: &str = "one-shot posting is not served here: use POST /api/plans then confirm and publish, which is the pipeline's own contract";
 const NOT_TOKENS: &str = "token refresh is not ported: it needs the provider refresh paths wired to the credential store";
 const NOT_RETRY: &str = "failure retry is not ported: it needs the recorded-failure store";
@@ -183,7 +183,7 @@ const NOT_WEBHOOK: &str =
 const NOT_BIO: &str = "the link-in-bio page is not ported";
 const NOT_BIO_EDIT: &str = "the link-in-bio editor is not ported";
 const NOT_OAUTH: &str =
-    "the xpst:// deep-link intake is not ported: it delivers into xpst-authflow's session store";
+    "the xpst:// deep-link intake is not ported: it delivers into xpst-auth::flow's session store";
 const NOT_METRICS: &str = "no Prometheus registry exists in the Rust engine yet";
 
 /// Every route this surface knows about, in match order.

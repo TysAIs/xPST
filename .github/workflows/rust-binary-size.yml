@@ -73,16 +73,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      # `xpst-authflow` takes keyring's `sync-secret-service` feature on Linux,
-      # which links libdbus-sys: the workspace cannot build without the dbus
-      # development headers on the runner. Without this the gate fails at
-      # `cargo build --release` with "Package dbus-1 was not found in the
-      # pkg-config search path" — red for every Rust change, and red on main.
-      - name: Install Linux system dependencies (libdbus for keyring)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends pkg-config libdbus-1-dev
-
       - name: Build release binaries
         run: cargo build --release --workspace
 

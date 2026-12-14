@@ -63,7 +63,7 @@ leaves this table is by the crate leaving the graph.
 | Advisory | Crate | What replaced it |
 |----------|-------|------------------|
 | RUSTSEC-2026-0555 | `chrono-tz` 0.10.4 | Gone. `xpst-mcp` was its only caller (one IANA-zone lookup for `scheduled_time_local`); it now uses `jiff`, which reads the platform's zoneinfo database and carries a bundled copy for targets without one (Windows). |
-| RUSTSEC-2024-0449 | `unsafe-libyaml` 0.2.11 | Gone. It was reachable only through `serde_yaml` 0.9.34+deprecated in `xpst-config` and `xpst-verify`. The maintained forks (`serde_yaml_ng`, `serde_norway`) keep the same c2rust translation under a new name, so the wrapper was replaced instead: the parser is now `serde-saphyr` (safe Rust, no C dependency, `#![forbid(unsafe_code)]`) behind this repository's own `Value`/`Mapping` model in `crates/xpst-config/src/yaml.rs`. |
+| RUSTSEC-2024-0449 | `unsafe-libyaml` 0.2.11 | Gone. It was reachable only through `serde_yaml` 0.9.34+deprecated in `xpst-config` and the crate that is now `xpst-auth::probe`. The maintained forks (`serde_yaml_ng`, `serde_norway`) keep the same c2rust translation under a new name, so the wrapper was replaced instead: the parser is now `serde-saphyr` (safe Rust, no C dependency, `#![forbid(unsafe_code)]`) behind this repository's own `Value`/`Mapping` model in `crates/xpst-config/src/yaml.rs`. |
 
 ### Cleared by upgrading
 

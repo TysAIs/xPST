@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use xpst_auth::credentials::CredentialStore;
-use xpst_authflow::risk::{evaluate, Acknowledgements, UNOFFICIAL_AUTH_PATHS};
-use xpst_authflow::AuthMode;
+use xpst_auth::flow::risk::{evaluate, Acknowledgements, UNOFFICIAL_AUTH_PATHS};
+use xpst_auth::flow::AuthMode;
 use xpst_config::output::{array, boolean, integer, null, number, object, string};
 use xpst_config::Value as YamlValue;
 use xpst_core::content::content_profile;

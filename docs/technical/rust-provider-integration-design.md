@@ -8,6 +8,15 @@ missing, and the order in which to close the gap.
 `c2a6953ffede3f738b849bb10bb4852878915ea9` (the commit this branch was cut from).
 Re-resolve them with the command in [Appendix A](#appendix-a--re-resolving-the-evidence).
 
+> **Superseded in part by M0.6.** `crates/xpst-authflow` and `crates/xpst-verify`
+> are gone: the acquisition flows and the ban-risk registry are `xpst-auth::flow`,
+> the live read-only probes are `xpst-auth::probe`, and the one OAuth 1.0a signer is
+> `xpst-provider::oauth1`. Every `crates/xpst-authflow/...` and
+> `crates/xpst-verify/...` path below therefore names a file that has moved (the
+> module and line survive; the crate prefix does not), and the two-store comparison
+> in §2.1 is now history — the Argon2id store was deleted, so `xpst-auth` is the
+> only store on the profile path. The analysis is otherwise unchanged.
+>
 > **Superseded in part by M0.4.** The knowledge base, live chat and stream relay,
 > the link-in-bio page, the caption generator, transcript lookup and the Messenger
 > auto-replier were removed from the Rust tree, together with `crates/xpst-app` and
