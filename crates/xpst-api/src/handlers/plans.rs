@@ -42,6 +42,40 @@ fn unknown_plan() -> Response {
     )
 }
 
+/// The pause, as an HTTP refusal — `409` with the typed `POSTING_PAUSED` code.
+///
+/// `None` means "not paused, carry on". The pause is the deployment's own
+/// `schedule.posting_paused` plus `XPST_POSTING_PAUSED`, read through the same
+/// `xpst_publish::window::posting_pause_reason` the CLI and the MCP tools use, so
+/// the three surfaces cannot disagree about whether this profile may publish.
+///
+/// The config is read from disk on every publish rather than cached: a pause is
+/// an operator action taken *while* the dashboard is running, so a cached answer
+/// would keep publishing after the operator paused.
+fn paused_response(context: &RequestContext<'_>) -> Option<Response> {
+    let config_dir = context.state.config_dir();
+    let document = xpst_config::ConfigDocument::read(&config_dir.join("config.yaml")).ok();
+    let paused_in_config = document
+        .as_ref()
+        .and_then(|document| document.raw().get("schedule"))
+        .and_then(|schedule| schedule.get("posting_paused"))
+        .map(xpst_surface::config_view::truthy)
+        .unwrap_or(false);
+    let env = |name: &str| std::env::var(name).ok();
+    let reason = xpst_publish::window::posting_pause_reason(&env, paused_in_config);
+    if reason.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "Posting is paused ({reason}): nothing was published. Clear the pause to publish again."
+    );
+    Some(blocked_error(
+        StatusCode::CONFLICT,
+        xpst_publish::guard::POSTING_PAUSED,
+        message,
+    ))
+}
+
 /// Everything the local planner can say about one request.
 struct Preview {
     value: Value,
@@ -680,6 +714,17 @@ pub async fn publish(context: &RequestContext<'_>) -> Response {
                 "Confirm this plan before publishing it.",
             );
         }
+    }
+
+    // ── The pause, before anything else ────────────────────────────────────
+    //
+    // A paused deployment publishes nothing, on every surface. The HTTP publish
+    // path used to reach the pipeline without asking, so a paused deployment
+    // still published from the dashboard. The pause is read from the profile's
+    // own `config.yaml` and from `XPST_POSTING_PAUSED`, the same two switches the
+    // CLI and the MCP tools read.
+    if let Some(response) = paused_response(context) {
+        return response;
     }
 
     if dry_run {

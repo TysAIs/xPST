@@ -63,7 +63,7 @@ const DUE_ENTRY: &str = r#"[{"id": "e-live", "scheduled_time": "2020-01-01T00:00
 /// A state document with one record missing YouTube and one recorded failure,
 /// both with their file present: `backfill` and `failures retry` would attempt
 /// them.
-const STATE: &str = r#"{"version": 2, "posted_videos": {"tiktok:111": {"caption": "one", "posted_to": {}, "errors": {"youtube": {"error": "boom"}}}}, "health": {"total_processed": 1, "platforms": {}}}"#;
+const STATE: &str = r#"{"version": 2, "posted_videos": {"tiktok:111": {"caption": "one", "posted_to": {"youtube": {"id": "yt-post-1", "url": "https://youtube.com/shorts/yt-post-1"}}, "errors": {"youtube": {"error": "boom"}}}}, "health": {"total_processed": 1, "platforms": {}}}"#;
 
 fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_xpst")
@@ -275,3 +275,194 @@ fn a_false_spelling_still_refuses() {
     assert_eq!(code, 1, "`0` must not allow a live publish: {stdout}");
     assert!(stdout.contains("LIVE_PUBLISH_DISABLED"), "{stdout}");
 }
+
+// ── The pause is absolute ──────────────────────────────────────────────────
+//
+// The Dec 14 audit found the pause was not: the manual surfaces (`post`,
+// `xpst_post`) never asked the live guard at all, and the pause itself was
+// consulted inside the deferral *behind* the posting-window check, so a paused
+// deployment published all day and refused only at night. These rows drive the
+// real binary, so they pin the process-level behaviour rather than a decision
+// table.
+
+/// A profile whose `config.yaml` says `schedule.posting_paused: true`.
+fn paused(name: &str) -> Profile {
+    let profile = seeded(name);
+    profile.write(
+        "config.yaml",
+        &format!("{ONE_DESTINATION_CONFIG}schedule:\n  posting_paused: true\n"),
+    );
+    profile
+}
+
+/// A text post request the manual surfaces accept: a caption and one
+/// destination, no media file needed.
+const POST_ARGS: [&str; 6] = [
+    "post",
+    "--text",
+    "hello from the pause test",
+    "--platforms",
+    "bluesky",
+    "--json",
+];
+
+#[test]
+fn a_paused_deployment_refuses_a_manual_post_even_with_the_switch() {
+    // The manual path used to exempt itself from the guard entirely, so a paused
+    // deployment published through `xpst post` all day.
+    let profile = paused("post-paused");
+    let before = tree(&profile);
+    let (code, stdout) = run(&profile, &POST_ARGS, &[("XPST_ALLOW_LIVE_PUBLISH", "1")]);
+    assert_eq!(code, 1, "a paused post must refuse: {stdout}");
+    assert!(
+        stdout.contains("POSTING_PAUSED"),
+        "the refusal names its code: {stdout}"
+    );
+    assert!(
+        stdout.contains("posting is paused"),
+        "the refusal says why: {stdout}"
+    );
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused post wrote into the profile"
+    );
+}
+
+#[test]
+fn a_paused_deployment_refuses_a_manual_post_inside_the_window() {
+    // The clock is pinned INSIDE 08:00-23:00 local. Before the fix the window
+    // check ran first and returned "publish", so the pause was never consulted.
+    let profile = paused("post-paused-inside");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &POST_ARGS,
+        &[
+            ("XPST_ALLOW_LIVE_PUBLISH", "1"),
+            ("XPST_NOW_MS", INSIDE_WINDOW_MS),
+        ],
+    );
+    assert_eq!(
+        code, 1,
+        "a paused post inside the window must refuse: {stdout}"
+    );
+    assert!(stdout.contains("POSTING_PAUSED"), "{stdout}");
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused post wrote into the profile"
+    );
+}
+
+#[test]
+fn an_unpaused_manual_post_without_the_switch_refuses() {
+    // Gate L: `post` is a live surface, so it needs the switch like every other
+    // one. It used to publish with no switch at all.
+    let profile = seeded("post-no-switch");
+    let before = tree(&profile);
+    let (code, stdout) = run(&profile, &POST_ARGS, &[]);
+    assert_eq!(code, 1, "a post with no switch must refuse: {stdout}");
+    assert!(
+        stdout.contains("LIVE_PUBLISH_DISABLED"),
+        "the refusal names its code: {stdout}"
+    );
+    assert!(
+        stdout.contains("XPST_ALLOW_LIVE_PUBLISH=1"),
+        "the refusal names the switch: {stdout}"
+    );
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused post wrote into the profile"
+    );
+}
+
+#[test]
+fn a_paused_deployment_refuses_a_batch_run_even_with_the_switch() {
+    let profile = paused("run-paused");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &["run", "--json"],
+        &[("XPST_ALLOW_LIVE_PUBLISH", "1")],
+    );
+    assert_eq!(code, 1, "a paused run must refuse: {stdout}");
+    assert!(stdout.contains("POSTING_PAUSED"), "{stdout}");
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused run wrote into the profile"
+    );
+}
+
+#[test]
+fn a_paused_deployment_refuses_a_delete_even_with_the_switch() {
+    // A delete is a live action: it reaches a real account exactly as a publish
+    // does, so the pause covers it.
+    let profile = paused("delete-paused");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &["delete", "tiktok:111", "--json"],
+        &[("XPST_ALLOW_LIVE_PUBLISH", "1")],
+    );
+    assert_eq!(code, 1, "a paused delete must refuse: {stdout}");
+    assert!(stdout.contains("POSTING_PAUSED"), "{stdout}");
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused delete wrote into the profile"
+    );
+}
+
+#[test]
+fn a_delete_without_the_switch_refuses() {
+    let profile = seeded("delete-no-switch");
+    let before = tree(&profile);
+    let (code, stdout) = run(&profile, &["delete", "tiktok:111", "--json"], &[]);
+    assert_eq!(code, 1, "a delete with no switch must refuse: {stdout}");
+    assert!(stdout.contains("LIVE_PUBLISH_DISABLED"), "{stdout}");
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a refused delete wrote into the profile"
+    );
+}
+
+#[test]
+fn a_delete_dry_run_needs_no_switch_and_contacts_nothing() {
+    let profile = seeded("delete-dry");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &["delete", "tiktok:111", "--dry-run", "--json"],
+        &[],
+    );
+    assert_eq!(code, 0, "a delete dry run is always allowed: {stdout}");
+    assert!(stdout.contains("\"dry_run\": true"), "{stdout}");
+    assert_eq!(tree(&profile), before, "a dry run wrote into the profile");
+}
+
+#[test]
+fn an_unpaused_delete_with_the_switch_reports_the_honest_not_implemented() {
+    // The provider delete call is not wired to the CLI yet, so a live delete must
+    // say so per destination and leave the record alone — never claim a removal.
+    let profile = seeded("delete-live");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &["delete", "tiktok:111", "--json"],
+        &[("XPST_ALLOW_LIVE_PUBLISH", "1")],
+    );
+    assert_eq!(code, 1, "an unported delete exits 1: {stdout}");
+    assert!(stdout.contains("DELETE_NOT_IMPLEMENTED"), "{stdout}");
+    assert_eq!(
+        tree(&profile),
+        before,
+        "a delete that did nothing rewrote state"
+    );
+}
+
+/// 2026-12-04T16:00:00Z — 09:00 in America/Denver, INSIDE the 8-23 window.
+const INSIDE_WINDOW_MS: &str = "1796400000000";

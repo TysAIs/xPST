@@ -88,7 +88,7 @@ pub fn run(
     // default like `run`. `--dry-run` is always allowed. The refusal sits after
     // the destination set (a backfill with nothing connected is a diagnosis) and
     // before the state read, so a refused backfill writes nothing.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if let Some(message) = guard.refusal() {
         if json_mode {
             let _ =

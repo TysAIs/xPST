@@ -57,6 +57,7 @@ pub fn run(
     };
     let config_dir = view.config_dir().to_path_buf();
     let env = |name: &str| std::env::var(name).ok();
+    let host = Host::new(&view, &config_dir, &env);
 
     // ── 1. The pause marker ────────────────────────────────────────────────
     let pause = xpst_state::schedule::pause_state(&config_dir);
@@ -80,8 +81,9 @@ pub fn run(
     // so it is off by default like `run`. `--dry-run` is always allowed. The
     // refusal sits after the pause marker (a paused queue is the operator's own
     // answer) and before `get_due()`, so a refused tick claims nothing and
-    // leaves the queue untouched.
-    let guard = xpst_publish::guard::live_guard(&env, dry_run);
+    // leaves the queue untouched. `live_guard_for` also honours
+    // `schedule.posting_paused`, which the queue marker does not cover.
+    let guard = xpst_publish::guard::live_guard_for(&env, dry_run, &host);
     if let Some(message) = guard.refusal() {
         if json_mode {
             let _ =

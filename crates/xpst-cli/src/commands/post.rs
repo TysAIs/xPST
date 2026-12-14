@@ -161,11 +161,16 @@ pub fn run(
     exit::SUCCESS
 }
 
-/// The live half: run the window, publish through the pipeline, render the
-/// report.
+/// The live half: run the guard, the window, publish through the pipeline,
+/// render the report.
 ///
-/// The order is the safety order, and it is the shipped engine's:
+/// The order is the safety order, and it is the shipped engine's — with the
+/// pause and the live switch in front of it:
 ///
+/// 0. **the live guard** ([`xpst_publish::guard::live_guard_for`]): a paused
+///    deployment refuses here, whatever the hour, and so does a deployment with
+///    no `XPST_ALLOW_LIVE_PUBLISH=1`. `post` used to exempt itself from the
+///    guard entirely, so a paused deployment published through it all day;
 /// 1. the destination set, the content verdict and the pre-upload refusals
 ///    (inside `publish_live`);
 /// 2. the plan — *would anything publish?* — so a post nothing could publish is
@@ -189,6 +194,26 @@ fn run_live(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    // ── 0. The live guard: the pause first, then the switch ────────────────
+    //
+    // `post` is a manual surface, but "manual" is not "exempt": a paused
+    // deployment publishes nothing, and a live publish still needs
+    // `XPST_ALLOW_LIVE_PUBLISH=1` (Gate L). The refusal comes before the clock,
+    // before the destination set and before any credential is read, so a refused
+    // post writes nothing at all.
+    let guard = xpst_publish::guard::live_guard_for(env, false, host);
+    if let Some(message) = guard.refusal() {
+        if json_mode {
+            let payload = guard
+                .refusal_payload()
+                .unwrap_or_else(|| serde_json::json!({}));
+            let _ = write_python_json_value(out, &payload);
+        } else if !quiet {
+            let _ = xpst_surface::wrap::print_error(out, "Error: ", message);
+        }
+        return exit::GENERAL;
+    }
+
     let now = xpst_publish::now(env);
     let account = |platform: &str| {
         let handle = view.python_text(platform, "username");
@@ -269,6 +294,7 @@ pub fn build_adapter(
 /// The plain-text rendering of a live outcome.
 fn render_live(outcome: &LiveOutcome) -> String {
     match outcome {
+        LiveOutcome::Paused { message, .. } => format!("Refused: {message}\n"),
         LiveOutcome::Window(verdict) => {
             let payload = verdict.to_payload();
             let message = payload

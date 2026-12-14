@@ -26,6 +26,7 @@ pub mod best_time;
 pub mod byo_app;
 pub mod capabilities;
 pub mod config_show;
+pub mod delete;
 pub mod disconnect;
 pub mod followers;
 pub mod health;

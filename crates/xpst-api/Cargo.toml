@@ -31,6 +31,10 @@ xpst-media = { path = "../xpst-media" }
 # so a number cannot disagree between surfaces.
 xpst-store = { path = "../xpst-store" }
 xpst-surface = { path = "../xpst-surface" }
+# The pause and the live guard are the publish crate's: the HTTP surface must
+# refuse a paused deployment with the same code and sentence the CLI and the MCP
+# tools use, so it reads the one implementation instead of re-deriving it.
+xpst-publish = { path = "../xpst-publish" }
 jiff = { workspace = true }
 
 [dev-dependencies]

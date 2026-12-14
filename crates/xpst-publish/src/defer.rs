@@ -33,7 +33,7 @@ use jiff::ZonedDateTime;
 use serde_json::{json, Value};
 
 use crate::request::PostRequest;
-use crate::window::{deferral_note, posting_pause_reason, PostingWindow, DEFERRABLE_ROUTES};
+use crate::window::{posting_pause_reason, PostingWindow, DEFERRABLE_ROUTES};
 
 /// The route a text post takes, which is the one route with no media.
 pub const TEXT_ROUTE: &str = "text";
@@ -122,11 +122,28 @@ pub struct DeferContext<'a> {
 /// `route` is the content verdict's route (`text`, `video`, `image`,
 /// `carousel`). `None` means "publish now": inside the window, `--now`, or a
 /// route the store cannot represent.
+///
+/// **The pause is asked FIRST, before the window.** It used to be asked after
+/// `window.is_open()` returned `None`, which made it unreachable during
+/// 08:00–23:00: a paused deployment published all day and refused only at night.
+/// A pause is a property of the deployment, not of the clock, so it is the first
+/// question here — and `--now` does not override it either, because `--now` is a
+/// human saying "post now, I know it's midnight", not "ignore the pause".
 pub fn defer_manual_post(
     context: &DeferContext<'_>,
     request: &PostRequest,
     route: &str,
 ) -> Option<WindowVerdict> {
+    // F3: a paused deployment must not be able to accumulate a queue, and must
+    // not publish either. The deferral is where an implicit post becomes a
+    // schedule entry, so the guard lives here and covers every surface that
+    // defers (CLI post, MCP xpst_post) — and it is asked before the window so
+    // the daytime path cannot skip it.
+    let pause_reason = posting_pause_reason(context.env, context.posting_paused_in_config);
+    if !pause_reason.is_empty() {
+        return Some(paused_verdict(&pause_reason));
+    }
+
     // `--now` / `"force": true` is a human saying "post now, I know it's
     // midnight". Python's caller checks this before it calls the deferral; doing
     // it here as well keeps the function total, so no surface can forget.
@@ -146,22 +163,6 @@ pub fn defer_manual_post(
     let fire_at = resume
         .checked_add(jiff::Span::new().minutes(1))
         .unwrap_or_else(|_| resume.clone());
-
-    let pause_reason = posting_pause_reason(context.env, context.posting_paused_in_config);
-    if !pause_reason.is_empty() {
-        // The note's own sentence, so the dry run and the live run say the same
-        // thing about the same pause.
-        let note = deferral_note(route, request.now, window, &pause_reason)
-            .expect("outside the window with a pause reason");
-        return Some(WindowVerdict::Paused {
-            reason: note.reason.to_owned(),
-            message: format!(
-                "Posting is paused ({pause_reason}): this post was NOT queued and nothing was \
-                 uploaded. The schedule store was not written. Fire it deliberately with --now, \
-                 or clear the pause to allow deferral."
-            ),
-        });
-    }
 
     // A media route with nothing resolved cannot be queued; a TEXT route is the
     // modality with no media by definition.
@@ -195,6 +196,22 @@ pub fn defer_manual_post(
         ),
         entry,
     })
+}
+
+/// The paused verdict, in the shipped shape.
+///
+/// One constructor so the deferral and the live guard cannot word the same fact
+/// two ways: `paused: true`, `deferred: false`, `reason: "posting_paused"`, and a
+/// sentence that says nothing was queued and nothing was uploaded.
+#[must_use]
+pub fn paused_verdict(pause_reason: &str) -> WindowVerdict {
+    WindowVerdict::Paused {
+        reason: "posting_paused".to_owned(),
+        message: format!(
+            "Posting is paused ({pause_reason}): this post was NOT queued and nothing was \
+             uploaded. The schedule store was not written. Clear the pause to publish again."
+        ),
+    }
 }
 
 /// Write the schedule entry and return it.
@@ -393,6 +410,47 @@ mod tests {
         let ctx = context(&dir, &env, at(9, 0), false);
         assert!(defer_manual_post(&ctx, &text_request(), "text").is_none());
         assert!(!dir.join("schedule.json").exists());
+    }
+
+    #[test]
+    fn at_nine_am_a_paused_deployment_still_refuses() {
+        // The defect this pins: the pause used to be asked AFTER the window, so
+        // inside 08:00-23:00 the function returned `None` (publish) and the pause
+        // was never consulted. A paused deployment posted all day.
+        let dir = scratch("paused-inside");
+        let env = |name: &str| (name == "XPST_POSTING_PAUSED").then(|| "1".to_owned());
+        let ctx = context(&dir, &env, at(9, 0), false);
+        let verdict = defer_manual_post(&ctx, &text_request(), "text").expect("a refusal");
+        assert!(verdict.is_refusal(), "{verdict:?}");
+        let WindowVerdict::Paused { reason, message } = verdict else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(reason, "posting_paused");
+        assert!(message.contains("NOT queued"), "{message}");
+        assert!(!dir.join("schedule.json").exists(), "the store was written");
+    }
+
+    #[test]
+    fn at_nine_am_a_config_pause_still_refuses() {
+        let dir = scratch("paused-inside-config");
+        let env = |_: &str| None;
+        let ctx = context(&dir, &env, at(9, 0), true);
+        let verdict = defer_manual_post(&ctx, &text_request(), "text").expect("a refusal");
+        assert!(verdict.is_refusal(), "{verdict:?}");
+        assert!(!dir.join("schedule.json").exists(), "the store was written");
+    }
+
+    #[test]
+    fn the_now_flag_does_not_override_the_pause() {
+        // `--now` is "post now, I know it's midnight", not "ignore the pause".
+        let dir = scratch("paused-now");
+        let env = |name: &str| (name == "XPST_POSTING_PAUSED").then(|| "1".to_owned());
+        let ctx = context(&dir, &env, at(3, 0), false);
+        let mut request = text_request();
+        request.now = true;
+        let verdict = defer_manual_post(&ctx, &request, "text").expect("a refusal");
+        assert!(verdict.is_refusal(), "{verdict:?}");
+        assert!(!dir.join("schedule.json").exists(), "the store was written");
     }
 
     #[test]
