@@ -8,6 +8,15 @@ missing, and the order in which to close the gap.
 `c2a6953ffede3f738b849bb10bb4852878915ea9` (the commit this branch was cut from).
 Re-resolve them with the command in [Appendix A](#appendix-a--re-resolving-the-evidence).
 
+> **Superseded in part by M0.4.** The knowledge base, live chat and stream relay,
+> the link-in-bio page, the caption generator, transcript lookup and the Messenger
+> auto-replier were removed from the Rust tree, together with `crates/xpst-app` and
+> `crates/xpst-provider-meta`. Rows 3, 7, 14 and 15 below and the Messenger rows in
+> §1.3 therefore cite modules that no longer exist: those commands are now plain
+> `NOT_IMPLEMENTED` stubs with no Rust half at all, and they are out of scope for
+> the cross-poster. The rest of the document is unchanged and still describes the
+> gap it was written to describe.
+
 This document does not authorise a live publish. Posting stays paused; a Rust
 publishing path is proven with fixtures and a dry run until the operator says
 otherwise.
@@ -79,19 +88,19 @@ entry answers `NOT_IMPLEMENTED`
 |---|---|---|---|---|---|
 | 1 | `auth` | `crates/xpst-cli/src/commands/auth.rs:51` (local branches only); `crates/xpst-auth/src/probe.rs:37` (offline probe); `crates/xpst-authflow/src/flow.rs:367` (loopback), `:444` (headless paste), `:526` (app password) | `src/xpst/cli.py:3599` → `src/xpst/connect.py:2052` | **partial** | The network half: `auth status` needs a live `ProbeSource` (only `OfflineProbe` exists, `crates/xpst-auth/src/probe.rs:360`); `auth <platform>` needs the token-endpoint POST that `crates/xpst-authflow/src/flow.rs:285` only *prepares* |
 | 2 | `backfill` | `crates/xpst-pipeline/src/pipeline.rs:281` (publish), `crates/xpst-state/src/manager.rs:101` (state) | `src/xpst/cli.py:1921` → `src/xpst/engine.py:1325` | **absent** | Candidate selection over `posted_videos` (which destinations are missing) and the publish path itself |
-| 3 | `chat timeline` | `crates/xpst-surface/src/chat.rs:179` (readiness only) | `src/xpst/cli.py:8557` → `src/xpst/chat/aggregate.py:444` | **absent** | The three vendor readers (Twitch/Kick/YouTube chat) and the merge; the Rust chat surface only reports *readiness* |
+| 3 | `chat timeline` | *(removed in M0.4 — was `crates/xpst-surface/src/chat.rs:179`, readiness only)* | `src/xpst/cli.py:8557` → `src/xpst/chat/aggregate.py:444` | **absent** | The three vendor readers (Twitch/Kick/YouTube chat) and the merge; the Rust chat surface only reports *readiness* |
 | 4 | `delete` | `crates/xpst-state/src/manager.rs:228` (`remove_post`), `:259` (tombstone); `crates/xpst-provider-bluesky/src/provider.rs:473` (the only provider delete) | `src/xpst/cli.py:4541` → `src/xpst/engine.py:1393` | **absent** | A per-provider delete contract (YouTube/X/Instagram have none) and the id-resolution + confirmation guard |
 | 5 | `failures retry` | `crates/xpst-state/src/manager.rs:174` (`record_failure`) | `src/xpst/cli.py:5756` → `src/xpst/services/recovery_service.py:196`, `:289` | **absent** | Target resolution (video + platform → local file) and the re-publish |
 | 6 | `health` | `crates/xpst-limits/src/cooldowns.rs:60` (cooldown view), `crates/xpst-auth/src/canonical.rs:312` (auth table), `crates/xpst-state` (statistics) | `src/xpst/cli.py:2322` → `src/xpst/engine.py:1840` | **partial** | The command handler itself, plus five of the eight blocks Python assembles: source health, circuit breakers, quota status, stored-session ages (`src/xpst/cli.py:88`) and the network probe. Only `platforms`, `rate_limit_cooldowns` and `state` have Rust producers |
-| 7 | `messenger check-comments` | `crates/xpst-provider-meta/src/lib.rs:1` (five-line stub) | `src/xpst/cli.py:5128` → `src/xpst/platforms/messenger.py:528` | **absent** | The whole Meta messaging adapter (Graph `/me/messages`, comment scan, reply rules) |
+| 7 | `messenger check-comments` | *(removed in M0.4 — was `crates/xpst-provider-meta/src/lib.rs:1`, a five-line stub)* | `src/xpst/cli.py:5128` → `src/xpst/platforms/messenger.py:528` | **absent** | The whole Meta messaging adapter (Graph `/me/messages`, comment scan, reply rules) |
 | 8 | `onboard` | `crates/xpst-surface/src/setup_transaction.rs` (the `setup`/`wizard` transaction, ported) | `src/xpst/cli.py:2894` → `src/xpst/connect.py:2013` | **partial** | `test_connections` (live) and the delegation to `connect`; the resumable transaction underneath is already ported and byte-compared (the comparison was made while the parity harness existed; `crates/xpst-surface/tests/setup_transaction.rs` is Rust-only now, zero `include_str!`, removed with the harness in M0.2) |
 | 9 | `post` | `crates/xpst-publish/src/live.rs:1` (the composition root), `crates/xpst-publish/src/bluesky.rs:1` (the `DestinationPublisher`), `crates/xpst-publish/src/state_sink.rs:1` (`state.json`), `crates/xpst-publish/src/defer.rs:1` (the posting window) | `src/xpst/cli.py:1096` → `src/xpst/services/post_service.py:244`, `src/xpst/services/upload_service.py:94` | **implemented** (Bluesky) | Text posts publish through the pipeline and write `state.json`; the live document was replayed from `crates/xpst-publish/tests/fixtures/python_post_live.json` (17 of 20 rows byte-compared; the three recorded-divergence rows are pinned Rust-side by `crates/xpst-publish/tests/live_branches.rs`). The fixture and its replay were removed with the parity harness in M0.2; `live_branches.rs` is now the whole of that coverage. Media encode (no Rust encoder exists) and the YouTube/X/Instagram adapters are tranche 6 |
 | 10 | `refresh-tokens` | `crates/xpst-authflow/src/flow.rs:285` (request params), `crates/xpst-auth/src/credentials.rs:150` (store write) | `src/xpst/cli.py:4268` → `src/xpst/token_refresh.py:350` | **absent** | The token-endpoint POST, the due-token selection, and the bounded retry/deadline policy |
 | 11 | `run` | `crates/xpst-pipeline/src/pipeline.rs:281` | `src/xpst/cli.py:641` → `src/xpst/engine.py:552` | **absent** | The source fetch (`crates/xpst-source/src/lib.rs:1` is a stub), the pidfile guard, and `post` |
 | 12 | `schedule run` | `crates/xpst-state/src/schedule.rs:61` (listing) | `src/xpst/cli.py:6710` → `src/xpst/schedule_manager.py:280` | **absent** | `get_due()` (no Rust equivalent — the schedule module lists, adds, pauses and resumes but never selects due entries) and `post` |
 | 13 | `serve` | `crates/xpst-api/src/app.rs:501` (`serve`), `:324` (`build_router`); the `dashboard`/`ui` commands now run that router from `xpst-cli` | `src/xpst/cli.py:4639` → `src/xpst/serve.py:310` | **partial** | The socket half is now proven (`dashboard`/`ui` are implemented and byte-compared by a process harness), but `serve` itself is still a stub: no scheduler loop, and no publisher registry population — `with_publisher` (`crates/xpst-api/src/app.rs:204`) is only called from tests (`crates/xpst-api/tests/publish_pipeline.rs:56`) |
-| 14 | `stream fetch-key` | `crates/xpst-surface/src/stream.rs:935` (destination report) | `src/xpst/cli.py:8155` → `src/xpst/stream/ingest.py:926` | **absent** | The per-vendor ingest-key fetch (YouTube liveStream, Facebook live video) |
-| 15 | `stream live` | `crates/xpst-surface/src/stream.rs:935` | `src/xpst/cli.py:8320` → `src/xpst/stream/ingest.py:1064` | **absent** | The per-vendor "who is live" query |
+| 14 | `stream fetch-key` | *(removed in M0.4 — was `crates/xpst-surface/src/stream.rs:935`, destination report)* | `src/xpst/cli.py:8155` → `src/xpst/stream/ingest.py:926` | **absent** | The per-vendor ingest-key fetch (YouTube liveStream, Facebook live video) |
+| 15 | `stream live` | *(removed in M0.4 — was `crates/xpst-surface/src/stream.rs:935`)* | `src/xpst/cli.py:8320` → `src/xpst/stream/ingest.py:1064` | **absent** | The per-vendor "who is live" query |
 | 16 | `watch` | `crates/xpst-pipeline/src/pipeline.rs:281` | `src/xpst/cli.py:797` | **absent** | The loop, the interval policy, and `run` |
 
 ### 1.3 The 9 network MCP tools
@@ -110,8 +119,8 @@ Registry source: `crates/xpst-mcp/src/registry.rs:137` (`ENTRIES`), counted by
 | 5 | `xpst_backfill` | as `backfill` | `src/xpst/mcp/server.py:820` → `:2268` | **absent** | Candidate selection + publish |
 | 6 | `xpst_auth_status` | `crates/xpst-auth/src/canonical.rs:312`, `crates/xpst-auth/src/badges.rs:410` | `src/xpst/mcp/server.py:866` → `:2930` | **partial** | The live probe (the tool's contract is "a live check with its timestamp", which `OfflineProbe` cannot satisfy) |
 | 7 | `xpst_delete` | as `delete` | `src/xpst/mcp/server.py:1051` → `:3380` | **absent** | Per-provider delete + the local-record removal |
-| 8 | `messenger_send` | `crates/xpst-provider-meta/src/lib.rs:1` | `src/xpst/mcp/server.py:1086` → `:3311` | **absent** | The Meta messaging adapter |
-| 9 | `xpst_messenger_check_comments` | `crates/xpst-provider-meta/src/lib.rs:1` | `src/xpst/mcp/server.py:1122` → `:3350` | **absent** | The comment scan + reply rules |
+| 8 | `messenger_send` | *(removed in M0.4 — was `crates/xpst-provider-meta/src/lib.rs:1`)* | `src/xpst/mcp/server.py:1086` → `:3311` | **absent** | The Meta messaging adapter |
+| 9 | `xpst_messenger_check_comments` | *(removed in M0.4 — was `crates/xpst-provider-meta/src/lib.rs:1`)* | `src/xpst/mcp/server.py:1122` → `:3350` | **absent** | The comment scan + reply rules |
 
 ### 1.4 The counts, added up
 
@@ -395,8 +404,8 @@ work, (c) publish risk last. Each tranche is one card.
 | 8 | **`delete` + `xpst_delete`** — a per-provider delete contract | 1 CLI + 1 MCP | Needs a delete path for YouTube/X/Instagram (only Bluesky has one) and the id-resolution guard. |
 | 9 | **`refresh-tokens`** — the token-endpoint POST | 1 CLI | One form POST over `crates/xpst-authflow/src/flow.rs:285`; low risk, but it rewrites a credential file the operator shares with other lanes, so it comes after the store is unified. |
 | 10 | **`serve`** — an `xpst-api` binary plus the scheduler loop | 1 CLI | The router and `serve` exist (`crates/xpst-api/src/app.rs:501`); what is missing is a binary, a loop, and a populated publisher registry. |
-| 11 | **`stream fetch-key` / `stream live` / `chat timeline`** | 3 CLI | Three separate vendor APIs with no shared code; each is its own small adapter. |
-| 12 | **`messenger check-comments` / `messenger_send`** | 1 CLI + 2 MCP | Meta messaging is disabled by default and needs its own Graph adapter (`crates/xpst-provider-meta/src/lib.rs:1`). |
+| 11 | ~~**`stream fetch-key` / `stream live` / `chat timeline`**~~ | 0 | **Dropped in M0.4**: live-stream relay and chat ingest are not cross-poster concerns, so their Rust half was deleted rather than finished. |
+| 12 | ~~**`messenger check-comments` / `messenger_send`**~~ | 0 | **Dropped in M0.4**: the Messenger auto-replier is not a cross-poster, and `crates/xpst-provider-meta` was deleted with it. |
 | 13 | **`onboard`** | 1 CLI | A wizard over everything above; last by construction. |
 
 **Stays Python-only until a private live proof exists**: `serve`, `watch`,

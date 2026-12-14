@@ -169,9 +169,10 @@ fn the_binary_serves_the_registry_over_stdio() {
 
     // A tool that is still a stub answers the typed `not_implemented` document.
     // `xpst_health` used to be the example here, then `xpst_auth_status`; both
-    // are ported now, so the example moved to `xpst_followers`' sibling
-    // `xpst_backfill` — read-only is not required, only that the consent guard
-    // does not answer first, so a read-only stub is the cleanest witness.
+    // are ported now, and M0.4 removed `xpst_stream`'s handler outright, so it
+    // is a whole-tool stub rather than a half-ported one. Read-only is not
+    // required, only that the consent guard does not answer first, so a
+    // read-only stub is the cleanest witness.
     let stubbed = server.request(
         5,
         "tools/call",

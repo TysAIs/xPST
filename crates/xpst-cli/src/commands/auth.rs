@@ -32,7 +32,7 @@ use std::path::Path;
 
 use clap::ArgMatches;
 
-use crate::commands::bio;
+use crate::commands::api_token;
 use crate::commands::bootstrap;
 use crate::output::{write_python_json_value, write_text};
 use crate::{exit, flag, leaf_string, GlobalOptions};
@@ -143,14 +143,14 @@ fn show_api_token(
 /// `ensure_api_token` / `rotate_api_token`.
 fn token_for(dir: &Path, rotate: bool) -> Result<String, String> {
     if rotate {
-        let token = bio::generate_token();
+        let token = api_token::generate_token();
         let store = xpst_auth::credentials::CredentialStore::new(dir);
         store
-            .store(bio::API_TOKEN_KEY, &token)
+            .store(api_token::API_TOKEN_KEY, &token)
             .map_err(|error| error.to_string())?;
         return Ok(token);
     }
-    bio::ensure_api_token(dir)
+    api_token::ensure_api_token(dir)
         .ok_or_else(|| "could not persist the dashboard API token".to_string())
 }
 

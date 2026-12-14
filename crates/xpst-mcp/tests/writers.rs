@@ -1,11 +1,13 @@
-//! Behaviour of the two local config writers, driven from a fixture profile.
+//! Behaviour of the local config writer, driven from a fixture profile.
 //!
 //! The wire bodies used to be pinned by `crates/xpst-cli/tests/mcp_stdio.rs`
 //! against a capture from the shipped Python server; both were removed with the
 //! parity harness (M0.2). These tests pin the FILESYSTEM effects, which a
-//! payload cannot prove: which credential files a disconnect actually removed,
-//! which it left alone, and that `messenger_set_rules` wrote the rules it
-//! reported.
+//! payload cannot prove: which credential files a disconnect actually removed
+//! and which it left alone.
+//!
+//! `messenger_set_rules` was the second writer here until M0.4 removed the
+//! Messenger auto-replier from the Rust tree; its three tests went with it.
 
 use std::path::{Path, PathBuf};
 
@@ -148,60 +150,4 @@ fn a_non_string_platform_is_echoed_raw_and_named_with_str() {
     // Python echoes the argument it was given, not a coerced string.
     assert_eq!(payload["platform"], json!(5));
     assert_eq!(payload["error"], json!("Unknown platform: 5"));
-}
-
-#[test]
-fn messenger_set_rules_writes_the_coerced_map() {
-    let dir = profile("messenger_rules");
-    std::fs::write(dir.join("config.yaml"), CONNECTED_YOUTUBE).expect("seed config");
-
-    let payload = call(
-        &ctx(&dir),
-        "messenger_set_rules",
-        json!({"rules": {"price": 5, "*": "Thanks"}, "auto_reply": true}),
-    );
-
-    assert_eq!(payload["ok"], json!(true));
-    assert_eq!(payload["auto_reply"], json!(true));
-    // `str()` on both sides of the map.
-    assert_eq!(payload["reply_rules"], json!({"price": "5", "*": "Thanks"}));
-
-    let config = std::fs::read_to_string(dir.join("config.yaml")).expect("config");
-    assert!(config.contains("    auto_reply: true\n"), "{config}");
-    assert!(
-        config.contains("    reply_rules:\n      price: '5'\n      '*': Thanks\n"),
-        "{config}"
-    );
-    // The whole-file rewrite drops the field `save()` never serializes.
-    assert!(!config.contains("comment_reply_enabled"), "{config}");
-}
-
-#[test]
-fn messenger_set_rules_defaults_auto_reply_to_true_and_keeps_an_empty_map() {
-    let dir = profile("messenger_rules_default");
-    std::fs::write(dir.join("config.yaml"), CONNECTED_YOUTUBE).expect("seed config");
-
-    let payload = call(&ctx(&dir), "messenger_set_rules", json!({}));
-    assert_eq!(payload["auto_reply"], json!(true));
-    assert_eq!(payload["reply_rules"], json!({}));
-}
-
-#[test]
-fn messenger_set_rules_refuses_a_truthy_non_object_with_pythons_sentence() {
-    let dir = profile("messenger_rules_refused");
-    std::fs::write(dir.join("config.yaml"), CONNECTED_YOUTUBE).expect("seed config");
-
-    let error = registry()
-        .dispatch(&ctx(&dir), "messenger_set_rules", &json!({"rules": "abc"}))
-        .expect_err("must refuse");
-    // `ToolError::Handler` renders Python's `Error: <sentence>` body.
-    assert_eq!(
-        error.to_string(),
-        "Error: 'str' object has no attribute 'items'"
-    );
-    // Nothing was written.
-    assert_eq!(
-        std::fs::read_to_string(dir.join("config.yaml")).expect("config"),
-        CONNECTED_YOUTUBE
-    );
 }

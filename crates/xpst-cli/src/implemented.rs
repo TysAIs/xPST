@@ -73,12 +73,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         capabilities,
     ),
     implemented(
-        "chat platforms",
-        "xpst-provider",
-        "Readiness rows from the captured chat read-path registry plus the config channels and the YouTube token check; payload byte-compared with the Python CLI (checked_at masked).",
-        chat_platforms,
-    ),
-    implemented(
         "config export",
         "xpst-config",
         "Writes the masked (or `--raw`) document with a PyYAML-identical emitter; payload and file byte-compared with the Python CLI.",
@@ -113,12 +107,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         "xpst-media",
         "Resolution order (env → PATH → system dirs → fetched) and the `env`/`system`/`fetched`/`missing` vocabulary of `media_binary_status()`; payload byte-compared with the Python CLI.",
         media_status,
-    ),
-    implemented(
-        "messenger status",
-        "xpst-provider",
-        "Config + credential-presence payload (masked token preview, reply-rule count, comment platforms) read from the encrypted store with the config fallback, including the `XPST_MESSENGER_REPLY_RULES`/`XPST_MESSENGER_COMMENT_PLATFORMS` overrides and the raw `page_id`/`webhook_path`/`comment_platforms` values `config set` writes as numbers; payload byte-compared with the Python CLI.",
-        messenger_status,
     ),
     implemented(
         "providers",
@@ -193,18 +181,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         failures_list,
     ),
     implemented(
-        "generate caption",
-        "xpst-core",
-        "The deterministic caption generator (`generate_caption_deterministic`): sentence split, keyword hashtags, three variants and Python's per-platform truncation; payload byte-compared with the Python CLI. The LLM path is not ported, so a configured `XPST_KB_LLM_ENABLED` endpoint is a named divergence.",
-        generate_caption,
-    ),
-    implemented(
-        "generate ideas",
-        "xpst-core",
-        "The deterministic idea templates (`generate_ideas_deterministic`) with the shipped rotation, and the payload echoing the raw `--topic`; payload byte-compared with the Python CLI. The LLM path is not ported (named divergence).",
-        generate_ideas,
-    ),
-    implemented(
         "failures clear",
         "xpst-state",
         "Clears the dead-letter queue through the same tolerant loader `status` uses (v1 migration included) and writes Python's `json.dump` separators, keeping `errors: {}` for the per-video form; payload byte-compared with the Python CLI (written keys keep the read order).",
@@ -259,42 +235,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         pair,
     ),
     implemented(
-        "stream destinations",
-        "xpst-provider",
-        "The ingest-path registry plus per-platform key presence and fetch readiness (YouTube token, Twitch/Kick app credentials, Facebook page token) read from the encrypted store; payload byte-compared with the Python CLI.",
-        stream_destinations,
-    ),
-    implemented(
-        "stream app-credentials",
-        "xpst-provider",
-        "Stored app-credential state (masked) and the registration steps for Twitch/Kick, with `--clear`; payload byte-compared with the Python CLI.",
-        stream_app_credentials,
-    ),
-    implemented(
-        "stream set-key",
-        "xpst-provider",
-        "Validates the destination and writes it to the Fernet credential store under `stream_destination_<platform>`; payload byte-compared and the stored entry read back by the Python engine.",
-        stream_set_key,
-    ),
-    implemented(
-        "stream clear-key",
-        "xpst-provider",
-        "Deletes `stream_destination_<platform>` from the credential store and reports `removed`; payload byte-compared with the Python CLI.",
-        stream_clear_key,
-    ),
-    implemented(
-        "stream relay-config",
-        "xpst-provider",
-        "Renders the MediaMTX relay YAML from the stored destinations (keys included on stdout, key-free summary with `--output`); payload and written file byte-compared with the Python CLI. `--rtmp-port` is Click's int conversion, so a non-integer is a usage error (exit 2) instead of a fallback to 1935.",
-        stream_relay_config,
-    ),
-    implemented(
-        "bio",
-        "xpst-cli",
-        "Public and editor URLs with the dashboard API token read from the credential store and masked unless `--reveal`; payload byte-compared with the Python CLI on a seeded token. `--port` is Click's int conversion, so `0900` renders as `900` and a non-integer is a usage error (exit 2).",
-        bio,
-    ),
-    implemented(
         "security-audit",
         "xpst-cli",
         "The six live checks (credential file modes, dashboard bind, MCP readonly, provider mode, ffmpeg, encrypted storage) with `indent=2` ASCII-escaped JSON; payload byte-compared with the Python CLI.",
@@ -309,7 +249,7 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
     implemented(
         "mcp start",
         "xpst-mcp",
-        "Serves the 47-tool surface over stdio in-process (`xpst_mcp::serve_stdio`, the same loop the `xpst-mcp` binary runs); a bare `xpst mcp` starts it too, as the shipped Click group does. 42 of the 47 tools are ported (`xpst_run`, `xpst_post`, `xpst_analytics`, `xpst_cross_post_analytics`, `xpst_followers`, `xpst_best_time`, `xpst_security_audit`, `xpst_suggest_caption`, `xpst_generate_ideas`, `xpst_transcript`, `xpst_search`, `xpst_activity`, `xpst_schedule_list`, `xpst_schedule_add`, `xpst_schedule_cancel`, `xpst_schedule_pause`, `xpst_schedule_resume`, `xpst_failures_retry`, `xpst_health`, `xpst_status`, `xpst_rate_limit_status`, `xpst_backfill`, `xpst_config_show`, `xpst_auth_status`, `xpst_byo_app`, `xpst_bio_get`, `xpst_capabilities`, `xpst_preflight`, `xpst_readiness`, `xpst_auth_start`, `xpst_providers`, `xpst_disconnect`, `messenger_set_rules`, `kb_query`, `kb_areas`, `xpst_setup_start`, `xpst_setup_status`, `xpst_setup_resume`, `xpst_setup_reset`, `xpst_stream`, `xpst_chat`, `xpst_publish_job`); the rest answer a typed `not_implemented`. Pinned by a protocol capture from the Python server (`tests/mcp_stdio.rs`, removed with the parity harness in M0.2) instead of a local-surface row, because the process never exits: initialize, tools/list, 171 byte-compared `tools/call` bodies across 18 scenarios (the schedule writers and the two config writers need `XPST_MCP_ALLOW_MUTATIONS=1`, so they live in their own; `xpst_analytics` needs its own seeded ledger and publish records; the `writers` scenario also byte-compared the `config.yaml` the calls leave behind). The three batch tools carried their own rows in the deleted capture: `batch_run_bluesky_only` (a Bluesky-only profile RUNS — the shipped `_handle_run` refuses only when NO uploader initialised — and the destination fails in the encoder, `Encoding failed: Unknown platform: bluesky`; the MCP twin `run_proceeds_on_a_profile_whose_only_destination_cannot_publish_video` still pins it), `batch_run_no_destinations` (nothing enabled: the shipped `_no_destinations_result`, `indent=2` with `isError: true` — no surviving test drives it), `batch_run_partial` (YouTube already posted, X failing: `partial_success: true`, the engine's own `any(is_published)` flag rather than the run's status word — no surviving test drives it) and `batch_run_video_and_text` (a video destination beside a text-only one: the run's destination set is the CONNECTED set, so Bluesky is an ATTEMPT that fails in the encoder — `Encoding failed: Unknown platform: bluesky` — and the run exits 1; the tool served the video route and dropped the row; the MCP twin `run_attempts_a_text_only_destination_beside_a_video_one` still pins it). The server also serves the consent/unknown-tool refusals. The server also ports **both** halves of `_argument_shape_block` (`guard::argument_shape_block`): a media path outside the config dir, the user's media folders, the system temp dir or `XPST_MEDIA_ROOTS` is refused before dispatch, and so is a URL-shaped argument (`url`, `webhook_url`, `callback_url`, `source_url`, `media_url`, `source`) that resolves to loopback, a private, link-local, reserved, multicast or metadata address or embeds credentials — with Python's sentence. The URL half is `xpst-surface::net_guard`, a port of `net_guard.validate_public_url` held to a 235-row capture (`crates/xpst-surface/tests/fixtures/python_net_guard.json`, removed with the parity harness in M0.2) that also pinned the blocklist tables and the exact sequence of hosts the guard resolves; the guard's own unit tests still cover both, `every_blocklist_table_row_is_refused` walks the tables themselves, and `the_refusal_branches_outside_the_tables_are_pinned` covers the branches no table reaches (CGNAT, the unspecified addresses, and the `fec0::/10` acceptance).",
+        "Serves the 47-tool surface over stdio in-process (`xpst_mcp::serve_stdio`, the same loop the `xpst-mcp` binary runs); a bare `xpst mcp` starts it too, as the shipped Click group does. 32 of the 47 tools are ported (`xpst_run`, `xpst_post`, `xpst_analytics`, `xpst_cross_post_analytics`, `xpst_followers`, `xpst_best_time`, `xpst_security_audit`, `xpst_activity`, `xpst_schedule_list`, `xpst_schedule_add`, `xpst_schedule_cancel`, `xpst_schedule_pause`, `xpst_schedule_resume`, `xpst_failures_retry`, `xpst_health`, `xpst_status`, `xpst_rate_limit_status`, `xpst_backfill`, `xpst_config_show`, `xpst_auth_status`, `xpst_byo_app`, `xpst_capabilities`, `xpst_preflight`, `xpst_readiness`, `xpst_auth_start`, `xpst_providers`, `xpst_disconnect`, `xpst_setup_start`, `xpst_setup_status`, `xpst_setup_resume`, `xpst_setup_reset`, `xpst_publish_job`); the other 15 answer a typed `not_implemented`. Ten of those 15 lost their handler in M0.4 (`xpst_suggest_caption`, `xpst_generate_ideas`, `xpst_transcript`, `xpst_search`, `xpst_bio_get`, `messenger_set_rules`, `kb_query`, `kb_areas`, `xpst_stream`, `xpst_chat`); the other five (`xpst_delete`, `messenger_send`, `xpst_messenger_check_comments`, `kb_add`, `kb_organize`) were already stubs. Every row keeps its place, because the Python registry is the contract, so an agent sees the same 47 names and gets an honest `not_implemented` for the ones this engine does not carry. Pinned by a protocol capture from the Python server (`tests/mcp_stdio.rs`, removed with the parity harness in M0.2) instead of a local-surface row, because the process never exits: initialize, tools/list, 171 byte-compared `tools/call` bodies across 18 scenarios (the schedule writers and the two config writers need `XPST_MCP_ALLOW_MUTATIONS=1`, so they live in their own; `xpst_analytics` needs its own seeded ledger and publish records; the `writers` scenario also byte-compared the `config.yaml` the calls leave behind). The three batch tools carried their own rows in the deleted capture: `batch_run_bluesky_only` (a Bluesky-only profile RUNS — the shipped `_handle_run` refuses only when NO uploader initialised — and the destination fails in the encoder, `Encoding failed: Unknown platform: bluesky`; the MCP twin `run_proceeds_on_a_profile_whose_only_destination_cannot_publish_video` still pins it), `batch_run_no_destinations` (nothing enabled: the shipped `_no_destinations_result`, `indent=2` with `isError: true` — no surviving test drives it), `batch_run_partial` (YouTube already posted, X failing: `partial_success: true`, the engine's own `any(is_published)` flag rather than the run's status word — no surviving test drives it) and `batch_run_video_and_text` (a video destination beside a text-only one: the run's destination set is the CONNECTED set, so Bluesky is an ATTEMPT that fails in the encoder — `Encoding failed: Unknown platform: bluesky` — and the run exits 1; the tool served the video route and dropped the row; the MCP twin `run_attempts_a_text_only_destination_beside_a_video_one` still pins it). The server also serves the consent/unknown-tool refusals. The server also ports **both** halves of `_argument_shape_block` (`guard::argument_shape_block`): a media path outside the config dir, the user's media folders, the system temp dir or `XPST_MEDIA_ROOTS` is refused before dispatch, and so is a URL-shaped argument (`url`, `webhook_url`, `callback_url`, `source_url`, `media_url`, `source`) that resolves to loopback, a private, link-local, reserved, multicast or metadata address or embeds credentials — with Python's sentence. The URL half is `xpst-surface::net_guard`, a port of `net_guard.validate_public_url` held to a 235-row capture (`crates/xpst-surface/tests/fixtures/python_net_guard.json`, removed with the parity harness in M0.2) that also pinned the blocklist tables and the exact sequence of hosts the guard resolves; the guard's own unit tests still cover both, `every_blocklist_table_row_is_refused` walks the tables themselves, and `the_refusal_branches_outside_the_tables_are_pinned` covers the branches no table reaches (CGNAT, the unspecified addresses, and the `fec0::/10` acceptance).",
         mcp_start,
     ),
     implemented(
@@ -337,46 +277,10 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         best_time,
     ),
     implemented(
-        "kb areas",
-        "xpst-store",
-        "Discovered knowledge areas in course order (`order_index`, label, id) with their nugget counts, read from the workspace's `areas.json`; payload byte-compared with the Python CLI. The reader reproduces `JsonKnowledgeStore._load_file`: a decode failure, an unknown key or a missing required key renames the file to `<name>.corrupt` and starts empty, while a non-object document escapes as Python's `AttributeError`. An invalid `--workspace` reproduces Python's uncaught `ValueError` contract — empty stdout, exit 1 — with the exception line on stderr instead of the traceback frames.",
-        kb_areas,
-    ),
-    implemented(
         "schedule remove",
         "xpst-state",
         "Cancels one entry through the same local-store contract (`operation`/`scope`/`found`/`cancelled`/`entry`, `POST_NOT_FOUND` on an unknown id) with `--dry-run`; payload and resulting `schedule.json` byte-compared with the Python CLI. Control characters in a caption are escaped (`\\u0001`) in the written file, so both engines can read it back.",
         schedule_remove,
-    ),
-    implemented(
-        "kb course",
-        "xpst-store",
-        "The assembled course outline (`assemble_course`): areas in course order, each with its nuggets in beginner->advanced order and a trailing `Unassigned` module for unclaimed nuggets; payload byte-compared with the Python CLI. The store reader is strict like `Nugget.from_dict`/`Area.from_dict`, so an unknown or missing key quarantines the file exactly as Python does.",
-        kb_course,
-    ),
-    implemented(
-        "kb doctor",
-        "xpst-store",
-        "The read-only health report (`doctor.diagnose`): dependency probe, store integrity, embedding widths, orphaned areas/nuggets, queue counts and the manifest source count, with the same severities, messages and exit code; payload byte-compared with the Python CLI. The optional-dependency probe asks an interpreter out-of-process (`XPST_PYTHON`, else `python3`), because a Rust binary has no `sys.path`.",
-        kb_doctor,
-    ),
-    implemented(
-        "kb migrate-store",
-        "xpst-store",
-        "The JSON-store probe and the honest LanceDB refusal (`{\"ok\": false, \"error\": \"lancedb is not installed\"}`, exit 1) plus the `no JSON store found` answer; payload byte-compared with the Python CLI. The vector store is not ported, so a machine with the knowledge extra would migrate in Python (named divergence).",
-        kb_migrate_store,
-    ),
-    implemented(
-        "kb query",
-        "xpst-store",
-        "Substring search over the JSON store (`query_nuggets`): `workspace`/`query`/`mode`/`count`/`nuggets` with citation, timestamps, a null score and the area id; payload byte-compared with the Python CLI. The embedding stack is not ported, so the semantic path is not taken — the same answer Python gives without the knowledge extra or on an unembedded store.",
-        kb_query,
-    ),
-    implemented(
-        "search",
-        "xpst-store",
-        "`kb query` on the `default` workspace rendered with `json.dumps(indent=2)` (ASCII-escaped), including Python's text-mode quirk of reading a `hits` key the payload never carries; payload byte-compared with the Python CLI.",
-        search,
     ),
     implemented(
         "readiness",
@@ -439,18 +343,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         analytics_export,
     ),
     implemented(
-        "plugins list",
-        "xpst-cli",
-        "The installed-plugin inventory: `~/.xpst/plugins` resolved from HOME (not `XPST_CONFIG_DIR`, as `DEFAULT_PLUGIN_DIR` does), the directory created on a fresh profile, and the `{plugins, count}` payload with `list_plugins()`'s five keys in order; payload byte-compared with the Python CLI. A plugin is Python code, so the inventory is asked of an interpreter (`XPST_PYTHON`, else `python3`, else `python`) running the shipped `PluginManager` — the same out-of-process shape `kb doctor` uses.",
-        plugins_list,
-    ),
-    implemented(
-        "plugins docs",
-        "xpst-cli",
-        "The generated markdown: the header, the `Auto-generated on` stamp, the plugin count, and per plugin its name, version, description, capabilities and `config_options` rows, written to `--output` or carried in the payload; payload and written file byte-compared with the Python CLI (the stamp masked). Same interpreter delegation as `plugins list`.",
-        plugins_docs,
-    ),
-    implemented(
         "schedule install",
         "xpst-state",
         "The Linux scheduler entry: `crontab -l` read, the prior xPST marker/command pair filtered out (including Python's `skip_next` quirk), the `*/N * * * * <bin> serve >> <log> 2>&1` line appended and written back with `crontab -`, plus `--remove`'s `crontab -`/`crontab -r` split and the `No crontab entries found` answer; payload and the resulting crontab byte-compared with the Python CLI against a stand-in `crontab` on PATH. The macOS LaunchAgent and Windows scheduled-task branches are not ported (named divergence).",
@@ -461,18 +353,6 @@ pub const IMPLEMENTED: &[ImplementedCommand] = &[
         "xpst-auth",
         "`disconnect_platform()` (the encrypted store's keys, the library-native plaintext files, `sessions/*<platform>*`, then `enabled: false` and the config save) behind the CLI's own destructive-action guard: a non-interactive or `--json` call without `--yes` answers `CONFIRMATION_REQUIRED` and exits 1 before anything is touched. Payload and the resulting `config.yaml` byte-compared with the Python CLI; the human view is plain text (standing divergence).",
         disconnect,
-    ),
-    implemented(
-        "suggest-caption",
-        "xpst-core",
-        "The caption generator seeded from the video's filename stem (`Path(video_path).stem.replace(\"_\", \" \").replace(\"-\", \" \")`, captured as a grid of 43 rows from the shipped interpreter and replayed for both path flavours), the `{video_path, platform, char_limit, suggestions}` payload and Click's `exists=True` usage error; payload byte-compared with the Python CLI. The KB transcriber is not ported — the Rust engine always takes the stem fallback, which is Python's answer on a machine without the `knowledge` extra (named divergence, and the deleted fixture pinned the fallback branch by making the transcriber unavailable to Python too). The LLM path is the same divergence `generate caption` carries.",
-        suggest_caption,
-    ),
-    implemented(
-        "transcript",
-        "xpst-store",
-        "The three lookups in `Workspace.get_transcript()` order (`<id>.json`, `content:<id>.json`, then the first `transcripts/` file whose name contains the id) with `create=False`; a hit is `json.dumps(indent=2)` and a miss is the compact `{\"error\", \"video_id\"}` document with exit 1. Payload and exit code byte-compared with the Python CLI.",
-        transcript,
     ),
     implemented(
         "wizard",
@@ -575,15 +455,6 @@ fn verify_media(
     commands::media::verify_media(global, leaf, out, err)
 }
 
-fn messenger_status(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::messenger::status(global, leaf, out, err)
-}
-
 fn providers(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,
@@ -618,15 +489,6 @@ fn capabilities(
     err: &mut dyn Write,
 ) -> i32 {
     commands::capabilities::run(global, leaf, out, err)
-}
-
-fn chat_platforms(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::chat::platforms(global, leaf, out, err)
 }
 
 fn config_export(
@@ -855,60 +717,6 @@ fn pair(
     commands::devices::pair(global, leaf, out, err)
 }
 
-fn stream_destinations(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::stream::destinations(global, leaf, out, err)
-}
-
-fn stream_app_credentials(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::stream::app_credentials(global, leaf, out, err)
-}
-
-fn stream_set_key(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::stream::set_key(global, leaf, out, err)
-}
-
-fn stream_clear_key(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::stream::clear_key(global, leaf, out, err)
-}
-
-fn stream_relay_config(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::stream::relay_config(global, leaf, out, err)
-}
-
-fn bio(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::bio::run(global, leaf, out, err)
-}
-
 fn security_audit(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,
@@ -963,15 +771,6 @@ fn ui(
     commands::serve::ui(global, leaf, out, err)
 }
 
-fn kb_areas(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::areas(global, leaf, out, err)
-}
-
 fn schedule_remove(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,
@@ -979,42 +778,6 @@ fn schedule_remove(
     err: &mut dyn Write,
 ) -> i32 {
     commands::schedule::remove(global, leaf, out, err)
-}
-
-fn kb_course(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::course(global, leaf, out, err)
-}
-
-fn kb_doctor(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::doctor(global, leaf, out, err)
-}
-
-fn kb_query(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::query(global, leaf, out, err)
-}
-
-fn search(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::search(global, leaf, out, err)
 }
 
 fn readiness(
@@ -1107,33 +870,6 @@ fn byo_set(
     commands::byo::set(global, leaf, out, err)
 }
 
-fn generate_caption(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::generate::caption(global, leaf, out, err)
-}
-
-fn generate_ideas(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::generate::ideas(global, leaf, out, err)
-}
-
-fn kb_migrate_store(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::kb::migrate_store(global, leaf, out, err)
-}
-
 fn analytics_export(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,
@@ -1141,24 +877,6 @@ fn analytics_export(
     err: &mut dyn Write,
 ) -> i32 {
     commands::analytics::export(global, leaf, out, err)
-}
-
-fn plugins_list(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::plugins::list(global, leaf, out, err)
-}
-
-fn plugins_docs(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::plugins::docs(global, leaf, out, err)
 }
 
 fn schedule_install(
@@ -1177,24 +895,6 @@ fn disconnect(
     err: &mut dyn Write,
 ) -> i32 {
     commands::disconnect::run(global, leaf, out, err)
-}
-
-fn suggest_caption(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::generate::suggest_caption(global, leaf, out, err)
-}
-
-fn transcript(
-    global: &GlobalOptions,
-    leaf: Option<&ArgMatches>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    commands::transcript::run(global, leaf, out, err)
 }
 
 fn wizard(

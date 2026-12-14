@@ -19,9 +19,10 @@ The workspace emits two binaries today:
 | `xpst` | `crates/xpst-cli` | The product entry point: the command tree a user or an agent runs |
 | `xpst-mcp` | `crates/xpst-mcp` | The MCP server surface, spawned by an agent host over stdio |
 
-`crates/xpst-app` and `src-tauri` are not workspace members and produce no binary
-in this workspace; the desktop shell is folded into `xpst-app` at P4 and its
-installer stays gated by `.github/workflows/tauri-release.yml` until then. So
+`src-tauri` is not a workspace member and produces no binary in this workspace;
+the desktop shell is re-pointed at the single `xpst` binary at M3 and its
+installer stays gated by `.github/workflows/tauri-release.yml` until then. (The
+`crates/xpst-app` stub that used to be named here was removed in M0.4.) So
 "one binary, no interpreter" is met by `xpst` alone — it depends on no Python, no
 `libsqlite3`, no OpenSSL, and no plugin loader.
 
@@ -420,9 +421,9 @@ GitHub Releases can serve wrong bytes and makes the binary refuse them.
   so the version and the URL set are authenticated only by TLS and the repository
   ACL. That is acceptable for the shell it was designed for and is not a defect;
   it is simply a weaker guarantee than the Rust lane should ship. Until the shell
-  moves into `xpst-app` (P4), the Tauri channel stays as it is and this design is
-  implemented for `xpst`/`xpst-mcp` only. When the shell lands, one manifest
-  serves both and the Tauri-specific `.sig` files stop being produced.
+  is re-pointed at the single `xpst` binary (M3), the Tauri channel stays as it is
+  and this design is implemented for `xpst`/`xpst-mcp` only. When the shell lands,
+  one manifest serves both and the Tauri-specific `.sig` files stop being produced.
 - **What this is not.** An Ed25519 manifest proves an update came from us; it does
   not satisfy Gatekeeper or SmartScreen. OS code signing (§7) is still required,
   and the two are independent: one authenticates the payload, the other tells the

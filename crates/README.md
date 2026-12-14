@@ -58,8 +58,9 @@ yet.
   without `--dry-run` publishes through the pipeline, and its only adapter is Bluesky,
   proven against the scripted fake transport (no test opens a socket).
 * No migrations applied — only detected, and only in memory.
-* `src-tauri/` is untouched and is **not** a workspace member; `xpst-app` is an empty
-  placeholder until P4+ folds the shell in.
+* `src-tauri/` is untouched and is **not** a workspace member; it is re-pointed at the
+  single `xpst` binary at M3. The `xpst-app` stub that used to sit here was removed in
+  M0.4 — it duplicated the shell and had no dependent.
 
 ## Crates
 

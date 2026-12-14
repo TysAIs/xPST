@@ -6,6 +6,16 @@
 //!
 //! The payload builders live in `xpst-surface` because the CLI serves the same
 //! documents and `xpst-cli` depends on this crate, not the other way round.
+//!
+//! # Scope
+//!
+//! Only cross-poster tools have a handler here. The knowledge base (`kb`), live
+//! chat and stream relay (`chat`, `stream`), the link-in-bio page (`bio`), the
+//! caption generator (`generate`), transcript lookup (`transcript`) and the
+//! Messenger auto-replier (`messenger_rules`) were removed in M0.4. Their tool
+//! *names* stay in the registry — the Python registry is the contract and the
+//! frozen fixture still lists them — so a call answers the typed
+//! `not_implemented` document instead of a handler.
 
 pub mod activity;
 pub mod analytics;
@@ -13,17 +23,12 @@ pub mod auth_start;
 pub mod auth_status;
 pub mod batch;
 pub mod best_time;
-pub mod bio;
 pub mod byo_app;
 pub mod capabilities;
-pub mod chat;
 pub mod config_show;
 pub mod disconnect;
 pub mod followers;
-pub mod generate;
 pub mod health;
-pub mod kb;
-pub mod messenger_rules;
 pub mod post;
 pub mod preflight;
 pub mod providers;
@@ -35,8 +40,6 @@ pub mod security;
 pub mod setup;
 mod stamp;
 pub mod status;
-pub mod stream;
-pub mod transcript;
 
 use std::sync::OnceLock;
 
