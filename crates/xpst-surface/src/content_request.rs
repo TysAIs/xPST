@@ -13,7 +13,7 @@
 //! Pure: no I/O, no network, no clock. A media path is classified by its suffix
 //! and never opened — the preflight plan is the thing that probes a file.
 //!
-//! **Divergence, recorded in the ledger note:** `ContentRequest::from_payload`
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** `ContentRequest::from_payload`
 //! reads a JSON document rather than a Python `Mapping`, so a non-object
 //! `overrides` value is ignored here where Python's `isinstance(Mapping)` guard
 //! also ignores it — the two agree. A non-object *entry* inside `overrides`

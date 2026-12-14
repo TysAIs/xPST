@@ -9,9 +9,11 @@
 //! cannot see that difference and `cmp` reports it as a byte difference, so
 //! this test compares the file bytes.
 //!
-//! `tests/fixtures/ban_risk_acknowledgements.json` is captured by
-//! `xtask/scripts/capture_ban_risk_ack.py`, which drives the real Python
-//! function. Re-running it must reproduce the committed fixture byte for byte.
+//! `tests/fixtures/ban_risk_acknowledgements.json` was captured by
+//! `xtask/scripts/capture_ban_risk_ack.py`, which drove the real Python
+//! function. That script was removed with the parity harness (M0.2), so the
+//! fixture is frozen: it is still compared byte for byte, but there is no
+//! regeneration path until the Python engine is deleted at M3.
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -21,8 +23,9 @@ use xpst_authflow::{AuthMode, AuthPlatform};
 const FIXTURE: &str = include_str!("fixtures/ban_risk_acknowledgements.json");
 
 /// A fixture loop with no count guard is a vacuous test: emptying the array
-/// would make every assertion below pass. The capture script refuses to write
-/// an empty fixture; this refuses to accept one.
+/// would make every assertion below pass. The capture script (removed with the
+/// parity harness in M0.2) refused to write an empty fixture; this refuses to
+/// accept one.
 const MIN_CASES: usize = 5;
 
 fn platform(name: &str) -> AuthPlatform {

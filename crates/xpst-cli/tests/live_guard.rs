@@ -5,7 +5,8 @@
 //! WOULD publish must refuse, write nothing, and say how to allow it — and the
 //! same command with `XPST_ALLOW_LIVE_PUBLISH=1` must get past the guard.
 //!
-//! Why a binary test and not a local-surface row: the refusal is a *divergence*
+//! Why a binary test and not a local-surface row (the rows were removed with the
+//! parity harness in M0.2): the refusal is a *divergence*
 //! (the shipped engine has no such switch), so a byte row can only record the
 //! exit code. The sentence, the "nothing was written" half and the switch's
 //! effect are properties of the real process, so they are asserted here.

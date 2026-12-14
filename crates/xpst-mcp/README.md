@@ -138,13 +138,10 @@ corresponding test goes red.
 
 ### Regenerating the fixtures
 
-Only when the Python registry changes, and never by hand:
-
-```bash
-PYTHONPATH=src python scripts/capture_mcp_tool_registry.py
-```
-
-Re-running it must reproduce both fixtures byte-for-byte.
+The fixtures were captured by `scripts/capture_mcp_tool_registry.py`, which was
+removed with the parity harness (M0.2). They are frozen: the parity test still
+holds the Rust registry to them, but there is no regeneration path until the
+Python engine is deleted at M3. Never hand-edit them.
 
 ## Running
 
@@ -163,12 +160,14 @@ of scope for this crate.
 - `xpst_readiness`'s `python` row reports the Rust engine instead of a Python
   version (a Rust binary has no interpreter to version). The row keeps its id,
   label, severity and `ok`, so the summary and the blocking list are unaffected;
-  the protocol fixture masks `message`/`details` for that one row, exactly as
-  `local_surface.json` does.
+  the protocol fixture masked `message`/`details` for that one row, exactly as
+  `local_surface.json` did before both fixtures were removed with the parity
+  harness (M0.2).
 - The Python server initializes its engine at startup, which creates
   `credentials/` and `backups/` before the first tool call; the Rust server has
-  no engine. The protocol fixture seeds those two folders so the readiness
-  `directories` row is the same document on both engines.
+  no engine. The protocol fixture (removed with the parity harness in M0.2)
+  seeded those two folders so the readiness `directories` row was the same
+  document on both engines.
 - `xpst_capabilities` serves the OFFLINE catalog: `state` is what the config and
   the credential store say, and every live-derived fact (`authenticated`,
   `session_valid`, `live_checked`, `probe_*`) is `null` rather than `false`.
@@ -213,8 +212,9 @@ of scope for this crate.
   is compared.
 - `xpst_setup_*`'s transaction file is written with `sort_keys=True, indent=2`
   and a recovery copy (`.bak`) on every save, including the first. The protocol
-  fixture masks the clock and the random `transaction_id` at any depth — a
-  `null` is left alone, so "never stamped" is still compared.
+  fixture masked the clock and the random `transaction_id` at any depth — a
+  `null` was left alone, so "never stamped" was still compared. The fixture was
+  removed with the parity harness in M0.2.
 - `xpst_auth_start` serves the static plan from the captured provider registry.
   It is not the auth *flow*: `xpst connect` (which opens a browser and exchanges
   a code) is still a stub, and this tool never claims otherwise.
@@ -222,9 +222,10 @@ of scope for this crate.
   regeneration rather than by parallel hand-editing.
 - `messenger_set_rules` and `xpst_disconnect` both persist through
   `XPSTConfig.save()`, which rebuilds the WHOLE `config.yaml` from the dataclass
-  model. The writer is `xpst_surface::config_save`, byte-compared against the
-  shipped engine over nine profiles and 70 `XPST_*` overrides
-  (`crates/xpst-surface/tests/fixtures/config_save.json`). Three consequences an
+  model. The writer is `xpst_surface::config_save`, held to a frozen capture of
+  the shipped engine over nine profiles and 70 `XPST_*` overrides
+  (`crates/xpst-surface/tests/fixtures/config_save.json`; the capture script was
+  removed with the parity harness in M0.2). Three consequences an
   operator can see:
   - **`save()` drops fields the model has and it does not serialize.**
     `accounts.messenger.comment_reply_enabled`/`comment_platforms`,

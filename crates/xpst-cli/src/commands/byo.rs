@@ -11,7 +11,7 @@
 //! `xpst_capabilities`) and the `xpst_byo_app` MCP tool. This module is the
 //! clap surface plus the two writers (`clear`, `set`) that mutate the profile.
 //!
-//! **Divergences, both recorded in the ledger note:**
+//! **Divergences, both recorded in the parity ledger, removed in M0.2:**
 //!
 //! * The OS keyring is not consulted. Python's store is keyring-first only when
 //!   `XPST_USE_KEYRING=1` (opt-in, off by default); with it set, a credential
@@ -195,7 +195,7 @@ pub fn clear(
 /// mirrored into `accounts.<platform>.<id field>` so a surface can show which
 /// app is in play without decrypting anything.
 ///
-/// **Divergences, recorded in the ledger note:** Python rewrites `config.yaml`
+/// **Divergences, recorded in the parity ledger, removed in M0.2:** Python rewrites `config.yaml`
 /// from the Pydantic model after the mirror write, while this edits the one
 /// field in the raw document (the same choice `byo clear` makes); and the
 /// interactive secret prompt reads a line from stdin instead of `getpass`, so

@@ -11,8 +11,9 @@
 //!    verbatim from Python, so a database created here is indistinguishable
 //!    from one Python created — same `sqlite_master` text, column order,
 //!    declared types, NOT NULL flags, primary keys and indexes.
-//!    `tests/schema_parity.rs` proves it in both directions with the real
-//!    Python module.
+//!    `tests/schema_parity.rs` used to prove it in both directions with the
+//!    real Python module; it was removed with the parity harness (M0.2), so the
+//!    schema is now pinned by `tests/migrations.rs`.
 //! 2. **Safe migrations.** [`migrations`] only ever adds missing columns, so
 //!    opening an older ledger upgrades it without data movement and opening it
 //!    twice runs no DDL at all.

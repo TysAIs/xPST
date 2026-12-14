@@ -1,11 +1,12 @@
 //! `refresh-tokens` behaviour: the command as a subprocess, against a scratch
 //! profile.
 //!
-//! The parity fixture pins the *logic* (which platforms are due, the retry
-//! arithmetic, the report bytes). This file pins the *command*: that the
-//! binary wires those together, writes the 0600 report where the shipped engine
-//! writes it, and exits 0 with the verdict in the payload rather than in the
-//! process status.
+//! The parity fixture pinned the *logic* (which platforms are due, the retry
+//! arithmetic, the report bytes); its only reader was
+//! `crates/xpst-auth/tests/refresh_parity.rs`, not this file. This file pins the
+//! *command*: that the binary wires those together, writes the 0600 report where
+//! the shipped engine writes it, and exits 0 with the verdict in the payload
+//! rather than in the process status.
 //!
 //! **No network.** Every scenario here is one where nothing is due, or where
 //! the driver fails before it can reach a socket (a missing credential, a
@@ -64,7 +65,7 @@ fn run(profile: &Profile, argv: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(binary());
     command.args(argv).env("XPST_CONFIG_DIR", profile.path());
     // Inherited `XPST_*` overrides would make the run machine-dependent, the
-    // same reason the capture script purges them.
+    // same reason the deleted capture script purged them (M0.2).
     for (name, _) in std::env::vars() {
         if name.starts_with("XPST_") {
             command.env_remove(&name);

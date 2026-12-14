@@ -13,15 +13,17 @@
 //! * `xpst diagnostics` reports the same rows for a compiled engine, where the
 //!   app row's mode is `binary` (there is no pip install to update).
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * `packages` is empty. `TRACKED_PACKAGES` are Python distributions that a
 //!   compiled engine does not ship; Python reports their installed versions
 //!   from `importlib.metadata`, which is a property of the interpreter rather
-//!   than of the engine. The fixture masks the section and compares the key.
+//!   than of the engine. The fixture masked the section and compared the key
+//!   (the fixture was removed with the parity harness in M0.2).
 //! * `current_version` for the app and provider-metadata rows is the Rust
 //!   engine's own version, where Python reports its package version. The
-//!   fixture masks the engine's version string by value.
+//!   fixture masked the engine's version string by value (the fixture was
+//!   removed with the parity harness in M0.2).
 //! * `latest_version` is always `null` (no network), so `updatable` is always
 //!   false and the `update_available` branch of `_annotate_component` is
 //!   unreachable here — the same is true of the shipped offline run.

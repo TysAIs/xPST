@@ -9,12 +9,13 @@
 //! write — which is most of them.
 //!
 //! This module reproduces that order for the fields the two commands consume.
-//! The base values are captured from the shipped Python
-//! (`xtask/scripts/capture_provider_registry.py` → `resources/provider_registry.json`)
-//! rather than transcribed, so a default that changes in `config.py` fails the
-//! capture check instead of silently drifting.
+//! The base values were captured from the shipped Python
+//! (`xtask/scripts/capture_provider_registry.py` → `resources/provider_registry.json`,
+//! the script removed with the parity harness in M0.2, so the resource is
+//! frozen) rather than transcribed, so a default that changes in `config.py`
+//! cannot silently drift into a hand-maintained second copy.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * `auto_migrate()` (rewriting an old config on read) is not reproduced; the
 //!   Rust engine reads the document as written.

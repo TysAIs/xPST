@@ -18,7 +18,7 @@
 //! **Nothing here opens a socket.** The probe does, and only when the caller
 //! supplies a transport.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * Text mode renders plain lines instead of Rich's table (`--json` is the
 //!   parity surface).

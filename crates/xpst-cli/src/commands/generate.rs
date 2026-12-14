@@ -13,7 +13,7 @@
 //! `ensure_ascii=True` default, so a non-ASCII caption comes out as `\uXXXX`
 //! and the two engines can be diffed with `cmp`.
 //!
-//! **Divergence, recorded in the ledger note:** Python routes through
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** Python routes through
 //! `generate_caption_llm`/`generate_ideas_llm` first and only falls back to the
 //! deterministic path when no LLM is configured (`XPST_KB_LLM_ENABLED` unset or
 //! no base URL). The Rust engine always takes the deterministic path — the LLM
@@ -131,10 +131,12 @@ fn missing_path_usage(video_path: &str) -> String {
 /// falls back to `Path(video_path).stem.replace("_", " ")` on *any* exception —
 /// a missing `faster_whisper`, an unresolvable model, an undecodable file. The
 /// Rust engine has no ASR path at all, so it always takes the fallback. That is
-/// a named divergence in the ledger, and the local-surface fixture pins the
-/// fallback branch by making the transcriber unavailable to the Python engine
-/// too (`XPST_KB_WHISPER_MODEL` names a model faster-whisper rejects, with
-/// `HF_HUB_OFFLINE=1` and an empty `HF_HOME` so no download is attempted).
+/// a named divergence in the parity ledger (removed in M0.2). The local-surface
+/// fixture that used to pin the fallback branch — by making the transcriber
+/// unavailable to the Python engine too (`XPST_KB_WHISPER_MODEL` naming a model
+/// faster-whisper rejects, with `HF_HUB_OFFLINE=1` and an empty `HF_HOME`) — was
+/// removed with the harness; the stem derivation is now pinned by
+/// `the_suggest_caption_payload_echoes_the_path_and_derives_the_seed` below.
 ///
 /// The LLM half is the same divergence `generate caption` carries: Python
 /// routes through `generate_caption_llm` when `XPST_KB_LLM_ENABLED` and a base

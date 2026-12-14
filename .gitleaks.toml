@@ -17,10 +17,11 @@
 #     literal secret (keys are derived at runtime from a passphrase or a
 #     per-install secret file), so the match is allowlisted by exact text and
 #     only inside that path — a real secret in the same file still fires.
-#   * the local-surface capture fixture — two synthetic seed values from the
-#     first captures (commits 1ee4e5ca and e6c0057a) that generic-api-key
-#     flagged. The generator now seeds `synthetic-*` values, but gitleaks scans
-#     history, so the old literals are allowlisted by their exact matched text.
+#   * the local-surface capture fixture (removed with the parity harness in
+#     M0.2) — two synthetic seed values from the first captures (commits
+#     1ee4e5ca and e6c0057a) that generic-api-key flagged. The generator seeded
+#     `synthetic-*` values, but gitleaks scans history, so the old literals are
+#     allowlisted by their exact matched text.
 #   * four synthetic test fixtures under tests/ (a BYO-app client key, an RTMP
 #     stream key, a JWT-shaped string for the local scanner's own detection
 #     test, and a Facebook stream key). They were previously hidden by a
@@ -97,7 +98,8 @@ regexes = [
 [[allowlists]]
 description = """Historical synthetic credentials in the local-surface capture fixture.
 
-  `xtask/scripts/capture_local_surface.py` seeds a scratch profile with a fake
+  `xtask/scripts/capture_local_surface.py` (removed with the parity harness in
+  M0.2) seeded a scratch profile with a fake
   Instagram app secret and a fake dashboard API token so the captured payloads
   exercise masking. The first captures (commits 1ee4e5ca and e6c0057a) used
   random-looking literals that generic-api-key flags; the generator now seeds

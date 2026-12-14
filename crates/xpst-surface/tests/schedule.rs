@@ -1,11 +1,12 @@
 //! The schedule write half's own guards: the branches the wire fixture cannot
 //! reach, and the store round-trip.
 //!
-//! `crates/xpst-cli/tests/mcp_stdio.rs` pins every `tools/call` body the
-//! `mutations` scenario can produce — the happy adds, the refusals, the cancel
-//! verdicts and the pause/resume documents. What it cannot pin without a
-//! 100 kB argument is `ScheduleManager.add`'s caption caps, and it cannot show
-//! that the entry it reports is the entry the store holds.
+//! `crates/xpst-cli/tests/mcp_stdio.rs` used to pin every `tools/call` body the
+//! `mutations` scenario could produce — the happy adds, the refusals, the cancel
+//! verdicts and the pause/resume documents; it was removed with the parity
+//! harness (M0.2). What it could not pin without a 100 kB argument is
+//! `ScheduleManager.add`'s caption caps, and it could not show that the entry it
+//! reports is the entry the store holds.
 //!
 //! Nothing here touches the network or a provider: every write is a local JSON
 //! file under a scratch profile.

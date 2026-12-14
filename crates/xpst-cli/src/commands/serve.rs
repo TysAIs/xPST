@@ -42,8 +42,8 @@
 //! (`cli.py:4686`, documented in `docs/troubleshooting.md`). Precedence is
 //! Click's: the flag, then the variable, then 8080; an empty value is unset,
 //! and a non-integer is the same exit-2 usage error as `--port abc`. The
-//! manifest records the name (`ParamSpec::envvar`), so `cargo xtask parity`
-//! fails if the Python tree grows another one and this engine does not read it.
+//! manifest records the name (`ParamSpec::envvar`), so the parity test fails if
+//! the Python tree grows another one and this engine does not read it.
 //!
 //! # What the server serves
 //!

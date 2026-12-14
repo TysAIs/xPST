@@ -42,10 +42,12 @@ const TRUE_SPELLINGS: [&str; 4] = ["1", "true", "yes", "on"];
 ///
 /// Python's `datetime.now()` is the **local** zone, and CPython honours `TZ`
 /// (after `tzset()`); jiff's `TimeZone::system()` reads `/etc/localtime` and
-/// ignores `TZ` entirely. A CI runner is `Etc/UTC` while the capture pins
-/// `TZ=America/Denver`, so the two engines would disagree about the hour, the
+/// ignores `TZ` entirely. A CI runner is `Etc/UTC` while the capture pinned
+/// `TZ=America/Denver`, so the two engines disagreed about the hour, the
 /// schedule entry's `timezone` and every rendered offset — which is exactly how
-/// the deferred rows went red on a UTC runner while passing locally.
+/// the deferred rows went red on a UTC runner while passing locally. The
+/// capture was removed with the parity harness in M0.2; the `TZ` handling is
+/// kept because it is the shipped engine's behaviour.
 ///
 /// `TZ` wins when it names a zone the database knows; an unset or unknown `TZ`
 /// falls back to the system zone, which is what `tzset()` does.

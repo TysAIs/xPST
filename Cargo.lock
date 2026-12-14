@@ -3953,7 +3953,6 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff",
  "regex",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -4247,10 +4246,6 @@ dependencies = [
 [[package]]
 name = "xtask"
 version = "1.3.0"
-dependencies = [
- "serde_json",
- "xpst-cli",
-]
 
 [[package]]
 name = "yoke"

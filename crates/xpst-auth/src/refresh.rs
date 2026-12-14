@@ -15,8 +15,10 @@
 //! * **Non-interactive.** A platform without a refresh path is never attempted.
 //!
 //! The report document is the wire contract: `refresh-tokens --json` prints it
-//! and `token_refresh.json` persists it, so both are byte-compared against a
+//! and `token_refresh.json` persists it, so both were byte-compared against a
 //! capture of the shipped Python (`xtask/scripts/capture_refresh_tokens.py`).
+//! The capture script and its replay were removed with the parity harness
+//! (M0.2); the document shape is frozen with the Python tree.
 
 use std::collections::BTreeMap;
 

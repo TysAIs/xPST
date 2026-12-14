@@ -8,13 +8,14 @@
 //!
 //! * `--guide` renders the captured `PLATFORM_GUIDES` table
 //!   (`resources/wizard_guides.json`, written by
-//!   `xtask/scripts/capture_wizard_guides.py` — the same resource the `wizard`
-//!   port uses, so the two can never drift);
+//!   `xtask/scripts/capture_wizard_guides.py` before the parity harness was
+//!   removed in M0.2 — the same resource the `wizard` port uses, so the two can
+//!   never drift);
 //! * `--dry-run` builds the plan document from the same table;
 //! * a non-TTY invocation without `--test` answers the shipped
 //!   `INTERACTIVE_REQUIRED` refusal (exit 3) instead of prompting.
 //!
-//! **Divergences, recorded in the ledger note:** `--test` (which runs
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** `--test` (which runs
 //! `test_connections` against every configured platform) and the interactive
 //! `run_connect` flow are not ported — both answer `not implemented in the Rust
 //! engine yet`. The `--guide is not available for '<key>'` branch is

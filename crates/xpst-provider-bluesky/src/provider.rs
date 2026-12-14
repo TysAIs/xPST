@@ -711,7 +711,8 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     /// `BlueskyUploader._http_failure` renders
     /// `BLUESKY_RATE_LIMITED: post was throttled by the PDS (Retry-After: 900). RateLimitExceeded: Too many requests`
     /// and `BLUESKY_POST_FAILED: HTTP 400 (InvalidRequest: …)`, and the live
-    /// document's `error`/`reason` fields are compared byte for byte against it.
+    /// document's `error`/`reason` fields were compared byte for byte against it
+    /// before the parity harness was removed in M0.2.
     /// The transport's own `Display` (`rate limited: …`) is a different sentence
     /// for the same fact, so it is not used here.
     async fn outcome_for(&self, error: TransportError, action: &str) -> PublishOutcome {

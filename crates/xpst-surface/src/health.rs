@@ -22,7 +22,7 @@
 //! verdict is the payload (`network.online`, each platform's `state`), never the
 //! process status. Non-zero is reserved for a config that will not load.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain
 //! sections instead of Rich's layout (`--json` is the parity surface), and a
 //! credentialed provider is `unverified` rather than probed.
 

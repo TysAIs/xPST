@@ -103,7 +103,7 @@ pub fn lookup_in_named(
                 .collect();
             // `os.listdir` order is filesystem order; sorting makes the
             // "first match" deterministic without changing a single-match
-            // result. Recorded as a divergence in the ledger note.
+            // result. Recorded as a divergence in the parity ledger, removed in M0.2.
             names.sort();
             for name in names {
                 if name.contains(video_id) {

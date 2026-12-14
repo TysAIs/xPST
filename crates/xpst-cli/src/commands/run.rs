@@ -2,7 +2,8 @@
 //!
 //! Parity target: `src/xpst/cli.py::run` → `_run_check_and_post` →
 //! `CrossPostEngine.check_and_post`. The command is the composition of four
-//! pieces that already exist and are already byte-compared:
+//! pieces that already exist and were byte-compared against the Python engine
+//! (the harness that did it was removed in M0.2):
 //!
 //! 1. **the destination set** — `_refuse_unless_routed`: the format route ∩
 //!    connected accounts, refused with the canonical `NO_CONNECTED_ACCOUNTS`
@@ -21,7 +22,7 @@
 //! `1` general). A source that could not be fetched is a per-candidate failure
 //! and exits `1` — never `0` with an empty `results` list.
 //!
-//! **Divergences, recorded in the ledger note:** the shipped engine encodes
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** the shipped engine encodes
 //! media before uploading (no Rust encoder exists), so a video is published from
 //! the file the source produced; the network probe is reported but never blocks
 //! (the shipped engine only warns); and text mode renders plain lines instead of

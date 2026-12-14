@@ -22,8 +22,9 @@
 //! stdin/stdout/stderr is a TTY (`Console.size`), and falls back to `COLUMNS`
 //! and then 80. This workspace forbids `unsafe_code`, so the ioctl that would
 //! answer that question is not available here; the engine honours `COLUMNS` and
-//! otherwise assumes 80. The parity harness pins `COLUMNS=80`, so both engines
-//! agree there; a TTY user gets 80 columns instead of their terminal's width.
+//! otherwise assumes 80. The parity harness (removed in M0.2) pinned
+//! `COLUMNS=80`, so both engines agreed there; a TTY user gets 80 columns
+//! instead of their terminal's width.
 //!
 //! At `COLUMNS` ≤ 30 the stderr block also diverges: Rich shrinks the time and
 //! level columns (the stamp truncates to `[11/23/26`) and gives the message the

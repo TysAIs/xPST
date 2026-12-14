@@ -12,7 +12,7 @@
 //! the shipped command does (`enabled_destinations`, the six-entry
 //! `DESTINATION_ORDER`), renders Python's key order and applies the exit code.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * Text mode prints plain lines instead of Rich's coloured output (`--json` is
 //!   the parity surface, as for every other ported command).
@@ -22,8 +22,9 @@
 //!   exit code with `THREADS_NEEDS_URL`.
 //!
 //! `verify-media`'s exit code is 1 when any error was found for the selected
-//! platform(s). That is behaviour, not a failure: the fixture records those rows
-//! with `allow_nonzero`.
+//! platform(s). That is behaviour, not a failure: the fixture recorded those rows
+//! with `allow_nonzero` (the fixture was removed with the parity harness in
+//! M0.2).
 //!
 //! Both payloads are built from `xpst_config::Value` so the key order and the
 //! separators match `json.dumps` byte for byte.
@@ -121,13 +122,14 @@ pub fn status(
 /// whole local half: on a host with ffmpeg/ffprobe the command downloads
 /// nothing and still does its job.
 ///
-/// **Divergence, recorded in the ledger note:** the download path
+/// **Divergence, recorded in the parity ledger, removed in M0.2:** the download path
 /// (`fetch_media_binary` → `urllib.request.urlopen`, `media/binaries.py:244`)
 /// is not ported. A missing binary reports Python's own
 /// `missing (fetch disabled)` error — the sentence the shipped engine uses when
 /// `XPST_MEDIA_AUTO_FETCH=0` — and exits 1, where Python would fetch a pinned
-/// static build. The fixture pins the missing branch with
-/// `XPST_MEDIA_AUTO_FETCH=0`, so both engines answer the same bytes there.
+/// static build. The fixture pinned the missing branch with
+/// `XPST_MEDIA_AUTO_FETCH=0`, so both engines answered the same bytes there; the
+/// fixture was removed with the parity harness in M0.2.
 pub fn fetch(
     global: &GlobalOptions,
     leaf: Option<&ArgMatches>,

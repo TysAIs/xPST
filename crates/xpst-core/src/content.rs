@@ -3,9 +3,10 @@
 //! The Python module is the source of truth for what xPST can publish and to
 //! which destination; this is a behaviour-for-behaviour port of the parts the
 //! Rust engine needs first (content types, per-destination capability rows).
-//! Every value here is asserted against a fixture captured by running the
-//! Python functions (`crates/xpst-core/tests/content_parity.rs`), so a change on
-//! either side turns into a red test rather than silent drift.
+//! Every value here was asserted against a fixture captured by running the
+//! Python functions (`crates/xpst-core/tests/content_parity.rs`, removed with the
+//! parity harness in M0.2). The table is frozen with the Python tree from here
+//! on, so a change on either side is a hand review, not a red test.
 //!
 //! Nothing in this module performs I/O: the capability questions are answered
 //! before any network call, which is the whole point of the contract.

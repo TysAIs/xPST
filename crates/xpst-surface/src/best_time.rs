@@ -8,7 +8,7 @@
 //! The ledger is `<config dir>/analytics.db` — `config.config_dir` after
 //! `XPSTConfig.load`, which is the same directory `XPST_CONFIG_DIR` names.
 //!
-//! **Divergence, recorded in the ledger note:** a `views`/`likes` column that
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** a `views`/`likes` column that
 //! holds text makes Python raise `TypeError` out of `analyze()` (the `try` only
 //! wraps the query), while this reader skips the row. A ledger the shipped
 //! writer produced is integer-typed, so only a hand-edited database can observe

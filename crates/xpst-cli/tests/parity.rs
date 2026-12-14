@@ -10,9 +10,11 @@
 //!    exists but cannot be discovered is not parity,
 //! 3. every flag/alias in the manifest is registered on that command.
 //!
-//! The manifest is generated from the Python engine by
-//! `xtask/scripts/capture_python_cli.py`; `cargo xtask parity` re-captures it
-//! and fails when `src/xpst/cli.py` and this tree disagree.
+//! The manifest was generated from the Python engine by
+//! `xtask/scripts/capture_python_cli.py`; `cargo xtask parity` re-captured it
+//! and failed when `src/xpst/cli.py` and this tree disagreed. Both the script
+//! and the subcommand were removed with the parity harness (M0.2), so the
+//! manifest is now a frozen contract and this test is what holds the tree to it.
 
 use clap::Command;
 use xpst_cli::parity;
@@ -198,7 +200,7 @@ fn help_covers_the_full_documented_surface_count() {
 fn the_manifest_records_click_envvars() {
     // `dashboard --port` is the only option in the Python tree with an
     // `envvar=`. The manifest has to carry it: without the name the Rust engine
-    // cannot honour `XPST_DASHBOARD_PORT`, and `cargo xtask parity` would stay
+    // cannot honour `XPST_DASHBOARD_PORT`, and the re-capture gate would stay
     // green while a documented knob was silently dropped.
     let mut found: Vec<(String, String, String)> = Vec::new();
     for command in &parity::manifest().commands {

@@ -1,8 +1,8 @@
 //! Commands the Rust engine actually implements.
 //!
-//! The list lives in [`crate::implemented::IMPLEMENTED`] — one table that both
-//! `dispatch` and the generated parity ledger read, so an implemented command
-//! cannot be missing from the doc and a doc row cannot invent one.
+//! The list lives in [`crate::implemented::IMPLEMENTED`] — one table that
+//! `dispatch` reads. The generated parity ledger that also read it was removed
+//! with the parity harness (M0.2), so the table is now the only record.
 //!
 //! Everything else in the tree is declared-but-unimplemented and answers with
 //! `not implemented in the Rust engine yet` (see `crate::not_implemented`).

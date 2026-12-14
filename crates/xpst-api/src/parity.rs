@@ -2,7 +2,9 @@
 //!
 //! Three fixtures are checked in, all captured by
 //! `xtask/scripts/capture_python_routes.py` from the real Python dashboard
-//! (`cargo xtask routes` re-captures and diffs them):
+//! (`cargo xtask routes` re-captured and diffed them; the script and the
+//! subcommand were removed with the parity harness in M0.2, so the fixtures are
+//! frozen with the Python tree):
 //!
 //! * [`route_parity.json`] — every `(method, path)` the Python app answers,
 //! * [`payload_shapes.json`] — one sample payload per route this surface claims,

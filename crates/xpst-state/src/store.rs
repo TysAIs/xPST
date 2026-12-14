@@ -176,8 +176,11 @@ impl StateFile {
 
     /// Persist the current in-memory document without applying a change.
     ///
-    /// Used by the parity harness to prove that a document Python wrote
-    /// survives a Rust read/write cycle unchanged.
+    /// The shipped engine ends several commands with `self.state.save()`, so a
+    /// command that changed nothing still materialises `state.json`; the CLI's
+    /// `backfill`, `failures retry` and `schedule run` call this to reproduce
+    /// that. (The parity harness also used it to prove a Python-written document
+    /// survived a Rust read/write cycle; the harness was removed in M0.2.)
     pub fn save(&mut self) -> Result<(), StateError> {
         let path = self.path.clone();
         self.locked(|state| {
@@ -410,7 +413,8 @@ pub fn parse_state_document(text: &str, path: &str) -> Result<State, StateError>
 /// was a different document from the one the shipped engine writes for the same
 /// facts: a reader diffing the two files saw a whole-file difference, and the
 /// local-surface rows could not see it because `assert_files_match` only ran on
-/// `json`-compare rows. The key order is the document's own (`preserve_order`),
+/// `json`-compare rows (those rows were removed with the parity harness in
+/// M0.2). The key order is the document's own (`preserve_order`),
 /// so only the separators and the escaping change.
 fn write_atomic(path: &Path, state: &State) -> Result<(), StateError> {
     let display = path.display().to_string();

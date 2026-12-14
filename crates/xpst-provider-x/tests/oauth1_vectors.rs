@@ -1,13 +1,13 @@
 //! OAuth 1.0a signatures pinned against an independent implementation.
 //!
-//! `scripts/capture_x_oauth1_vectors.py` computes each signature with Python's
+//! `scripts/capture_x_oauth1_vectors.py` computed each signature with Python's
 //! `hmac`/`hashlib` directly from RFC 5849 — it shares no code with this crate —
 //! and the committed fixture is its output. This test asserts the full header
 //! string, so parameter sorting, percent-encoding and base64 are all covered by
 //! one comparison per case.
 //!
-//! Regenerate with `python3 scripts/capture_x_oauth1_vectors.py`; a diff means
-//! the fixture was hand-edited or the signer changed.
+//! The capture script was removed with the parity harness (M0.2), so the fixture
+//! is frozen; a diff now means the fixture was hand-edited or the signer changed.
 
 use serde_json::Value;
 use xpst_provider_x::oauth1::OAuth1Signer;

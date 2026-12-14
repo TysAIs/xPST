@@ -15,7 +15,7 @@
 //! `xpst_security_audit` serves the same document and `xpst-mcp` cannot depend
 //! on the CLI crate.
 //!
-//! **Divergences, recorded in the ledger note:** `encrypted_storage` always
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** `encrypted_storage` always
 //! reports the Fernet file store, because the Rust engine carries its own
 //! implementation and cannot be missing `cryptography`; and `dashboard_localhost`
 //! is always `unobserved`, because a CLI process never binds the dashboard.

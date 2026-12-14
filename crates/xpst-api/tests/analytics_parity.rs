@@ -1,7 +1,8 @@
 //! Byte parity for the six analytics-backed read routes.
 //!
-//! The fixture under `tests/fixtures/analytics/` is captured by
-//! `xtask/scripts/capture_analytics_routes.py` from the REAL Python dashboard:
+//! The fixture under `tests/fixtures/analytics/` was captured by
+//! `xtask/scripts/capture_analytics_routes.py` (removed with the parity harness
+//! in M0.2, so the fixture is frozen) from the REAL Python dashboard:
 //! a fictional `state.json` plus an `analytics.db` created by Python's
 //! `AnalyticsStore`, driven through `TestClient` with the clock pinned to
 //! `2026-11-20T12:00:00Z`. `expected/<route>.json` is the response body

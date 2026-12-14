@@ -21,7 +21,7 @@
 //! **The guard is the same pidfile `run` takes**, held for the whole loop: a
 //! watch that overlapped a cron `run` would double-post.
 //!
-//! **Divergence, recorded in the ledger note:** the shipped loop prints Rich
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** the shipped loop prints Rich
 //! progress and sleeps in-process; this one prints plain lines and sleeps the
 //! same computed interval. `--json` is not a watch surface in either engine (the
 //! shipped `watch` has no `--json`), so the parity surface is the interval
@@ -180,8 +180,9 @@ pub fn run(
     loop {
         // The catch-up question is asked at the CYCLE's clock, not the wall
         // clock: `XPST_NOW_MS` pins it (the shipped `_needs_catch_up` reads
-        // `datetime.now()`, which the harness pins the same way), so a row can
-        // pin the threshold instead of drifting with the runner's hour.
+        // `datetime.now()`, which the harness pinned the same way), so a row
+        // could pin the threshold instead of drifting with the runner's hour.
+        // The harness was removed in M0.2; the override is still the seam.
         let catch_up = needs_catch_up(&config_dir, check_interval, xpst_publish::now(&env));
         let max_count = if catch_up { 20 } else { 5 };
 
@@ -367,9 +368,10 @@ pub fn run(
 ///
 /// The Rust loop passed an EMPTY set, so outside the window a live post was
 /// stamped with the gate's deferral — B44's defect, fixed for `run`/`xpst_run`
-/// and left here. The local-surface row cannot see it (the shipped `watch` runs
-/// `_check_crash_recovery` before its first cycle, and on a partially-posted
-/// record that prompt consumes the cycle), so
+/// and left here. The local-surface row that would have seen it could not (the
+/// shipped `watch` runs `_check_crash_recovery` before its first cycle, and on a
+/// partially-posted record that prompt consumes the cycle); that row was removed
+/// with the parity harness (M0.2), so
 /// `the_gate_is_asked_with_the_destinations_the_record_still_misses` is the
 /// guard.
 fn already_posted_for(state: &Value, video_id: &str, targets: &[String]) -> Vec<String> {
@@ -523,10 +525,11 @@ mod tests {
     /// the window a live post was stamped with the gate's deferral — B44's
     /// defect, fixed for `run`/`xpst_run` and left here.
     ///
-    /// The local-surface row cannot see it: the shipped `watch` runs
+    /// The local-surface row could not see it: the shipped `watch` runs
     /// `_check_crash_recovery` before its first cycle, and on a partially-posted
-    /// record that prompt consumes the cycle (the text row strips it as a named
-    /// divergence), so the row compares the banner only. This test is the guard.
+    /// record that prompt consumes the cycle (the text row stripped it as a named
+    /// divergence), so the row compared the banner only. That row was removed
+    /// with the parity harness (M0.2); this test is the guard.
     #[test]
     fn the_gate_is_asked_with_the_destinations_the_record_still_misses() {
         let dir = std::env::temp_dir().join(format!(

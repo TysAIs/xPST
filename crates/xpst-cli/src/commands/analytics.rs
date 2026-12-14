@@ -21,9 +21,10 @@
 //! fetched nothing has nothing to record, and leaving the database untouched is
 //! the safer half of the same divergence.
 //!
-//! `exported_at` is the wall clock, so the fixture masks it; every other byte of
+//! `exported_at` is the wall clock, so the fixture masked it; every other byte of
 //! the written document — key order, `json.dump(indent=2, ensure_ascii=False)`
-//! separators, the CSV BOM and its `\r\n` terminators — is compared.
+//! separators, the CSV BOM and its `\r\n` terminators — was compared. The
+//! fixture was removed with the parity harness in M0.2.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

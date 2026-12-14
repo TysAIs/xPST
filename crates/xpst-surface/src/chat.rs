@@ -5,10 +5,11 @@
 //! platform with no channel configured and one with no credential are different
 //! answers, because the next step differs.
 //!
-//! The read-path registry is captured (`xtask/scripts/capture_chat_registry.py`
+//! The read-path registry was captured (`xtask/scripts/capture_chat_registry.py`
 //! → `resources/chat_read_paths.json`) rather than transcribed: the endpoint,
 //! the caveat and the `verified` flag are claims about the world, and a
-//! hand-copied one would be a claim nobody checked.
+//! hand-copied one would be a claim nobody checked. The script was removed with
+//! the parity harness (M0.2); the resource is frozen with the Python tree.
 //!
 //! `checked_at` is the wall clock, so two runs never agree on it; the parity
 //! fixtures mask it, exactly as they mask `schedule pause`'s `paused_at`.

@@ -12,9 +12,8 @@
 //! reproduced from the Python loader so a fresh profile behaves identically;
 //! see `commands::bootstrap`.
 //!
-//! `docs/technical/rust-parity-ledger.md` records the status of every command,
-//! generated from [`implemented::IMPLEMENTED`] — the same table `dispatch`
-//! reads.
+//! `implemented::IMPLEMENTED` is the table `dispatch` reads: a command is
+//! either in it and has a handler, or it is answered by `not_implemented`.
 //!
 //! See `docs/PROPOSAL-RUST-REBUILD.md` §5 (P0) for the phase contract and
 //! `docs/DIRECTION.md` D-3/D-4 for why the rebuild exists.
@@ -25,7 +24,6 @@ pub mod commands;
 pub mod exit;
 pub mod fsutil;
 pub mod implemented;
-pub mod ledger;
 pub mod output;
 pub mod parity;
 pub mod paths;

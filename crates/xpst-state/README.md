@@ -187,12 +187,17 @@ need the raw document rather than the operations.
 Query methods read from disk under the lock, so two managers in two processes
 never disagree about whether something was already published.
 
-## Parity with the Python engine
+## Parity with the Python engine (historical)
 
-`tests/state_parity.rs` runs the real `xpst.state_manager.StateManager` — not a
-transcription of it — and compares canonical dumps of whole documents in both
-directions, through Python's own canonical JSON formatter so neither side grades
-its own homework:
+`tests/state_parity.rs` ran the real `xpst.state_manager.StateManager` — not a
+transcription of it — and compared canonical dumps of whole documents in both
+directions, through Python's own canonical JSON formatter so neither side graded
+its own homework. It was removed with the parity harness (M0.2); the Python
+engine it drove is frozen and deleted at M3. The lock-interop test in
+`tests/durability.rs` still drives the real Python engine, because two processes
+taking different locks is a live defect rather than a parity claim.
+
+The two directions it covered were:
 
 * **Python → Rust.** Python performs every operation; Rust reads the document and
   writes it back; the canonical dump must be byte-identical. Any field the typed

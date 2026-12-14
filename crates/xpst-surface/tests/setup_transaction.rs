@@ -1,11 +1,12 @@
 //! The setup transaction's own guards: the on-disk bytes, the recovery copy,
 //! the reset, and the selection normaliser.
 //!
-//! The MCP wire is pinned by `crates/xpst-cli/tests/mcp_stdio.rs` against a
-//! capture from the shipped Python server. What that fixture cannot show is the
-//! *file*: it masks the clock and the transaction id, and it never corrupts the
-//! primary document. These tests cover the parts a byte comparison of the wire
-//! cannot reach.
+//! The MCP wire used to be pinned by `crates/xpst-cli/tests/mcp_stdio.rs`
+//! against a capture from the shipped Python server; both were removed with the
+//! parity harness (M0.2). What that fixture could not show is the *file*: it
+//! masked the clock and the transaction id, and it never corrupted the primary
+//! document. These tests cover the parts a byte comparison of the wire could
+//! not reach.
 
 use std::path::PathBuf;
 

@@ -9,7 +9,7 @@
 //! the `xpst_preflight` MCP tool serves the same documents. This module is the
 //! clap surface plus the plain-text renderer.
 //!
-//! **Divergence, recorded in the ledger note:** text mode prints plain lines
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** text mode prints plain lines
 //! instead of Rich's coloured output (`--json` is the parity surface, as for
 //! every other ported command).
 

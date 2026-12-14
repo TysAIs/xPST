@@ -671,8 +671,8 @@ fn content_identity(request: &PostRequest) -> String {
 ///
 /// The pipeline's route plan judges containers, sizes and caption lengths; the
 /// duration, dimensions and codec come from the preflight's own ffprobe pass,
-/// which is the one that is byte-compared. `None` means "not measured", never
-/// zero.
+/// which is the one that was byte-compared (the harness was removed in M0.2).
+/// `None` means "not measured", never zero.
 fn measure(path: &str) -> MediaMeasurement {
     let expanded = xpst_config::expand_home(path);
     let path_buf = Path::new(&expanded);

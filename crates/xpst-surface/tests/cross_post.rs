@@ -1,10 +1,11 @@
 //! The cross-post report's own guards: the two failure branches the wire
 //! fixture cannot reach without poisoning every other row.
 //!
-//! `crates/xpst-cli/tests/mcp_stdio.rs` pins the three shapes a healthy ledger
-//! produces (a full group, a group with a hidden like, a group whose only
-//! measured member has zero views). What it cannot pin is what the shipped
-//! handler does when the ledger is *wrong*:
+//! `crates/xpst-cli/tests/mcp_stdio.rs` used to pin the three shapes a healthy
+//! ledger produces (a full group, a group with a hidden like, a group whose only
+//! measured member has zero views); it was removed with the parity harness
+//! (M0.2). What it could not pin is what the shipped handler does when the
+//! ledger is *wrong*:
 //!
 //! * a group whose only measured member has zero views and **no** missing
 //!   metric divides by zero — Python raises `ZeroDivisionError`, so the wire

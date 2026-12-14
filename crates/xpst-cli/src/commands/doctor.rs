@@ -27,7 +27,7 @@
 //! stays parseable. The offline probe prints nothing, and anything a future
 //! transport logs goes to `err` for the same reason.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain
 //! sections instead of Rich's box table (`--json` is the parity surface), and a
 //! provider that HOLDS a credential is reported `unverified` rather than probed
 //! — the Rust engine has no live transport yet, and inventing a verdict is the

@@ -1,8 +1,9 @@
 //! `xpst auth status` — the parts a byte comparison cannot pin.
 //!
-//! The document itself is held to the shipped Python CLI by the `auth_status_*`
-//! rows of `fixtures/local_surface.json` (`tests/local_surface.rs`). This file
-//! pins the one property those rows structurally cannot: the **opt-in gate**.
+//! The document itself used to be held to the shipped Python CLI by the
+//! `auth_status_*` rows of `fixtures/local_surface.json` (`tests/local_surface.rs`),
+//! both removed with the parity harness (M0.2). This file pins the property
+//! those rows structurally could not: the **opt-in gate**.
 //!
 //! The gate is a Rust-only divergence. The shipped command probes every
 //! configured provider on every run, so Python has no equivalent switch; a

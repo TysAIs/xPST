@@ -136,8 +136,10 @@ cd ui && npm ci && npm test        # web UI tests
 
 Do not write a test count into this file. Counts drift and a stale count is how the last
 version of this map went wrong; run the suite and report what it says. The counts this
-file does quote (MCP tools, CLI commands) are machine-checked: the MCP registry by
-`tests/test_mcp_docs_registry_parity.py`, both by `tests/test_agents_docs_drift.py`.
+file does quote (MCP tools, CLI commands) are machine-checked by
+`tests/test_agents_docs_drift.py`. The MCP registry used to be checked by
+`tests/test_mcp_docs_registry_parity.py`, which was removed with the parity harness
+(M0.2); the drift test still compares the quoted count against the live registry.
 
 ## Agent-surface behaviour you must know
 

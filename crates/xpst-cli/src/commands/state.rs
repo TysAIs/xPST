@@ -11,7 +11,7 @@
 //! and imported files byte-identical to the source: `shutil.copy2` and
 //! `std::fs::copy` both preserve the content and the mode.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * A corrupt `state.json` makes Python raise `JSONDecodeError` (traceback on
 //!   stderr, empty stdout, exit 1). The Rust engine prints one line on stderr,

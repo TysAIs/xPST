@@ -1993,7 +1993,7 @@ def content_verdict(request: ContentRequest) -> dict[str, Any]:
     carries) instead of re-deriving a content type, re-checking a destination
     or re-writing a refusal message. Identical inputs therefore produce
     byte-identical blockers on every surface; ``tests/test_content_surface_parity.py``
-    asserts exactly that.
+    asserted exactly that (removed with the parity harness in M0.2).
 
     Returns:
         ``{content_type, effective_content_type, ok, blockers, warnings,

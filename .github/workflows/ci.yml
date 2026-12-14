@@ -383,9 +383,9 @@ jobs:
   # The four Python-parity gates that used to live here (CLI parity manifest,
   # local-surface replay, live-post fixture, parity ledger) were removed in M0.1
   # of the rebuild plan: they compared this engine against the Python engine it
-  # replaces, which is exactly the coupling the rebuild is removing. The Rust
-  # tests that replay the captured fixtures still run in `cargo test --workspace`
-  # above; only the "re-capture from Python and diff" steps are gone.
+  # replaces, which is exactly the coupling the rebuild is removing. M0.2 then
+  # deleted the Rust tests that replayed those captures, so `cargo test
+  # --workspace` above no longer carries them either.
   rust:
     name: Rust engine (P0 scaffold)
     runs-on: ubuntu-latest

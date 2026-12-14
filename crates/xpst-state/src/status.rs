@@ -14,8 +14,9 @@
 //! and rewrites it, and rotates backups. Those are write-path behaviours owned
 //! by the state-writing phase; this reader reports the same numbers and leaves
 //! the disk alone. The difference is visible only in the filesystem, never in
-//! the payload or the exit code, and it is pinned by
-//! `crates/xpst-cli/tests/local_surface.rs`.
+//! the payload or the exit code; it used to be pinned by
+//! `crates/xpst-cli/tests/local_surface.rs`, which was removed with the parity
+//! harness (M0.2), so it is now pinned by this module's own unit tests.
 //!
 //! The summary in [`crate::summary`] stays as it is: it is intentionally a
 //! *summary* for doctor, not the statistics payload. This module exists because

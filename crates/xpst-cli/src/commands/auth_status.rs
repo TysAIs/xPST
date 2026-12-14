@@ -18,7 +18,7 @@
 //! verdict is the payload (each platform's badge), never the process status.
 //! Non-zero is reserved for a config that will not load.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain lines
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain lines
 //! instead of Rich's table (`--json` is the parity surface), a provider whose
 //! credential is a browser session is `unsupported` for the read-only identity
 //! call rather than probed through the library that owns the session, a stored

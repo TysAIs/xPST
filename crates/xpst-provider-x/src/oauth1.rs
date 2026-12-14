@@ -19,8 +19,9 @@
 //!
 //! The signature arithmetic is pinned against vectors produced independently by
 //! Python's `hmac`/`hashlib` (`tests/oauth1_vectors.rs`,
-//! `scripts/capture_x_oauth1_vectors.py`) — not against this implementation's
-//! own output.
+//! `scripts/capture_x_oauth1_vectors.py`, removed with the parity harness in
+//! M0.2 — the vectors are frozen) — not against this implementation's own
+//! output.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};

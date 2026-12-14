@@ -8,13 +8,28 @@
 //! URL-shaped arguments before dispatch, so an agent cannot hand the Rust server
 //! a URL the shipped Python server refuses.
 //!
-//! The port is held to `tests/fixtures/python_net_guard.json`, captured from the
+//! The port was held to `tests/fixtures/python_net_guard.json`, captured from the
 //! real function by `xtask/scripts/capture_net_guard.py` — 235 rows covering
 //! every scheme, the literal IPv4/IPv6 blocklist, resolving and non-resolving
 //! hostnames, credentials, ports, the three escape hatches and `resolve=False`.
-//! The blocklist tables are asserted against the same capture, so a Python
-//! upgrade that moves a range fails the Rust test instead of silently widening
-//! the guard.
+//! The fixture and its capture script were removed with the parity harness
+//! (M0.2). The 235-row replay is gone; what replaces it is behavioural, not a
+//! capture, and it takes two tests because the guard has two kinds of branch.
+//! `every_blocklist_table_row_is_refused` walks `IPV4_PRIVATE`,
+//! `IPV4_RESERVED`, `IPV4_MULTICAST`, `IPV6_PRIVATE`, `IPV6_RESERVED`,
+//! `IPV6_MULTICAST`, `METADATA_ADDRESSES`, `BLOCKED_HOSTNAMES` and
+//! `NFKC_DELIMITERS` (plus both exception tables) so a row that is present but
+//! wrong, or a guard branch that stops honouring a table, fails a test. The
+//! branches that consult no table are pinned by
+//! `the_refusal_branches_outside_the_tables_are_pinned`: CGNAT
+//! (`100.64.0.0/10`, refused by a bare `in_any_v4(&[CGNAT], …)`), the
+//! unspecified addresses, and the `fec0::/10` acceptance below.
+//!
+//! **Coverage that is genuinely gone:** the tables are no longer checked against
+//! the Python constants, and nothing pins their *contents*. A row deleted from a
+//! table is not walked, so it is invisible here — only the capture could catch
+//! that. The transcription is frozen with the Python tree and reviewed by hand
+//! from here on.
 //!
 //! ## The resolver decision
 //!
@@ -53,7 +68,8 @@
 //! * **Deprecated site-local IPv6 (`fec0::/10`) is ALLOWED**, because Python
 //!   allows it: it is in neither `_private_networks` nor `_reserved_networks`.
 //!   Reproduced rather than fixed — the wire contract is the shipped one — and
-//!   pinned by the `ipv6-fec0::1` row so a future Python fix is visible.
+//!   pinned by `the_refusal_branches_outside_the_tables_are_pinned` so a future
+//!   Python fix is visible.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -165,9 +181,12 @@ const IPV6_LINK_LOCAL: [&str; 1] = ["fe80::/10"];
 
 /// The codepoints whose NFKC expansion contains `/`, `?`, `#`, `@` or `:`.
 ///
-/// Captured by `capture_net_guard.py` scanning U+0080–U+2FFFF, and asserted
-/// against the fixture. `_checknetloc` normalises the whole netloc and refuses
-/// when a delimiter appears; only these codepoints can introduce one.
+/// Captured by `capture_net_guard.py` scanning U+0080–U+2FFFF and asserted
+/// against the fixture; both were removed with the parity harness (M0.2), so the
+/// table is frozen and `every_blocklist_table_row_is_refused` pins that each row
+/// still makes the netloc malformed. `_checknetloc` normalises the whole netloc
+/// and refuses when a delimiter appears; only these codepoints can introduce
+/// one.
 const NFKC_DELIMITERS: [(char, &str); 19] = [
     ('\u{2047}', "??"),
     ('\u{2048}', "?!"),
@@ -857,69 +876,166 @@ mod tests {
         );
     }
 
+    /// The blocklist tables are the guard's contract with the shipped engine.
+    /// The 235-row capture that checked them against the Python constants is
+    /// gone (M0.2), so this walks the tables themselves: every network in
+    /// `IPV4_PRIVATE` / `IPV4_RESERVED` / `IPV4_MULTICAST` and in
+    /// `IPV6_PRIVATE` / `IPV6_RESERVED` / `IPV6_MULTICAST`, and every address in
+    /// `METADATA_ADDRESSES`, must be refused; every row of
+    /// `IPV4_PRIVATE_EXCEPTIONS` / `IPV6_PRIVATE_EXCEPTIONS` must be accepted;
+    /// and every `BLOCKED_HOSTNAMES` / `NFKC_DELIMITERS` row must be refused.
+    ///
+    /// What this does NOT pin is the table *contents*: a row deleted from a
+    /// table is simply not walked. Only the 235-row capture could catch that,
+    /// and it is gone (M0.2). What is pinned here is that every row still in a
+    /// table actually behaves as the table claims — a row edited to the wrong
+    /// value, or a guard branch that stops honouring a table, fails.
     #[test]
-    fn the_tables_match_the_captured_python_constants() {
-        // The fixture is the authority; this only guards the transcription.
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/fixtures/python_net_guard.json"))
-                .expect("fixture");
-        let constants = &fixture["constants"];
-        let strings = |value: &serde_json::Value| -> Vec<String> {
-            value
-                .as_array()
-                .expect("array")
-                .iter()
-                .map(|item| item.as_str().expect("string").to_string())
-                .collect()
-        };
-        assert_eq!(
-            strings(&constants["ipv4"]["private"]),
-            IPV4_PRIVATE.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv4"]["private_exceptions"]),
-            IPV4_PRIVATE_EXCEPTIONS.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["private"]),
-            IPV6_PRIVATE.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["private_exceptions"]),
-            IPV6_PRIVATE_EXCEPTIONS.map(str::to_string).to_vec()
-        );
-        assert_eq!(
-            strings(&constants["ipv6"]["reserved"]),
-            IPV6_RESERVED.map(str::to_string).to_vec()
-        );
-        // Membership tables: the capture sorts them, so compare as sets.
-        let sorted = |mut values: Vec<String>| {
-            values.sort();
-            values
-        };
-        assert_eq!(
-            sorted(strings(&constants["metadata_addresses"])),
-            sorted(METADATA_ADDRESSES.map(str::to_string).to_vec())
-        );
-        assert_eq!(
-            sorted(strings(&constants["blocked_hostnames"])),
-            sorted(BLOCKED_HOSTNAMES.map(str::to_string).to_vec())
-        );
-        let nfkc: Vec<(u32, String)> = constants["nfkc_delimiters"]
-            .as_array()
-            .expect("array")
+    fn every_blocklist_table_row_is_refused() {
+        // A CIDR's base address is inside it, so the base is the witness.
+        for network in IPV4_PRIVATE
             .iter()
-            .map(|entry| {
-                (
-                    entry["codepoint"].as_u64().expect("codepoint") as u32,
-                    entry["expansion"].as_str().expect("expansion").to_string(),
-                )
-            })
-            .collect();
-        let ours: Vec<(u32, String)> = NFKC_DELIMITERS
+            .chain(IPV4_RESERVED.iter())
+            .chain(IPV4_MULTICAST.iter())
+        {
+            let base: Ipv4Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv4 base");
+            assert!(
+                is_blocked_ip(IpAddr::V4(base)),
+                "`{network}` is not refused"
+            );
+        }
+        for network in IPV6_PRIVATE
             .iter()
-            .map(|(character, expansion)| (*character as u32, (*expansion).to_string()))
-            .collect();
-        assert_eq!(nfkc, ours);
+            .chain(IPV6_RESERVED.iter())
+            .chain(IPV6_MULTICAST.iter())
+        {
+            let base: Ipv6Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv6 base");
+            assert!(
+                is_blocked_ip(IpAddr::V6(base)),
+                "`{network}` is not refused"
+            );
+        }
+        for address in METADATA_ADDRESSES {
+            let address: IpAddr = address.parse().expect("a metadata address");
+            assert!(is_blocked_ip(address), "`{address}` is not refused");
+        }
+
+        // The exceptions are the rows that must stay reachable.
+        for network in IPV4_PRIVATE_EXCEPTIONS {
+            let address: Ipv4Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv4 base");
+            assert!(
+                !is_blocked_ip(IpAddr::V4(address)),
+                "`{network}` is refused but is an exception"
+            );
+        }
+        for network in IPV6_PRIVATE_EXCEPTIONS {
+            let address: Ipv6Addr = network
+                .split_once('/')
+                .expect("a CIDR has a prefix")
+                .0
+                .parse()
+                .expect("an IPv6 base");
+            assert!(
+                !is_blocked_ip(IpAddr::V6(address)),
+                "`{network}` is refused but is an exception"
+            );
+        }
+
+        // Hostnames are refused by name, before any DNS round trip.
+        for hostname in BLOCKED_HOSTNAMES {
+            let url = format!("http://{hostname}/x");
+            assert_eq!(
+                blocked(&url),
+                format!("Host is not a public destination: {hostname}")
+            );
+        }
+
+        // Every codepoint whose NFKC expansion carries a delimiter must make
+        // the netloc malformed; the expansion is what the guard keys on.
+        for (character, expansion) in NFKC_DELIMITERS {
+            assert!(
+                expansion
+                    .chars()
+                    .any(|introduced| matches!(introduced, '/' | '?' | '#' | '@' | ':')),
+                "`{character}` expands to `{expansion}`, which carries no delimiter"
+            );
+            let url = format!("http://a{character}b.example/x");
+            assert_eq!(blocked(&url), "Malformed URL", "`{character}` was accepted");
+        }
+    }
+
+    /// The refusal branches the tables cannot reach, pinned by behaviour.
+    ///
+    /// `every_blocklist_table_row_is_refused` walks the tables, so it can only
+    /// see a branch that consults one. Three branches do not:
+    ///
+    /// * **CGNAT (`100.64.0.0/10`)** is a bare `in_any_v4(&[CGNAT], v4)` — the
+    ///   range is in no table, so deleting the branch left the whole suite
+    ///   green while a CGNAT host address (the range a Tailscale/WireGuard peer
+    ///   sits in) became fetchable. The 235-row capture was the only thing that
+    ///   pinned it; this replaces that with the behaviour itself.
+    /// * **Unspecified addresses** (`0.0.0.0`, `::`) are refused by
+    ///   `is_unspecified()` as well as by the tables, so the tables' rows do
+    ///   not prove the branch is reachable.
+    /// * **Deprecated site-local IPv6 (`fec0::/10`) is ALLOWED** — the recorded
+    ///   divergence from the module doc. Nothing in a table can pin an
+    ///   *acceptance*, so it is asserted here.
+    #[test]
+    fn the_refusal_branches_outside_the_tables_are_pinned() {
+        // CGNAT: the whole /10 is refused, and the neighbours are not.
+        for address in [
+            "100.64.0.1",      // public-safety: allow-private-ip
+            "100.64.0.0",      // public-safety: allow-private-ip
+            "100.127.255.254", // public-safety: allow-private-ip
+        ] {
+            let address: IpAddr = address.parse().expect("a CGNAT address");
+            assert!(
+                is_blocked_ip(address),
+                "`{address}` is inside the CGNAT range and must be refused"
+            );
+        }
+        for address in [
+            "100.63.255.255",
+            "100.128.0.0", // public-safety: allow-private-ip
+            "100.128.0.1",
+        ] {
+            let address: IpAddr = address.parse().expect("a public address");
+            assert!(
+                !is_blocked_ip(address),
+                "`{address}` is outside the CGNAT range and must stay reachable"
+            );
+        }
+
+        // Unspecified addresses, in both families.
+        for address in ["0.0.0.0", "::"] {
+            let address: IpAddr = address.parse().expect("an unspecified address");
+            assert!(is_blocked_ip(address), "`{address}` must be refused");
+        }
+
+        // The recorded divergence: deprecated site-local IPv6 is ALLOWED,
+        // because the shipped Python allows it. A future Python fix that
+        // refuses it must show up as a red test here.
+        for address in ["fec0::1", "feff:ffff::1"] {
+            let address: IpAddr = address.parse().expect("a site-local address");
+            assert!(
+                !is_blocked_ip(address),
+                "`{address}` is deprecated site-local IPv6 and is allowed by the shipped engine"
+            );
+        }
     }
 }

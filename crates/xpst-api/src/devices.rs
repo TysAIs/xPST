@@ -7,8 +7,9 @@
 //!
 //! The refusal codes and messages are the Python ones, pinned by
 //! `src/parity/pairing_refusals.json` (captured by
-//! `xtask/scripts/capture_python_routes.py`) so a client that branches on
-//! `PAIR_CODE_EXPIRED` behaves the same on both surfaces.
+//! `xtask/scripts/capture_python_routes.py`, removed with the parity harness in
+//! M0.2) so a client that branches on `PAIR_CODE_EXPIRED` behaves the same on
+//! both surfaces.
 
 use std::path::{Path, PathBuf};
 

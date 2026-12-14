@@ -1,13 +1,17 @@
 //! Shared test scaffolding: throwaway directories and the Python probe runner.
 //!
-//! Mirrors `crates/xpst-store/tests/support/mod.rs`: the parity tests execute
-//! the shipped engine rather than a transcription of it, and skip (loudly) when
-//! no interpreter can import it.
+//! The parity tests that used to live beside this module were removed with the
+//! parity harness (M0.2). One consumer survives:
+//! `durability.rs::the_python_engine_and_this_crate_exclude_each_other` drives
+//! `python_parity/state_tool.py`'s `hold-lock` mode to prove the shipped engine
+//! and this crate exclude each other on the same document. It executes the
+//! shipped engine rather than a transcription of it, and skips (loudly) when no
+//! interpreter can import it.
 
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A directory under the session temp area, removed on drop.
@@ -58,8 +62,8 @@ impl Python {
     /// Find an interpreter, or `None` when none can import `xpst.state_manager`.
     ///
     /// `XPST_PYTHON` wins; otherwise `python3` from `PATH`. CI's Rust lane runs
-    /// before the Python package is installed, so the parity tests skip there
-    /// and run in every job that has the engine importable.
+    /// before the Python package is installed, so the interop test skips there
+    /// and runs in every job that has the engine importable.
     pub fn discover() -> Option<Self> {
         let candidates: Vec<String> = std::env::var("XPST_PYTHON")
             .ok()
@@ -81,16 +85,9 @@ impl Python {
         None
     }
 
-    /// Run the parity tool. `sandbox` is the directory the tool may write, and
-    /// the tool refuses to run unless it matches `XPST_CONFIG_DIR`.
-    pub fn tool(&self, sandbox: &Path, args: &[&str]) -> Output {
-        self.tool_command(sandbox, args)
-            .output()
-            .unwrap_or_else(|err| panic!("failed to run the state parity tool: {err}"))
-    }
-
-    /// The same invocation, unstarted — for tests that need the tool running
-    /// while they do something else.
+    /// The tool invocation, unstarted — for tests that need the tool running
+    /// while they do something else. `sandbox` is the directory the tool may
+    /// write, and the tool refuses to run unless it matches `XPST_CONFIG_DIR`.
     pub fn tool_command(&self, sandbox: &Path, args: &[&str]) -> Command {
         let tool = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
@@ -113,21 +110,6 @@ fn python_path() -> std::ffi::OsString {
         paths.extend(std::env::split_paths(&existing));
     }
     std::env::join_paths(paths).expect("joined PYTHONPATH")
-}
-
-/// Assert a tool invocation succeeded, printing both streams when it did not.
-pub fn assert_success(output: &Output, what: &str) {
-    assert!(
-        output.status.success(),
-        "{what} failed with {}\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-pub fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).to_string()
 }
 
 /// Path as a `&str`, for passing to a child process.

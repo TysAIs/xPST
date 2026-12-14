@@ -24,7 +24,7 @@
 //!   reproduced for `areas`, `course` and `doctor`; `query` and `search` pass
 //!   `create=False` and must not create it.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain lines
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain lines
 //! instead of Rich markup (`--json` is the parity surface); an invalid
 //! `--workspace` reproduces Python's uncaught `ValueError` contract — empty
 //! stdout, exit 1 — with the exception line on stderr instead of the traceback
@@ -944,7 +944,7 @@ pub fn search(
 /// `{"ok": false, "error": "lancedb is not installed", "hint": "uv sync --extra
 /// knowledge"}` with exit 1.
 ///
-/// **Divergence, recorded in the ledger note:** the vector store is not ported,
+/// **Divergence, recorded in the parity ledger, removed in M0.2:** the vector store is not ported,
 /// so the Rust engine always takes the "lancedb is not installed" branch. On a
 /// machine with the knowledge extra installed Python would migrate the nuggets
 /// and areas and report the counts; here the answer is the honest refusal.

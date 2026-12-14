@@ -15,7 +15,7 @@
 //! # What is reproduced, and what is not
 //!
 //! Reproduced, byte for byte, on a piped stdout (the mode every script and the
-//! parity harness uses):
+//! parity harness, removed in M0.2, used):
 //!
 //! * `dashboard`'s two startup lines and the blank line after them;
 //! * `ui`'s `Starting xPST UI on <url> ...` line, the `No web UI build found`

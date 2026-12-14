@@ -390,7 +390,8 @@ pub fn python_style_json(value: &Value) -> Result<String, String> {
 
 /// The captured Python config model: every field of every section with its
 /// default, plus the class name and dataclass defaults of each nested
-/// dataclass. Regenerate with `scripts/capture_mcp_tool_registry.py`; never
+/// dataclass. It was captured with `scripts/capture_mcp_tool_registry.py`
+/// (removed with the parity harness, M0.2) and is frozen with the Python tree; never
 /// edit by hand.
 ///
 /// Two surfaces read it — the MCP `xpst_config_show` tool and the `diagnostics`
@@ -400,9 +401,10 @@ pub const PYTHON_CONFIG_MODEL: &str = include_str!("resources/python_config_mode
 
 /// The document `XPSTConfig.save()` writes for a pristine profile.
 ///
-/// Captured, not transcribed: `xtask/scripts/capture_config_save.py` runs the
-/// shipped `XPSTConfig.load()` + `save()` on a fresh profile and records the
-/// bytes. It is the *base* of every save — `save()` rebuilds the whole file from
+/// Captured, not transcribed: `xtask/scripts/capture_config_save.py` ran the
+/// shipped `XPSTConfig.load()` + `save()` on a fresh profile and recorded the
+/// bytes (the script was removed with the parity harness, M0.2; the document is
+/// frozen). It is the *base* of every save — `save()` rebuilds the whole file from
 /// the dataclass model, so a field the model has and this document lacks is a
 /// field the save drops (see `xpst_surface::config_save`).
 ///

@@ -15,7 +15,7 @@
 //! design, `set-key`/`clear-key` write the encrypted store, and `relay-config`
 //! renders the MediaMTX file.
 //!
-//! **Divergences, recorded in the ledger note:** text mode renders plain lines
+//! **Divergences, recorded in the parity ledger, removed in M0.2:** text mode renders plain lines
 //! instead of Rich tables (`--json` is the parity surface), and the interactive
 //! prompts (`set-key` without `--ingest-url`/`--key`, `app-credentials` without
 //! its flags) read one line from stdin instead of Click's hidden-input prompt.

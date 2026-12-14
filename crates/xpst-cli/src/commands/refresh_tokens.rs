@@ -15,7 +15,7 @@
 //! reserved for a config that will not load — the same contract `doctor` and
 //! `health` keep.
 //!
-//! **Divergences, recorded in the ledger note:**
+//! **Divergences, recorded in the parity ledger, removed in M0.2:**
 //!
 //! * Text mode renders plain lines instead of Rich's markup (`--json` is the
 //!   parity surface).

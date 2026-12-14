@@ -33,8 +33,9 @@
 //!    moves into the encrypted store and the YAML slot is blanked.
 //!
 //! Everything here is held to `crates/xpst-surface/tests/fixtures/config_save.json`,
-//! which `xtask/scripts/capture_config_save.py` produces by running the real
-//! Python over a grid of profiles.
+//! which `xtask/scripts/capture_config_save.py` produced by running the real
+//! Python over a grid of profiles. The script was removed with the parity
+//! harness (M0.2), so the fixture is frozen.
 
 use std::path::{Path, PathBuf};
 

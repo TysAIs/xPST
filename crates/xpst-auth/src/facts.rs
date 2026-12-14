@@ -5,8 +5,9 @@
 //! configured, and — when a probe has run — its verdict. Secrets never appear
 //! here; neither does anything that needs a network call.
 //!
-//! The field names are deliberately the same ones the parity fixture records,
-//! so a captured row deserialises straight into [`PlatformInput`].
+//! The field names are deliberately the same ones the parity fixture recorded
+//! (the fixture was removed with the parity harness in M0.2), so a captured row
+//! deserialised straight into [`PlatformInput`].
 
 use serde::{Deserialize, Serialize};
 

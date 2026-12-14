@@ -9,7 +9,7 @@
 //! `EXIT_AUTH_FAILURE` = 3) and the absence of the alias-only extras (the
 //! legacy checklist, the platform argument and `--export-md`).
 //!
-//! **Divergence, recorded in the ledger note:** the interactive executor
+//! **Divergence, recorded in the parity ledger, removed in M0.2:** the interactive executor
 //! (`run_setup()`, which prompts and runs the connect flows) is not ported.
 //! `--json` and a non-TTY stdin — the agent contract, and the only path the
 //! harness exercises — are identical; an interactive terminal gets the

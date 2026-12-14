@@ -1,8 +1,9 @@
 //! `schedule run`'s fire loop, driven with a SCRIPTED adapter factory.
 //!
-//! The local-surface rows prove the command end to end against the real
-//! credential store (a missing credential is the uploader's own failure). This
-//! file proves the other half the card asks for: the CLI wiring — selection →
+//! The local-surface rows used to prove the command end to end against the real
+//! credential store (a missing credential is the uploader's own failure); they
+//! were removed with the parity harness (M0.2). This file proves the other half
+//! the card asks for: the CLI wiring — selection →
 //! claim → one `publish_live_with` per entry → `mark_complete`/`requeue` — runs
 //! against a fake factory, with no credential, no socket and no clock.
 //!

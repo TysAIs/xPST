@@ -18,8 +18,10 @@
 //! `src/xpst/services/post_preflight.py` (blocker codes and wording) and
 //! `src/xpst/services/route_plan.py` (`text_refusal`, the unsupported-content
 //! reason, the state mapping). Every message is reproduced character for
-//! character and pinned by `tests/plan_parity.rs`; nothing is transcribed by
-//! hand — the fixture comes from running the Python functions.
+//! character and was pinned by `tests/plan_parity.rs`; nothing was transcribed
+//! by hand — the fixture came from running the Python functions. The test and
+//! its fixture were removed with the parity harness (M0.2), so the wording is
+//! frozen with the Python tree and reviewed by hand from here on.
 //!
 //! Rules that are contract, not implementation detail:
 //!

@@ -14,9 +14,19 @@ use xpst_cli::run_with_io;
 /// `contract` exercises argument parsing, and a command that is implemented
 /// writes to whatever profile it resolves. Without this, the `schedule add` row
 /// appended a real entry to `~/.xpst/schedule.json` the moment that command was
-/// ported — the exact defect the local-surface harness avoids by running the
-/// binary as a subprocess with `XPST_CONFIG_DIR` set. One directory per test
-/// process, created once, so parallel tests cannot race on the value.
+/// ported — the exact defect the local-surface harness avoided by running the
+/// binary as a subprocess with `XPST_CONFIG_DIR` set (the harness was removed in
+/// M0.2; this helper is what keeps the property).
+///
+/// The directory is created once per test *process* and shared by every test in
+/// the binary, which is what makes the value stable for tests that read it back.
+/// It is never removed: the helper has no `Drop`, so the directory outlives the
+/// tests that used it and the OS reclaims it. The name carries the pid, so runs
+/// never collide.
+///
+/// Sharing one directory is also why two tests can write `config.yaml` at the
+/// same instant, which is what exposes the `write_atomic_bytes` retry defect
+/// described in the PR body — a writer bug, not a harness one.
 fn scratch_profile() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

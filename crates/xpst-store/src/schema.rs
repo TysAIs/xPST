@@ -7,9 +7,11 @@
 //! copying these strings character-for-character rather than writing an
 //! equivalent DDL by hand.
 //!
-//! `tests/schema_parity.rs` checks this against a database produced by the real
-//! Python store and fails on any difference in `sqlite_master`, column order,
-//! declared types, NOT NULL flags, primary keys or indexes.
+//! `tests/schema_parity.rs` used to check this against a database produced by
+//! the real Python store, failing on any difference in `sqlite_master`, column
+//! order, declared types, NOT NULL flags, primary keys or indexes. It was
+//! removed with the parity harness (M0.2); `tests/migrations.rs` still pins the
+//! resulting fingerprint and version.
 //!
 //! Do not reformat these strings. A "tidier" CREATE changes `sqlite_master.sql`
 //! and turns a compatible database into a divergent one.
