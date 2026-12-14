@@ -43,14 +43,37 @@ committed and is filled from a repository secret in CI. The file also carries
 ``allow:`` lines for the product-level identifiers D-2 permits (project URLs,
 the bundle id).
 
+A deny-list entry is either a plaintext token or ``sha256:<hex>``. The hashed
+form exists so the maintainer's own identifiers can be enforced without being
+published in the file that bans them: every word-shaped run in the scanned text
+is hashed and compared, so the match is exact and case-insensitive, and a
+finding still never carries the value. ``XPST_PUBLIC_SAFETY_DENYLIST_SHA256``
+carries the hashed half of the private list for the same reason.
+
 Absolute home paths for any OS use a shared placeholder allow-list so that
 documentation like ``/Users/<user>``, ``C:\\Users\\tester`` or ``/home/xpst``
 stays clean while a real machine username is reported.
+
+Two further categories cover leaks the audit found the gate blind to:
+
+``agent_profile_path`` -- a private host agent runner path
+(``.hermes/profiles/<name>/...``), which names a local profile even when the
+home directory in front of it is masked.
+
+``fixture_post_id`` -- a realistic platform post identifier in a fixture or
+test: an 11-character YouTube/Instagram-shaped id, or an 18-19 digit snowflake
+whose bit-packed timestamp lands in the product's own lifetime. Synthetic
+fixtures use ``fic-*`` ids, ``exampleVid01``-style placeholders, or snowflakes
+whose decoded timestamp is deliberately outside that window, so a captured
+live id cannot be committed by accident. A line that must carry a realistic
+shape -- the parser's own tests are the case in point -- says so with the
+``public-safety: allow-fixture-id`` pragma.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
@@ -62,6 +85,7 @@ import tarfile
 import tempfile
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -290,6 +314,68 @@ USER_NAME_RE = re.compile(
 )
 _USER_NAME_NON_VALUES = ("os", "environ", "getenv", "none", "null", "self", "str", "param", "arg", "env")
 
+# --- Private host agent environment --------------------------------------
+# A local agent runner path names a private profile even when the home
+# directory in front of it is masked (``/home/<user>/.hermes/profiles/<name>/...``
+# is clean under the home-path rule and still leaks the profile). The audit
+# found three of these in a parity fixture, a proposal doc and a test docstring.
+AGENT_PROFILE_PATH_RE = re.compile(r"\.hermes[/\\]profiles[/\\]([A-Za-z0-9._-]+)")
+# Profile names that are the product's own or a documented placeholder.
+AGENT_PROFILE_PLACEHOLDERS = frozenset({"xpst", "user", "your", "example", "test", "profile", "name"})
+
+# --- Realistic post identifiers in fixtures ------------------------------
+# A captured live post id is the leak the audit found 42 times: YouTube Shorts
+# ids, X/TikTok snowflakes and Instagram shortcodes, all of which decode to a
+# real post. Synthetic fixtures use ``fic-*`` ids, ``exampleVid01``-style
+# placeholders, or snowflakes whose decoded timestamp is deliberately outside
+# the product's lifetime, so this rule can reject the realistic shapes without
+# touching them.
+#
+# The window is the product's own lifetime: xPST's first commit is 2026 and the
+# rebuild is 2026, so a snowflake that decodes into 2025-2027 is a plausible
+# live capture. Anything outside it (a 2019 API-docs example, a 2063 sentinel,
+# a 1983 TikTok-shaped value) cannot be a post this product published.
+FIXTURE_ID_WINDOW_START = "2025-01-01T00:00:00+00:00"
+FIXTURE_ID_WINDOW_END = "2027-01-01T00:00:00+00:00"
+# Bit-packed epoch offsets for the three snowflake formats in use.
+_X_EPOCH_MS = 1288834974657  # Twitter/X: ((id >> 22) + epoch) ms
+_IG_EPOCH_MS = 1314220021721  # Instagram media pk: ((id >> 23) + epoch) ms
+# An 11-character base64url run: the YouTube video id / Instagram shortcode
+# shape. ``is_realistic_post_id`` additionally requires it to mix cases and
+# carry a digit, so ordinary words (``exampleVid``) and all-letter slugs stay
+# clean.
+FIXTURE_SHORTCODE_RE = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+# The shortcode shape alone is far too common to report on its own -- base64 in
+# an SVG, a minified bundle and a lockfile hash all match it. What makes an
+# 11-character run a *post id* is where it sits: a post URL's path segment, or
+# the value of a post-id-shaped key. Those are the two shapes the audit found
+# (``/shorts/<id>``, ``/reel/<id>``, ``VIDEO_ID = "<id>"``, ``code="<id>"``).
+FIXTURE_SHORTCODE_CONTEXT_RE = re.compile(
+    r"(?:"
+    r"/(?:shorts|watch|embed|live|reel|reels|p|status|video|v)/"
+    r"|[?&]v="
+    r"|youtu\.be/"
+    r"|(?:post_id|video_id|item_id|media_id|shortcode|VIDEO_ID|POST_ID|MEDIA_ID)"
+    r"[\"']?\s*[:=]\s*[\"']"
+    r")"
+    r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])"
+)
+FIXTURE_SNOWFLAKE_RE = re.compile(r"(?<![0-9])([0-9]{18,19})(?![0-9])")
+# Synthetic snowflake prefixes the repository already uses for fixtures. They
+# are round sentinels (``1900000000000000001``), not captures, and the audit's
+# own hardening recommendation is to allowlist them by prefix rather than to
+# chase them with a timestamp window. A real X snowflake from the product's
+# lifetime starts ``20``/``21``; a real TikTok one starts ``76``; neither is
+# here, so a captured id still fires.
+SYNTHETIC_SNOWFLAKE_PREFIXES = ("18000", "19000", "39000", "17800", "17900", "70000")
+# Public vendor example ids, classified GENERIC by the audit: the YouTube
+# Rickroll id is the canonical "any video" placeholder in vendor documentation
+# and names no owner account.
+PUBLIC_EXAMPLE_POST_IDS = frozenset({"dQw4w9WgXcQ"})
+# A line whose subject IS a realistic id says so, exactly like the private-IP
+# pragma, so the exemption is reviewable per line.
+FIXTURE_ID_PRAGMA = "public-safety: allow-fixture-id"
+
 # --- Private / internal IP addresses --------------------------------------
 # D-2 forbids LAN and tailnet addresses in public material: a bare address from
 # one of these blocks names somebody's home network, not the product, and only
@@ -346,6 +432,65 @@ def _pragma_line_ranges(text: str) -> list[tuple[int, int]]:
     return ranges
 
 
+def _line_ranges_with(text: str, marker: str) -> list[tuple[int, int]]:
+    """Character spans of the lines containing *marker*."""
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        end = offset + len(line)
+        if marker in line:
+            ranges.append((offset, end))
+        offset = end
+    return ranges
+
+
+def _in_ranges(position: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in ranges)
+
+
+# --- Realistic post-id classification -------------------------------------
+def _snowflake_timestamps(value: int) -> list[datetime]:
+    """Every plausible timestamp a snowflake-shaped integer encodes.
+
+    X packs ``((id >> 22) + 1288834974657)`` milliseconds; Instagram packs
+    ``((id >> 23) + 1314220021721)``; TikTok packs ``id >> 32`` seconds. A
+    value is only a finding when one of those decodes into the product's own
+    lifetime, so a sentinel (``7000000000000000000`` -> 2021 for TikTok) and a
+    public API-docs example (``1145033854441414656`` -> 2019 for X) stay clean.
+    """
+    stamps: list[datetime] = []
+    for shift, epoch_ms in ((22, _X_EPOCH_MS), (23, _IG_EPOCH_MS)):
+        try:
+            stamps.append(datetime.fromtimestamp(((value >> shift) + epoch_ms) / 1000, timezone.utc))
+        except (OverflowError, OSError, ValueError):
+            continue
+    try:
+        stamps.append(datetime.fromtimestamp(value >> 32, timezone.utc))
+    except (OverflowError, OSError, ValueError):
+        pass
+    return stamps
+
+
+def is_realistic_post_id(value: str) -> bool:
+    """True when *value* is a post id shape that could decode to a real post."""
+    if value in PUBLIC_EXAMPLE_POST_IDS:
+        return False
+    if FIXTURE_SNOWFLAKE_RE.fullmatch(value):
+        if value.startswith(SYNTHETIC_SNOWFLAKE_PREFIXES):
+            return False
+        start = datetime.fromisoformat(FIXTURE_ID_WINDOW_START)
+        end = datetime.fromisoformat(FIXTURE_ID_WINDOW_END)
+        return any(start <= stamp < end for stamp in _snowflake_timestamps(int(value)))
+    if FIXTURE_SHORTCODE_RE.fullmatch(value):
+        # A YouTube/Instagram id is base64url and mixes cases and digits; an
+        # ordinary word or a slug does not.
+        has_lower = any(ch.islower() for ch in value)
+        has_upper = any(ch.isupper() for ch in value)
+        has_digit = any(ch.isdigit() for ch in value)
+        return has_digit and (has_lower or has_upper) and not value.islower() and not value.isupper()
+    return False
+
+
 # --- Personal-identifier deny list ----------------------------------------
 # D-2 of docs/DIRECTION.md: zero personal data. The deny list is checked in as
 # ``.public-safety-denylist`` (one token per line, ``#`` comments) for the
@@ -360,8 +505,19 @@ def _pragma_line_ranges(text: str) -> list[tuple[int, int]]:
 # The deny list file is exempt from its own scan -- it *is* the list of banned
 # names -- and a finding still never carries the matched value.
 _DENYLIST_ENV = "XPST_PUBLIC_SAFETY_DENYLIST"
+_DENYLIST_SHA_ENV = "XPST_PUBLIC_SAFETY_DENYLIST_SHA256"
 _DENYLIST_FILE_NAME = ".public-safety-denylist"
 _DENYLIST_ALLOW_PREFIX = "allow:"
+# `allow-name:` is the commit-identity guard's exact display-name exemption (the
+# public GitHub org commits under its own name). The tree scanner has no display
+# names, so it ignores the line rather than treating it as a banned token.
+_DENYLIST_ALLOW_NAME_PREFIX = "allow-name:"
+_DENYLIST_SHA_PREFIX = "sha256:"
+# A word-shaped run: the unit a hashed deny-list entry is compared against.
+# Matching a whole run (rather than a substring) is what keeps a hashed entry
+# exact: a short token must not fire inside a longer word, and a dotted token
+# must not fire inside a longer dotted name.
+_DENY_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def _denylist_path(root: Path | None = None) -> Path:
@@ -369,7 +525,11 @@ def _denylist_path(root: Path | None = None) -> Path:
 
 
 def _read_denylist_file(root: Path | None = None) -> tuple[list[str], list[str]]:
-    """Return ``(tokens, allowed_product_strings)`` from the checked-in deny list."""
+    """Return ``(tokens, allowed_product_strings)`` from the checked-in deny list.
+
+    A token is either plaintext or ``sha256:<hex>``; both forms are returned in
+    the same list, and :func:`_denylist` splits them.
+    """
     try:
         raw = _denylist_path(root).read_text(encoding="utf-8")
     except OSError:
@@ -380,6 +540,10 @@ def _read_denylist_file(root: Path | None = None) -> tuple[list[str], list[str]]
         entry = line.split("#", 1)[0].strip()
         if not entry:
             continue
+        if entry.lower().startswith(_DENYLIST_ALLOW_NAME_PREFIX):
+            # A display-name exemption for the commit-identity guard; not a
+            # product string and not a banned token.
+            continue
         if entry.lower().startswith(_DENYLIST_ALLOW_PREFIX):
             value = entry[len(_DENYLIST_ALLOW_PREFIX) :].strip()
             if value:
@@ -389,20 +553,38 @@ def _read_denylist_file(root: Path | None = None) -> tuple[list[str], list[str]]
     return tokens, allowed
 
 
+def _is_sha_entry(entry: str) -> bool:
+    return entry.lower().startswith(_DENYLIST_SHA_PREFIX)
+
+
+def _sha_hex(entry: str) -> str:
+    return entry[len(_DENYLIST_SHA_PREFIX) :].strip().lower()
+
+
 def denylist_tokens(root: Path | None = None) -> list[str]:
     """Return the resolved deny-list tokens (checked-in file + env), deduped.
 
     Public so tests and CI can assert the gate is not silently empty and so
-    fixture-cleanliness tests check the same list the scanner enforces.
+    fixture-cleanliness tests check the same list the scanner enforces. Hashed
+    entries are returned in their ``sha256:<hex>`` form, so a caller can tell
+    the two kinds apart without re-reading the file.
     """
     file_tokens, _allowed = _read_denylist_file(root)
     env_tokens = [token for token in re.split(r"[,\s]+", os.environ.get(_DENYLIST_ENV, "")) if token]
+    sha_tokens = [
+        token for token in re.split(r"[,\s]+", os.environ.get(_DENYLIST_SHA_ENV, "")) if token
+    ]
     resolved: list[str] = []
-    for token in [*file_tokens, *env_tokens]:
+    for token in [*file_tokens, *env_tokens, *sha_tokens]:
         lowered = token.lower()
         if lowered not in resolved:
             resolved.append(lowered)
     return resolved
+
+
+def denylist_sha256(root: Path | None = None) -> list[str]:
+    """Return the hex digests of every hashed deny-list entry."""
+    return [_sha_hex(token) for token in denylist_tokens(root) if _is_sha_entry(token)]
 
 
 def _product_allow_pattern(root: Path | None = None) -> re.Pattern[str] | None:
@@ -415,9 +597,20 @@ def _product_allow_pattern(root: Path | None = None) -> re.Pattern[str] | None:
 
 
 def _denylist(root: Path | None = None) -> list[re.Pattern[str]]:
+    """Compiled plaintext deny-list patterns (hashed entries are separate)."""
     return [
-        re.compile(r"(?<![\w.-])" + re.escape(token) + r"(?![\w.-])", re.IGNORECASE) for token in denylist_tokens(root)
+        re.compile(r"(?<![\w.-])" + re.escape(token) + r"(?![\w.-])", re.IGNORECASE)
+        for token in denylist_tokens(root)
+        if not _is_sha_entry(token)
     ]
+
+
+def _denylist_sha_set(root: Path | None = None) -> frozenset[str]:
+    return frozenset(denylist_sha256(root))
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _is_denylist_file(label: str) -> bool:
@@ -450,6 +643,7 @@ def _scan_text(
     label: str,
     *,
     denylist: list[re.Pattern[str]] | None = None,
+    denylist_sha: frozenset[str] | None = None,
     product_allow: re.Pattern[str] | None = None,
     binary: bool = False,
 ) -> list[Finding]:
@@ -458,10 +652,13 @@ def _scan_text(
     ``binary`` marks text recovered from executable/compressed members: email and
     phone shapes are skipped there because such data is almost always noise.
     ``product_allow`` masks the product-level identifiers the deny list permits
-    (project URLs, the bundle id) before deny-list matching.
+    (project URLs, the bundle id) before deny-list matching. ``denylist_sha``
+    holds the hex digests of hashed deny-list entries, matched by hashing each
+    word-shaped run in the text.
     """
     findings: list[Finding] = []
     denylist = denylist or []
+    denylist_sha = denylist_sha or frozenset()
 
     for kind, pattern in SECRET_PATTERNS:
         for match in pattern.finditer(text):
@@ -507,6 +704,36 @@ def _scan_text(
             continue
         findings.append(Finding(label, "machine_name", "Hostname-style machine name."))
 
+    # A bare hostname (no ``.local``/``.lan`` suffix) is the shape the audit
+    # found in a release doc: ``MACHINE_NAME_RE`` only matches suffixed names,
+    # so an owner hostname printed as prose was invisible. The deny list is the
+    # right home for a specific hostname, and the hashed half of it is how the
+    # owner's own host is enforced without being published.
+    for match in AGENT_PROFILE_PATH_RE.finditer(text):
+        profile = match.group(1)
+        if profile.lower() in AGENT_PROFILE_PLACEHOLDERS or _is_placeholder(profile):
+            continue
+        findings.append(
+            Finding(label, "agent_profile_path", "Private host agent profile path (.hermes/profiles/<name>).")
+        )
+
+    # Realistic post identifiers: a captured live id must not reach a fixture.
+    # Only text files are checked -- a binary asset's byte runs are noise -- and
+    # a line whose subject IS the shape opts out with the pragma. The shortcode
+    # shape is only reported in post-id context (a post URL or a post-id key),
+    # because the bare 11-character run is ordinary base64.
+    if not binary:
+        fixture_pragma_spans = _line_ranges_with(text, FIXTURE_ID_PRAGMA)
+        for pattern in (FIXTURE_SNOWFLAKE_RE, FIXTURE_SHORTCODE_CONTEXT_RE):
+            for match in pattern.finditer(text):
+                if not is_realistic_post_id(match.group(1)):
+                    continue
+                if _in_ranges(match.start(), fixture_pragma_spans):
+                    continue
+                findings.append(
+                    Finding(label, "fixture_post_id", "Realistic platform post id shape in a fixture or test.")
+                )
+
     for match in USER_NAME_RE.finditer(text):
         segment = match.group(1)
         lowered = segment.lower()
@@ -542,6 +769,20 @@ def _scan_text(
             continue
         findings.append(Finding(label, "user_name", "Matched configured personal-identifier deny list."))
 
+    if denylist_sha:
+        # Hashed entries: hash each word-shaped run and compare. The run is the
+        # unit, so the match is exact and case-insensitive, and the value never
+        # has to exist in the repository.
+        for match in _DENY_WORD_RE.finditer(deny_haystack):
+            word = match.group(0)
+            if _is_placeholder(word):
+                continue
+            if _sha256(word.lower()) in denylist_sha:
+                findings.append(
+                    Finding(label, "user_name", "Matched configured personal-identifier deny list (hashed).")
+                )
+                break
+
     return findings
 
 
@@ -558,6 +799,7 @@ def scan_text(text: str, label: str, root: Path | None = None) -> list[Finding]:
         text,
         label,
         denylist=_denylist(root),
+        denylist_sha=_denylist_sha_set(root),
         product_allow=_product_allow_pattern(root),
     )
 
@@ -595,6 +837,7 @@ def scan_public_safety(root: Path = ROOT, paths: list[Path] | None = None) -> di
     root = root.resolve()
     files = paths if paths is not None else _git_publishable_files(root)
     denylist = _denylist(root)
+    denylist_sha = _denylist_sha_set(root)
     product_allow = _product_allow_pattern(root)
     findings: list[Finding] = []
     scanned = 0
@@ -635,7 +878,16 @@ def scan_public_safety(root: Path = ROOT, paths: list[Path] | None = None) -> di
         # in their metadata; scan extracted printable strings, not the raw bytes.
         binary = _is_binary(data)
         text = "\n".join(_printable_runs(data)) if binary else data.decode("utf-8", errors="ignore")
-        findings.extend(_scan_text(text, rel, denylist=denylist, product_allow=product_allow, binary=binary))
+        findings.extend(
+            _scan_text(
+                text,
+                rel,
+                denylist=denylist,
+                denylist_sha=denylist_sha,
+                product_allow=product_allow,
+                binary=binary,
+            )
+        )
 
     summary = _summarize(findings)
     return {
@@ -676,13 +928,21 @@ def _scan_member_bytes(
     label: str,
     denylist: list[re.Pattern[str]],
     product_allow: re.Pattern[str] | None = None,
+    denylist_sha: frozenset[str] | None = None,
 ) -> list[Finding]:
     if len(data) > MAX_ARTIFACT_MEMBER_BYTES:
         data = data[:MAX_ARTIFACT_MEMBER_BYTES]
     # Binary/executable members are scanned as extracted printable strings.
     binary = _is_binary(data)
     text = "\n".join(_printable_runs(data)) if binary else data.decode("utf-8", errors="ignore")
-    return _scan_text(text, label, denylist=denylist, product_allow=product_allow, binary=binary)
+    return _scan_text(
+        text,
+        label,
+        denylist=denylist,
+        denylist_sha=denylist_sha,
+        product_allow=product_allow,
+        binary=binary,
+    )
 
 
 def _iter_zip_members(path: Path) -> Iterator[tuple[str, bytes]]:
@@ -783,6 +1043,7 @@ def scan_artifact(path: Path, root: Path | None = None) -> dict[str, Any]:
     """Scan a built artifact (archive, .app tree or PyInstaller onedir)."""
     path = Path(path)
     denylist = _denylist(root)
+    denylist_sha = _denylist_sha_set(root)
     product_allow = _product_allow_pattern(root)
     findings: list[Finding] = []
     scanned = 0
@@ -797,7 +1058,7 @@ def scan_artifact(path: Path, root: Path | None = None) -> dict[str, Any]:
             # The checked-in deny list is the list of banned names, not a leak.
             continue
         scanned += 1
-        findings.extend(_scan_member_bytes(data, label, denylist, product_allow))
+        findings.extend(_scan_member_bytes(data, label, denylist, product_allow, denylist_sha))
 
     gating, informational = _split_artifact_findings(findings)
     summary = _summarize(gating)
@@ -866,6 +1127,7 @@ def scan_history(root: Path = ROOT, *, sample_commits: int | None = None) -> dic
     """Walk every commit/blob reachable from any ref. Report only, never values."""
     root = root.resolve()
     denylist = _denylist(root)
+    denylist_sha = _denylist_sha_set(root)
     product_allow = _product_allow_pattern(root)
     commits = [c for c in _git(root, "rev-list", "--all").split() if c]
 
@@ -917,7 +1179,17 @@ def scan_history(root: Path = ROOT, *, sample_commits: int | None = None) -> dic
             continue
         binary = _is_binary(raw)
         text = "\n".join(_printable_runs(raw)) if binary else raw.decode("utf-8", "ignore")
-        kinds = {f.kind for f in _scan_text(text, hint, denylist=denylist, product_allow=product_allow, binary=binary)}
+        kinds = {
+            f.kind
+            for f in _scan_text(
+                text,
+                hint,
+                denylist=denylist,
+                denylist_sha=denylist_sha,
+                product_allow=product_allow,
+                binary=binary,
+            )
+        }
         if kinds:
             blob_categories[sha] = kinds
 
@@ -998,8 +1270,10 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+        hashed = sum(1 for token in tokens if _is_sha_entry(token))
         print(
-            f"Deny list loaded: {len(tokens)} token(s) from {_DENYLIST_FILE_NAME} and ${_DENYLIST_ENV}; "
+            f"Deny list loaded: {len(tokens)} token(s) from {_DENYLIST_FILE_NAME}, "
+            f"${_DENYLIST_ENV} and ${_DENYLIST_SHA_ENV} ({hashed} hashed); "
             f"{len(allowed)} product identifier(s) allowed."
         )
         return 0

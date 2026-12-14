@@ -1,15 +1,14 @@
 """Issue #298: live analytics must fail VISIBLY, and never invent an answer.
 
-Reproduced 2026-11-17 on the live install with
-``xpst analytics --live --json``:
+Reproduced on a real installation with ``xpst analytics --live --json``:
 
-* X — 21 recorded ids, ``posts: 0``, ``status: unavailable``, reason
+* X — a batch of recorded ids, ``posts: 0``, ``status: unavailable``, reason
   ``post_not_found_upstream``. The captured raw body (HTTP 200,
-  ``application/json``, 957 bytes) has the focal entry present with
-  ``tweet_results: {}``; a post created 0.45 days earlier returned real
-  metrics (views 5 / likes 0) through the same code path, so the detail
-  surface was healthy and the verdict was not a wall.
-* Instagram — 7 recorded ids, ``posts: 0``, ``status: ok``. That is the
+  ``application/json``) has the focal entry present with
+  ``tweet_results: {}``; a post created hours earlier returned real
+  metrics through the same code path, so the detail surface was healthy and
+  the verdict was not a wall.
+* Instagram — a batch of recorded ids, ``posts: 0``, ``status: ok``. That is the
   false-clean this file pins: a disabled platform, a missing session export
   and an HTML login wall all used to ``return []`` and leave the aggregate row
   reading ``ok``, indistinguishable from "no engagement".
@@ -240,7 +239,7 @@ async def test_disabled_platform_is_reported_not_silently_ok(tmp_path):
 
 @pytest.mark.asyncio
 async def test_missing_session_export_is_a_failure_with_remediation(tmp_path):
-    """No session file: 7 recorded posts were unreachable, not engagement-free."""
+    """No session file: the recorded posts were unreachable, not engagement-free."""
     _config(tmp_path, instagram_enabled=True)
     _creds(tmp_path, instagram=False)
     ids = ["3900000000000000001", "3900000000000000002"]

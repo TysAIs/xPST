@@ -439,7 +439,7 @@ async def test_instagram_uploader_reconciles_through_its_own_read_api(tmp_path: 
     calls: list[str] = []
     media = SimpleNamespace(
         pk=987654321,
-        code="DdQj3rWCn66",
+        code="SYNTHCODE01",
         caption_text=caption,
         taken_at=None,
         media_type=2,
@@ -476,6 +476,6 @@ async def test_instagram_uploader_reconciles_through_its_own_read_api(tmp_path: 
 
     assert result.outcome is ReconcileOutcome.FOUND
     assert result.post_id == "987654321"
-    assert result.post_url == "https://www.instagram.com/reel/DdQj3rWCn66/"
+    assert result.post_url == "https://www.instagram.com/reel/SYNTHCODE01/"
     assert calls == ["user_medias"]
     assert _normalize_caption(caption)  # sanity: caption helper is importable

@@ -72,13 +72,13 @@ class StubGraphClient:
 
     def whoami(self, token):
         self.calls.append(("whoami", {"token": token}))
-        return {"id": "1010", "name": "Ty"}
+        return {"id": "1010", "name": "Example User"}
 
     def list_pages(self, token):
         self.calls.append(("pages", {"token": token}))
         from xpst.platforms.facebook import FacebookPage
 
-        return [FacebookPage(id="500", name="Ty Pages", access_token="page-tok")]
+        return [FacebookPage(id="500", name="Example Pages", access_token="page-tok")]
 
     def get(self, path, params=None, *, action=""):
         self.calls.append(("get", {"path": path}))

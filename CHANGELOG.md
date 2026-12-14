@@ -684,11 +684,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a zero. Proven against a mocked transport — Threads stays disabled on this
   host, so no live claim is made.
 - **X analytics says "these posts are gone" instead of "collection failed".**
-  `xpst analytics --json` flagged X as a failed collection for 21 recorded
-  posts, each raising `TweetNotAvailable: Tweet … not found in detail
-  response`. Measured 2026-11-16: the twikit detail path is fine (a live post
-  from the same account returned view_count 5853 through it) and all 21 ids
-  were deleted upstream (public oEmbed 404 for every one). The collector now
+  `xpst analytics --json` flagged X as a failed collection for a batch of
+  recorded posts, each raising `TweetNotAvailable: Tweet … not found in detail
+  response`. Measured: the twikit detail path is fine (a live post from the
+  same account returned real metrics through it) and every recorded id had
+  been deleted upstream (public oEmbed 404 for each one). The collector now
   records that answer per post and reports the platform as
   `unavailable: post_not_found_upstream` with a count, kept out of
   `collection_failed_platforms` and out of the failure exit code; a payload

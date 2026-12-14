@@ -116,8 +116,11 @@ mod tests {
 
     #[test]
     fn a_handle_becomes_the_platform_url() {
-        assert_eq!(url_for("youtube", "@ty"), "https://youtube.com/@ty");
-        assert_eq!(url_for("x", " ty "), "https://x.com/ty");
+        assert_eq!(
+            url_for("youtube", "@example"),
+            "https://youtube.com/@example"
+        );
+        assert_eq!(url_for("x", " example "), "https://x.com/example");
         assert_eq!(url_for("threads", "42"), "https://threads.net/@42");
         assert_eq!(url_for("youtube", "@"), "");
         assert_eq!(url_for("youtube", ""), "");

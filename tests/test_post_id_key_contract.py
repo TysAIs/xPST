@@ -53,7 +53,7 @@ def _no_report_cache(monkeypatch):
 
 def _record_state_post(config_dir: Path, post_id: str | None, legacy: bool = False) -> None:
     """Write a posted video through the real writer (or a legacy-shaped input)."""
-    destination: dict[str, str] = {"url": "https://x.com/ty/status/state_tweet"}
+    destination: dict[str, str] = {"url": "https://x.com/example/status/state_tweet"}
     if post_id is not None:
         destination[LEGACY_POST_ID_KEY if legacy else CANONICAL_POST_ID_KEY] = post_id
     StateManager(str(config_dir)).add_posted_video(
@@ -77,7 +77,7 @@ def _write_legacy_state(config_dir: Path) -> None:
                 "posted_to": {
                     "x": {
                         LEGACY_POST_ID_KEY: "legacy_tweet",
-                        "url": "https://x.com/ty/status/legacy_tweet",
+                        "url": "https://x.com/example/status/legacy_tweet",
                         "timestamp": "2026-01-01T00:00:00+00:00",
                     }
                 },

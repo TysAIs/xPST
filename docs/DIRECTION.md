@@ -8,8 +8,6 @@ This document is the source of truth for *what kind of project this is*. Concret
 plans that follow from it:
 
 - [PROPOSAL-RUST-REBUILD.md](PROPOSAL-RUST-REBUILD.md) — how the engine becomes Rust.
-- [PROPOSAL-SWE-BOT-PROFILE.md](PROPOSAL-SWE-BOT-PROFILE.md) — how the agent that
-  works on this repo stops being an "xpst bot" and becomes a general engineering bot.
 - [PROPOSAL-PRODUCT-RESET.md](PROPOSAL-PRODUCT-RESET.md) — product shape: distribution
   (binary / hosted / hybrid), opt-in platforms, format-aware routing, Reddit, live-stream
   phase 2. **Proposal only**; its D-9…D-13 are not binding until accepted here.
@@ -151,8 +149,8 @@ step in this chain; everything else is agent work (D-6).
 Two safety regimes are active and are not relaxed by this direction:
 
 1. **Posting pause.** The schedule is empty (`xpst schedule list` → `entries: []`)
-   and 10 entries sit parked in `~/.xpst/schedule.json.paused-*` snapshots. No
-   lane resumes posting on its own initiative.
+   and the operator's parked entries sit in `~/.xpst/schedule.json.paused-*`
+   snapshots. No lane resumes posting on its own initiative.
 2. **Rate-limit safety stack.** The merged stack (installed `5bdc39c`, merged
    `b2c1fcd`) stays: cooldown state machine, one verdict per limit, senders that
    *refuse* rather than truncate, retry ownership contract, honest readiness.

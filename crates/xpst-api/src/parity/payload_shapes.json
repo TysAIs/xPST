@@ -1145,7 +1145,7 @@
         "auth_cached": false,
         "auth_checked_at": "<volatile>",
         "auth_checked_at_iso": "<volatile>",
-        "auth_error": "XPST config file not found: <config-dir>/config.yaml (expected /home/<user>/.hermes/profiles/swe/cache/scratch/schema-demo/config/config.yaml or ",
+        "auth_error": "XPST config file not found: <config-dir>/config.yaml (expected <config-dir>/config/config.yaml or ",
         "auth_stale": false,
         "badges": {},
         "can_create_post": false,

@@ -88,21 +88,21 @@ async def _run(uploader: InstagramUploader, tmp_path: Path, caption: str = CAPTI
 
 @pytest.mark.asyncio
 async def test_post_publish_error_is_reconciled_as_a_real_post(tmp_path: Path) -> None:
-    client = _FakeClient(media=[_media(code="DdQj3rWCn66", caption=CAPTION)])
+    client = _FakeClient(media=[_media(code="SYNTHCODE01", caption=CAPTION)])
     uploader = _uploader(tmp_path, client)
 
     result = await _run(uploader, tmp_path)
 
     assert result.success is True, result.error
     assert result.post_id == "1234567890"
-    assert result.post_url == "https://www.instagram.com/reel/DdQj3rWCn66/"
+    assert result.post_url == "https://www.instagram.com/reel/SYNTHCODE01/"
     assert result.metadata["reconciled"] is True
     assert "qe/expose" in result.metadata["original_error"]
 
 
 @pytest.mark.asyncio
 async def test_reconciliation_is_read_only(tmp_path: Path) -> None:
-    client = _FakeClient(media=[_media(code="DdQj3rWCn66", caption=CAPTION)])
+    client = _FakeClient(media=[_media(code="SYNTHCODE01", caption=CAPTION)])
     uploader = _uploader(tmp_path, client)
 
     await _run(uploader, tmp_path)
@@ -113,7 +113,7 @@ async def test_reconciliation_is_read_only(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_post_publish_error_without_a_matching_reel_is_unconfirmed(tmp_path: Path) -> None:
-    other = _media(code="DdPwsoDvVKx", caption="something else entirely")
+    other = _media(code="SYNTHCODE02", caption="something else entirely")
     client = _FakeClient(media=[other])
     uploader = _uploader(tmp_path, client)
 
@@ -126,7 +126,7 @@ async def test_post_publish_error_without_a_matching_reel_is_unconfirmed(tmp_pat
 
 @pytest.mark.asyncio
 async def test_stale_match_outside_the_window_is_not_reconciled(tmp_path: Path) -> None:
-    stale = _media(code="DdQj3rWCn66", caption=CAPTION, age_seconds=60 * 60 * 6)
+    stale = _media(code="SYNTHCODE01", caption=CAPTION, age_seconds=60 * 60 * 6)
     client = _FakeClient(media=[stale])
     uploader = _uploader(tmp_path, client)
 

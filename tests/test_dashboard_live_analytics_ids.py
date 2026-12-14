@@ -37,7 +37,7 @@ def _record_post_via_state_manager(config_dir, post_id: str | None) -> None:
     persists ``posted_to["x"] = {"id": ..., "url": ..., "timestamp": ...}``,
     i.e. the production schema with no ``post_id`` key.
     """
-    destination: dict[str, str] = {"url": "https://x.com/ty/status/state_tweet"}
+    destination: dict[str, str] = {"url": "https://x.com/example/status/state_tweet"}
     if post_id is not None:
         destination["id"] = post_id
     StateManager(str(config_dir)).add_posted_video(
@@ -192,7 +192,7 @@ def test_legacy_post_id_key_still_collected(tmp_path):
                 "posted_to": {
                     "x": {
                         "post_id": "legacy_tweet",
-                        "url": "https://x.com/ty/status/legacy_tweet",
+                        "url": "https://x.com/example/status/legacy_tweet",
                         "timestamp": "2026-01-01T00:00:00+00:00",
                     }
                 },

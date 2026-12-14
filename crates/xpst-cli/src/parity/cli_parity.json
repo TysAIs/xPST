@@ -1613,7 +1613,7 @@
    ],
    "name": "delete",
    "help": "Delete a posted video from platforms.",
-   "about": "Delete a posted video from platforms.\n\nVIDEO_ID accepts xPST's internal id, the platform-side post id, or a full\npost URL (e.g. https://youtube.com/shorts/RZ6i-0HM5dM) \u2014 the latter two are\nresolved to the internal record via stored state.\n\nRoutes every platform through the Phase-1.2 delete contract: each result\ncarries an explicit outcome (deleted / soft_hidden / pending / unsupported)\nplus a UI-facing message \u2014 no silent failures. Use --soft to unpublish\n(reversible, YouTube privacyStatus=private|unlisted) instead of hard-deleting.",
+   "about": "Delete a posted video from platforms.\n\nVIDEO_ID accepts xPST's internal id, the platform-side post id, or a full\npost URL (e.g. https://youtube.com/shorts/exampleVid01) \u2014 the latter two are\nresolved to the internal record via stored state.\n\nRoutes every platform through the Phase-1.2 delete contract: each result\ncarries an explicit outcome (deleted / soft_hidden / pending / unsupported)\nplus a UI-facing message \u2014 no silent failures. Use --soft to unpublish\n(reversible, YouTube privacyStatus=private|unlisted) instead of hard-deleting.",
    "params": [
     {
      "name": "video_id",

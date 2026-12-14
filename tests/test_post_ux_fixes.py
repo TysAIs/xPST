@@ -1,10 +1,10 @@
-"""Regression tests for two post/delete CLI-path bugs found by a real E2E post.
+"""Regression tests for two post/delete CLI-path bugs found by an end-to-end post.
 
 1. ``xpst post --visibility`` must reach YouTube's ``status.privacyStatus``
    (it was hardcoded to ``public``), and an invalid value must be a clear CLI
    error, not a silent fallback.
 2. ``xpst delete`` must accept a platform-side post id or a full post URL, not
-   only xPST's internal video id (real repro: ``delete RZ6i-0HM5dM`` returned
+   only xPST's internal video id (repro: ``delete exampleVid01`` returned
    ``unsupported`` because lookup matched only the internal id).
 
 Nothing here posts or deletes from a real account: every platform client is a
@@ -54,7 +54,7 @@ def _extract_json(output: str):
 # Bug 1 — post visibility
 # ---------------------------------------------------------------------------
 
-VIDEO_ID = "RZ6i-0HM5dM"
+VIDEO_ID = "exampleVid01"
 
 
 def _fake_youtube_service(response: dict) -> MagicMock:
@@ -229,7 +229,7 @@ def _seeded_engine(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_delete_accepts_platform_post_id(tmp_path: Path) -> None:
-    """`delete RZ6i-0HM5dM` must resolve to the internal record and unpublish."""
+    """`delete exampleVid01` must resolve to the internal record and unpublish."""
     engine, mock = _seeded_engine(tmp_path)
 
     result = await engine.delete_post(VIDEO_ID, "youtube", soft=True, visibility="private")
@@ -243,7 +243,7 @@ async def test_delete_accepts_platform_post_id(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_accepts_full_post_url(tmp_path: Path) -> None:
-    """`delete https://youtube.com/shorts/RZ6i-0HM5dM` must extract the id and resolve."""
+    """`delete https://youtube.com/shorts/exampleVid01` must extract the id and resolve."""
     engine, mock = _seeded_engine(tmp_path)
 
     result = await engine.delete_post(

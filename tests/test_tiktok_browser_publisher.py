@@ -71,7 +71,7 @@ def test_parse_netscape_jar_empty_when_no_tiktok_cookies():
 def test_extract_item_list_items_handles_data_wrapper():
     items = extract_item_list_items(ITEM_LIST_FIXTURE)
     assert items, "fixture must contain items"
-    assert items[0]["item_id"] == "7690634662598757662"
+    assert items[0]["item_id"] == "7000000000000000001"
     assert items[0]["share_url"].startswith("https://www.tiktok.com/")
 
 

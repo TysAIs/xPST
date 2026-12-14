@@ -150,4 +150,5 @@ jobs:
       - name: Public safety scan
         env:
           XPST_PUBLIC_SAFETY_DENYLIST: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST }}
+          XPST_PUBLIC_SAFETY_DENYLIST_SHA256: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST_SHA256 }}
         run: python scripts/scan_public_safety.py --json

@@ -4543,7 +4543,7 @@ def delete(ctx: click.Context, video_id: str, platform: str, soft: bool, visibil
     """Delete a posted video from platforms.
 
     VIDEO_ID accepts xPST's internal id, the platform-side post id, or a full
-    post URL (e.g. https://youtube.com/shorts/RZ6i-0HM5dM) — the latter two are
+    post URL (e.g. https://youtube.com/shorts/exampleVid01) — the latter two are
     resolved to the internal record via stored state.
 
     Routes every platform through the Phase-1.2 delete contract: each result

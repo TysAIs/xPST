@@ -41,19 +41,19 @@ const RECORDED_REPORT = {
       has_data: true,
       data_source: "recorded",
       data_source_label: "Recorded",
-      last_captured: "2026-09-14T14:21:17.998894+00:00",
+      last_captured: "2026-01-02T03:04:05.000001+00:00",
       staleness: "fresh",
       metrics_available: ["comments", "likes", "views"],
-      totals: { views: 347, likes: 2, comments: 0 },
+      totals: { views: 100, likes: 10, comments: 0 },
       outcomes: [
         {
-          post_id: "9AZLHvNMMv4",
-          url: "https://youtube.com/shorts/9AZLHvNMMv4",
+          post_id: "fic-yt-0001",
+          url: "https://youtube.com/shorts/fic-yt-0001",
           status: "published",
           outcome_source: "snapshot",
           metric_source: "recorded",
-          captured_at: "2026-09-14T14:21:17+00:00",
-          metrics: { views: 12, likes: 0, comments: 0 },
+          captured_at: "2026-01-02T03:04:05+00:00",
+          metrics: { views: 7, likes: 0, comments: 0 },
         },
       ],
     },
@@ -95,7 +95,7 @@ test("a platform with no data renders 'No data' for every metric, never 0", () =
   assert.equal(metricCell(instagram, "likes"), "No data");
   assert.equal(metricCell(instagram, "comments"), "No data");
   assert.equal(youtube.hasData, true);
-  assert.equal(metricCell(youtube, "views"), "347");
+  assert.equal(metricCell(youtube, "views"), "100");
 });
 
 test("a metric the platform cannot report is a dash, not a zero", () => {
@@ -103,7 +103,7 @@ test("a metric the platform cannot report is a dash, not a zero", () => {
   // YouTube reports no share count; the row must not invent one.
   assert.equal(metricCell(youtube, "shares"), "—");
   // Likes/comments ARE reported (including a real 0), so they show numbers.
-  assert.equal(metricCell(youtube, "likes"), "2");
+  assert.equal(metricCell(youtube, "likes"), "10");
   assert.equal(metricCell(youtube, "comments"), "0");
 });
 
@@ -127,8 +127,8 @@ test("per-post rows keep the metric source label per post", () => {
   const livePost = outcomeRows(LIVE_REPORT)[0];
   assert.equal(recordedPost.sourceLabel, "Recorded");
   assert.equal(livePost.sourceLabel, "Live");
-  assert.equal(recordedPost.postId, "9AZLHvNMMv4");
-  assert.equal(recordedPost.views, 12);
+  assert.equal(recordedPost.postId, "fic-yt-0001");
+  assert.equal(recordedPost.views, 7);
 });
 
 test("headline names the provenance of the whole report", () => {
