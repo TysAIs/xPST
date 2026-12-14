@@ -424,13 +424,12 @@ def test_release_notes_mention_of_the_public_handle_is_not_personal_data(tmp_pat
     )
     assert scan_public_safety(tmp_path, [manifest])["ok"] is True
 
-    # The person's name is still a finding outside the allowed identifiers.
-    # Written split ("Tyl" + "er"): the scanner scans this test file too, and the
-    # literal name in the source would itself trip the gate. Supplied through the
-    # environment rather than the checked-in file, because committed personal
-    # identifiers are exactly what the deny list is no longer allowed to contain.
-    monkeypatch.setenv(scanner._DENYLIST_ENV, "Tyl" + "er")
-    manifest.write_text('{"notes": "maintained by ' + "Tyl" + 'er"}\n', encoding="utf-8")
+    # A personal name is still a finding outside the allowed identifiers. The
+    # fixture token is synthetic ("zzqq" + "-person"): this module is scanned by
+    # the gate it tests, so it must not carry a real identifier even split across
+    # a concatenation -- that evasion is exactly what the audit found here.
+    monkeypatch.setenv(scanner._DENYLIST_ENV, "zzqq" + "-person")
+    manifest.write_text('{"notes": "maintained by ' + "zzqq" + '-person"}\n', encoding="utf-8")
     assert scan_public_safety(tmp_path, [manifest])["ok"] is False
 
 
@@ -678,3 +677,217 @@ def test_every_ci_scanner_step_receives_the_private_denylist_from_the_secret():
             f"{name}:{job_id}: {step.get('name')} runs the public-safety scanner "
             "without the XPST_PUBLIC_SAFETY_DENYLIST repository secret"
         )
+
+
+# --- Hashed deny-list entries ---------------------------------------------
+# The maintainer's own identifiers must not sit in a public repository, not even
+# in the file whose job is to ban them. A `sha256:<hex>` entry keeps the gate
+# working while removing the plaintext; these tests pin both directions.
+def _sha_entry(token: str) -> str:
+    import hashlib
+
+    return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def test_hashed_denylist_entry_flags_the_token(tmp_path):
+    token = "zzqq" + "-hashed-token"
+    _write_denylist(tmp_path, f"{_sha_entry(token)}\n")
+    source = tmp_path / "notes.md"
+    source.write_text(f"builds run on {token}\n", encoding="utf-8")
+
+    result = scan_public_safety(tmp_path, [source])
+
+    assert [f["kind"] for f in result["findings"]] == ["user_name"]
+    assert token not in json.dumps(result)
+
+
+def test_hashed_denylist_entry_is_case_insensitive(tmp_path):
+    token = "zzqq" + "-hashed-token"
+    _write_denylist(tmp_path, f"{_sha_entry(token)}\n")
+    source = tmp_path / "notes.md"
+    source.write_text(f"builds run on {token.upper()}\n", encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["user_name"]
+
+
+def test_hashed_denylist_entry_does_not_fire_inside_a_longer_word(tmp_path):
+    token = "zzqq" + "-hashed-token"
+    _write_denylist(tmp_path, f"{_sha_entry(token)}\n")
+    source = tmp_path / "notes.md"
+    source.write_text(f"prefix{token}suffix\n", encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_hashed_denylist_env_is_unioned_with_the_file(tmp_path, monkeypatch):
+    file_token = "zzqq" + "-file-token"
+    env_token = "zzqq" + "-env-token"
+    _write_denylist(tmp_path, f"{_sha_entry(file_token)}\n")
+    monkeypatch.setenv(scanner._DENYLIST_SHA_ENV, _sha_entry(env_token))
+    source = tmp_path / "notes.md"
+    source.write_text(f"{file_token} and {env_token}\n", encoding="utf-8")
+
+    result = scan_public_safety(tmp_path, [source])
+
+    # One finding per blob, exactly like the plaintext half: the deny list is a
+    # gate, not a census, and a finding never carries the value.
+    assert [f["kind"] for f in result["findings"]] == ["user_name"]
+
+
+def test_checked_in_denylist_has_no_plaintext_personal_tokens():
+    """The owner's own identifiers must be hashed, not published.
+
+    The audit found five owner-attributed handle/domain tokens committed in
+    plaintext under a comment naming them as the maintainer's. A plaintext entry
+    is only acceptable for a token that is safe to publish; the personal ones
+    must be `sha256:` entries or live in the environment.
+    """
+    tokens, _allowed = scanner._read_denylist_file(scanner.ROOT)
+    plaintext = [token for token in tokens if not scanner._is_sha_entry(token)]
+
+    # `tysais` is the public GitHub organisation, which D-2 permits as a product
+    # identifier (it is in the `allow:` lines). Nothing else may be plaintext.
+    assert plaintext == ["tysais"], plaintext
+    assert scanner.denylist_sha256(scanner.ROOT), "the hashed half must not be empty"
+
+
+def test_check_denylist_reports_the_hashed_half(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(scanner, "ROOT", tmp_path)
+    monkeypatch.delenv(scanner._DENYLIST_ENV, raising=False)
+    monkeypatch.delenv(scanner._DENYLIST_SHA_ENV, raising=False)
+    _write_denylist(tmp_path, f"{_sha_entry('zzqq' + '-token')}\n")
+
+    assert scanner.main(["--check-denylist"]) == 0
+    out = capsys.readouterr().out
+    assert "1 token(s)" in out
+    assert "1 hashed" in out
+
+
+# --- Private host agent profile paths -------------------------------------
+def test_agent_profile_path_is_a_finding(tmp_path):
+    source = tmp_path / "notes.md"
+    source.write_text("ran in ~/.hermes/profiles/" + "zzqq" + "/cache\n", encoding="utf-8")
+
+    result = scan_public_safety(tmp_path, [source])
+
+    assert [f["kind"] for f in result["findings"]] == ["agent_profile_path"]
+
+
+def test_agent_profile_path_windows_separator_is_a_finding(tmp_path):
+    source = tmp_path / "notes.md"
+    source.write_text("C:\\x\\.hermes\\profiles\\" + "zzqq" + "\\y\n", encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["agent_profile_path"]
+
+
+def test_agent_profile_placeholder_is_clean(tmp_path):
+    source = tmp_path / "notes.md"
+    source.write_text(
+        "~/.hermes/" + "profiles/example/cache\n~/.hermes/" + "profiles/xpst/cache\n", encoding="utf-8"
+    )
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+# --- Realistic post identifiers -------------------------------------------
+# A captured live post id is the leak the audit found 42 times. Synthetic
+# fixtures use fic-* ids, exampleVid01-style placeholders, or snowflakes whose
+# decoded timestamp is outside the product's lifetime.
+# Assembled from fragments for the same reason as the values above: this module
+# is scanned by the gate it tests, and a contiguous real id in the source would
+# itself be a finding.
+REAL_X_SNOWFLAKE = "2099499691" + "050422512"
+REAL_TIKTOK_SNOWFLAKE = "7690634662" + "598757662"
+REAL_YOUTUBE_ID = "RZ6i" + "-0HM5dM"
+REAL_INSTAGRAM_CODE = "DdQj" + "3rWCn66"
+
+
+def test_real_x_snowflake_is_a_finding(tmp_path):
+    source = tmp_path / "fixture.json"
+    source.write_text('{"id": "' + REAL_X_SNOWFLAKE + '"}\n', encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]
+
+
+def test_real_tiktok_snowflake_is_a_finding(tmp_path):
+    source = tmp_path / "fixture.json"
+    source.write_text('{"item_id": "' + REAL_TIKTOK_SNOWFLAKE + '"}\n', encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]
+
+
+def test_real_youtube_id_in_a_post_url_is_a_finding(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('u = "https://youtube.com/shorts/' + REAL_YOUTUBE_ID + '"\n', encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]
+
+
+def test_real_instagram_code_in_a_post_url_is_a_finding(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('u = "https://www.instagram.com/reel/' + REAL_INSTAGRAM_CODE + '/"\n', encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]
+
+
+def test_real_post_id_as_a_video_id_value_is_a_finding(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('VIDEO_ID = "' + REAL_YOUTUBE_ID + '"\n', encoding="utf-8")
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]
+
+
+def test_synthetic_snowflake_prefixes_are_clean(tmp_path):
+    source = tmp_path / "fixture.json"
+    source.write_text(
+        '{"a": "1900000000000000001", "b": "7000000000000000001", "c": "1800000000000000001"}\n',
+        encoding="utf-8",
+    )
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_public_api_docs_snowflake_is_clean(tmp_path):
+    # Decodes to 2019 for X, seven years before the product existed.
+    source = tmp_path / "fixture.json"
+    source.write_text('{"media_id": 1145033854441414656}\n', encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_public_vendor_example_id_is_clean(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('u = "https://youtube.com/shorts/dQw4w9WgXcQ"\n', encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_synthetic_placeholder_ids_are_clean(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('VIDEO_ID = "exampleVid01"\npost_id = "fic-yt-0001"\n', encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_bare_base64_run_outside_post_id_context_is_clean(tmp_path):
+    # An 11-character base64 run in an SVG or a lockfile is not a post id.
+    source = tmp_path / "t.py"
+    source.write_text('blob = "RZExkuD9lJL"\n', encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_fixture_id_pragma_exempts_a_realistic_id(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text('x = "' + REAL_YOUTUBE_ID + '"  # public-safety: allow-fixture-id\n', encoding="utf-8")
+
+    assert scan_public_safety(tmp_path, [source])["ok"] is True
+
+
+def test_fixture_id_pragma_does_not_exempt_the_next_line(tmp_path):
+    source = tmp_path / "t.py"
+    source.write_text(
+        "# public-safety: allow-fixture-id\nVIDEO_ID = \"" + REAL_YOUTUBE_ID + "\"\n", encoding="utf-8"
+    )
+
+    assert [f["kind"] for f in scan_public_safety(tmp_path, [source])["findings"]] == ["fixture_post_id"]

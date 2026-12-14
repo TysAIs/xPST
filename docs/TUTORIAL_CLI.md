@@ -665,8 +665,8 @@ id as the platform shows it, or the full post URL — the latter two are resolve
 back to xPST's record through stored state:
 
 ```bash
-xpst delete RZ6i-0HM5dM -p youtube --yes                       # platform post id
-xpst delete https://youtube.com/shorts/RZ6i-0HM5dM -p youtube --yes  # full URL
+xpst delete exampleVid01 -p youtube --yes                       # platform post id
+xpst delete https://youtube.com/shorts/exampleVid01 -p youtube --yes  # full URL
 ```
 
 An id or URL that does not match any recorded post keeps the truthful

@@ -290,14 +290,14 @@ def apply_twikit_patches() -> bool:
     # entry loop, so only reply-pagination was lost; this reimplementation is
     # the upstream body with cursor extraction made value-safe.
     #
-    # Measured live 2026-11-16: this path is NOT broken. A live post returns
-    # its metrics (get_tweet_by_id -> view_count 5853 / favorite_count 84 for a
-    # tweet from the same account), while a post that no longer exists comes
-    # back with its focal entry present and ``tweet_results: {}`` (empty), which
-    # is reported as twikit's TweetNotAvailable. So "not found in detail
-    # response" means the post is gone upstream, NOT that the library is
-    # broken; a payload that is not a detail response at all raises
-    # TwikitDetailShapeError instead, and callers keep the two apart.
+    # Measured live: this path is NOT broken. A live post returns its metrics
+    # (get_tweet_by_id -> view_count / favorite_count for a tweet from the same
+    # account), while a post that no longer exists comes back with its focal
+    # entry present and ``tweet_results: {}`` (empty), which is reported as
+    # twikit's TweetNotAvailable. So "not found in detail response" means the
+    # post is gone upstream, NOT that the library is broken; a payload that is
+    # not a detail response at all raises TwikitDetailShapeError instead, and
+    # callers keep the two apart.
     try:
         from twikit.client.client import Client as _TwikitClient
         from twikit.tweet import tweet_from_data as _tweet_from_data

@@ -30,6 +30,26 @@ request, so the caller names the range under test (``base..head`` for a pull
 request, ``before..sha`` for a push). The existing commit is a human decision
 (a history rewrite), not something a CI gate can fix.
 
+Message bodies and display names
+--------------------------------
+Two more fields publish exactly as loudly as the address does, and the audit
+found both in ``main``'s history:
+
+* **Commit message bodies.** ``git log`` prints the body verbatim, so a body
+  that says "passed on <hostname>" or "installed into ``/home/<user>/.venvs``"
+  hands a scraper the machine name and the OS username. Every body line is
+  scanned for an absolute home path and for a denylisted hostname/token.
+* **Author and committer display names.** ``%an``/``%cn`` are as public as the
+  address beside them. A display name that is a denylisted token (the owner's
+  two-character nickname, an old handle) is a finding even when the address is
+  a clean noreply one.
+
+Both use the same deny list the tree scanner uses -- ``.public-safety-denylist``
+plus ``XPST_PUBLIC_SAFETY_DENYLIST`` and ``XPST_PUBLIC_SAFETY_DENYLIST_SHA256``
+-- so there is one list of banned identifiers in the repository, not two that
+can drift. The hashed half is what lets the owner's own hostname and nickname
+be enforced without being published.
+
 What counts as personal
 -----------------------
 An address is accepted when it is one of:
@@ -78,7 +98,9 @@ instead of leaning on this script to bless an empty scan.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -159,14 +181,20 @@ class CommitIdentity:
     # ``(trailer_key, address)`` for every address in a ``*-by:`` trailer of the
     # full message. Empty for the overwhelming majority of commits.
     trailer_addresses: tuple[tuple[str, str], ...] = ()
+    # Display names. ``%an``/``%cn`` are as public as the address beside them.
+    author_name: str = ""
+    committer_name: str = ""
+    # The raw message body (subject excluded), scanned for home paths and
+    # denylisted hostnames/tokens.
+    body: str = ""
 
 
 @dataclass(frozen=True)
 class Finding:
-    """A personal address in one field of one commit. Never carries the address."""
+    """A personal value in one field of one commit. Never carries the value."""
 
     sha: str
-    role: str  # "author", "committer", or a trailer key such as "co-authored-by"
+    role: str  # "author", "committer", a trailer key, "author-name", "body"
     masked: str
     subject: str
 
@@ -254,6 +282,148 @@ def is_allowed(address: str, allowlist: Iterable[str] = ()) -> bool:
     if domain == LOCAL_DOMAIN_SUFFIX.lstrip(".") or domain.endswith(LOCAL_DOMAIN_SUFFIX):
         return True
     return domain in RESERVED_DOMAINS or _tld(domain) in RESERVED_TLDS
+
+
+# --- Deny list (shared with the tree scanner) ------------------------------
+# One list of banned identifiers in the repository, not two that can drift.
+# ``.public-safety-denylist`` holds the tokens that are safe to publish (some
+# plaintext, some hashed); ``XPST_PUBLIC_SAFETY_DENYLIST`` and
+# ``XPST_PUBLIC_SAFETY_DENYLIST_SHA256`` hold the private half. The hashed form
+# is what lets the owner's own hostname and nickname be enforced without being
+# published in the repository.
+DENYLIST_FILE_NAME = ".public-safety-denylist"
+DENYLIST_ENV = "XPST_PUBLIC_SAFETY_DENYLIST"
+DENYLIST_SHA_ENV = "XPST_PUBLIC_SAFETY_DENYLIST_SHA256"
+_SHA_PREFIX = "sha256:"
+# A word-shaped run: the unit a hashed entry is compared against, so a short
+# token cannot fire inside a longer word.
+_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# An absolute home path in a commit message body. The user segment is captured
+# so a documented placeholder (``/home/user``, ``/home/<user>``) stays clean.
+_HOME_PATH_RE = re.compile(r"(?<![\w])/(?:home|Users)/([A-Za-z0-9._<>-]+)")
+_HOME_PATH_PLACEHOLDERS = frozenset(
+    {"user", "users", "you", "your", "yourname", "someone", "person", "example", "test", "tester",
+     "testuser", "alice", "bob", "dev", "developer", "runner", "runneradmin", "xpst", "me", "owner",
+     "maintainer", "shared", "public", "home", "app", "ci", "root", "admin"}
+)
+
+
+def load_denylist(repo: Path) -> tuple[list[str], frozenset[str], list[str], frozenset[str]]:
+    """Return ``(plaintext, sha256_digests, allowed_strings, allowed_names)``.
+
+    Reads the checked-in file plus both environment variables, exactly as
+    ``scripts/scan_public_safety.py`` does, so the two gates agree about what a
+    banned identifier is.
+
+    ``allow:`` strings are the product-level identifiers D-2 permits (the public
+    GitHub org, the bundle id); a banned token occurring inside one of them is
+    not a finding. ``allow-name:`` entries are display names that ARE a product
+    identity -- the public GitHub org commits as ``TysAIs``, and that is the
+    account that owns the project, not the person. They are matched exactly, so
+    the org name passes as a display name while the same token in prose still
+    fires.
+    """
+    plaintext: list[str] = []
+    digests: list[str] = []
+    allowed: list[str] = []
+    allowed_names: list[str] = []
+    path = repo / DENYLIST_FILE_NAME
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        raw = ""
+    entries = [line.split("#", 1)[0].strip() for line in raw.splitlines()]
+    entries += [token for token in re.split(r"[,\s]+", os.environ.get(DENYLIST_ENV, "")) if token]
+    entries += [token for token in re.split(r"[,\s]+", os.environ.get(DENYLIST_SHA_ENV, "")) if token]
+    for entry in entries:
+        if not entry:
+            continue
+        lowered = entry.lower()
+        if lowered.startswith("allow-name:"):
+            value = entry[len("allow-name:") :].strip()
+            if value:
+                allowed_names.append(value.lower())
+            continue
+        if lowered.startswith("allow:"):
+            value = entry[len("allow:") :].strip()
+            if value:
+                allowed.append(value)
+            continue
+        if lowered.startswith(_SHA_PREFIX):
+            digest = lowered[len(_SHA_PREFIX) :].strip()
+            if digest and digest not in digests:
+                digests.append(digest)
+        elif lowered not in plaintext:
+            plaintext.append(lowered)
+    return plaintext, frozenset(digests), allowed, frozenset(allowed_names)
+
+
+def _mask_products(text: str, allowed: Sequence[str]) -> str:
+    """Blank out deny-list-exempt product identifiers, preserving offsets."""
+    if not allowed:
+        return text
+    pattern = re.compile("|".join(re.escape(value) for value in sorted(allowed, key=len, reverse=True)), re.IGNORECASE)
+    return pattern.sub(lambda match: "\x00" * len(match.group(0)), text)
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _is_home_path_placeholder(segment: str) -> bool:
+    lowered = segment.strip().lower()
+    if not lowered or any(ch in lowered for ch in "<>$%{}*?"):
+        return True
+    return lowered in _HOME_PATH_PLACEHOLDERS or lowered.startswith(("your", "my", "some", "test", "example"))
+
+
+def find_denylisted_tokens(
+    text: str,
+    plaintext: Sequence[str],
+    digests: frozenset[str],
+    allowed: Sequence[str] = (),
+) -> list[str]:
+    """Return the *masked* forms of denylisted tokens found in *text*.
+
+    Plaintext entries match on word boundaries; hashed entries match by hashing
+    each word-shaped run. Product-level identifiers the deny list allows (the
+    public GitHub org, the bundle id) are masked out first, so the org name is
+    not a finding while the same token outside them still is. The returned value
+    is masked (first character plus ``***``) so a public CI log never carries
+    the identifier.
+    """
+    haystack = _mask_products(text, allowed)
+    hits: list[str] = []
+    for token in plaintext:
+        pattern = re.compile(r"(?<![\w.-])" + re.escape(token) + r"(?![\w.-])", re.IGNORECASE)
+        match = pattern.search(haystack)
+        if match:
+            hits.append(mask_token(match.group(0)))
+    if digests:
+        for match in _WORD_RE.finditer(haystack):
+            word = match.group(0)
+            if _sha256(word.lower()) in digests:
+                hits.append(mask_token(word))
+                break
+    return hits
+
+
+def mask_token(value: str) -> str:
+    """Mask an identifier so a public log cannot be scraped for it."""
+    if len(value) <= 2:
+        return "***"
+    return f"{value[:1]}***"
+
+
+def find_home_paths(text: str) -> list[str]:
+    """Return masked home paths found in *text* (placeholders excluded)."""
+    hits: list[str] = []
+    for match in _HOME_PATH_RE.finditer(text):
+        segment = match.group(1)
+        if _is_home_path_placeholder(segment):
+            continue
+        hits.append(f"/home/{mask_token(segment)}")
+    return hits
 
 
 # --- Allow list ------------------------------------------------------------
@@ -376,8 +546,12 @@ def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
     does, and nothing else in the repo looks at commit messages. ``-z`` ends
     each record with NUL rather than a newline, so a body containing the record
     separator cannot split one commit into two.
+
+    ``%an``/``%cn`` are read for the same reason: a display name is as public as
+    the address beside it, and the audit found the owner's nickname there on 91
+    commits.
     """
-    fmt = _FIELD_SEP.join(["%H", "%ae", "%ce", "%s", "%B"])
+    fmt = _FIELD_SEP.join(["%H", "%ae", "%ce", "%s", "%B", "%an", "%cn"])
     raw = _git(repo, "log", "-z", "--reverse", f"--format={fmt}", rev_range)
     commits: list[CommitIdentity] = []
     for record in raw.split("\0"):
@@ -385,10 +559,13 @@ def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
         if not record:
             continue
         fields = record.split(_FIELD_SEP)
-        if len(fields) < 5:
+        if len(fields) < 7:
             continue
         sha, author_email, committer_email, subject = fields[0], fields[1], fields[2], fields[3]
-        message = _FIELD_SEP.join(fields[4:])
+        message = _FIELD_SEP.join(fields[4:-2])
+        author_name, committer_name = fields[-2], fields[-1]
+        # The body is the message minus its subject line.
+        _first, _sep, body = message.partition("\n")
         commits.append(
             CommitIdentity(
                 sha=sha.strip(),
@@ -396,6 +573,9 @@ def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
                 committer_email=committer_email.strip(),
                 subject=subject.strip(),
                 trailer_addresses=extract_trailer_addresses(message),
+                author_name=author_name.strip(),
+                committer_name=committer_name.strip(),
+                body=body,
             )
         )
     return commits
@@ -404,8 +584,18 @@ def read_commits(repo: Path, rev_range: str) -> list[CommitIdentity]:
 def find_personal_identities(
     commits: Sequence[CommitIdentity],
     allowlist: Iterable[str] = (),
+    *,
+    denylist: Sequence[str] = (),
+    denylist_sha: frozenset[str] = frozenset(),
+    product_allow: Sequence[str] = (),
+    allowed_names: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Return one finding per personal address in an identity field or a trailer."""
+    """Return one finding per personal value in an identity field, name or body.
+
+    Addresses are classified by :func:`is_allowed`; display names and message
+    bodies are matched against the shared deny list (plaintext and hashed), and
+    bodies are additionally scanned for absolute home paths.
+    """
     allowed = list(allowlist)
     findings: list[Finding] = []
     for commit in commits:
@@ -427,6 +617,41 @@ def find_personal_identities(
                     subject=mask_addresses_in_text(commit.subject),
                 )
             )
+
+        # Display names: a denylisted nickname or handle is a finding even when
+        # the address beside it is a clean noreply one.
+        for role, name in (("author-name", commit.author_name), ("committer-name", commit.committer_name)):
+            if not name:
+                continue
+            if name.strip().lower() in allowed_names:
+                # The public GitHub org commits under its own name; that is a
+                # product identity, not a person.
+                continue
+            hits = find_denylisted_tokens(name, denylist, denylist_sha, product_allow)
+            if hits:
+                findings.append(
+                    Finding(
+                        sha=commit.sha,
+                        role=role,
+                        masked=", ".join(hits),
+                        subject=mask_addresses_in_text(commit.subject),
+                    )
+                )
+
+        # Message body: home paths and denylisted hostnames/tokens.
+        if commit.body:
+            body_hits = find_home_paths(commit.body) + find_denylisted_tokens(
+                commit.body, denylist, denylist_sha, product_allow
+            )
+            if body_hits:
+                findings.append(
+                    Finding(
+                        sha=commit.sha,
+                        role="body",
+                        masked=", ".join(dict.fromkeys(body_hits)),
+                        subject=mask_addresses_in_text(commit.subject),
+                    )
+                )
     return findings
 
 
@@ -476,6 +701,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error::{problem}" if args.json is False else problem, file=sys.stderr)
         return 2
 
+    denylist, denylist_sha, product_allow, allowed_names = load_denylist(repo)
+
     try:
         rev_range = _resolve_requested_range(args)
         resolve_range(repo, rev_range)
@@ -484,12 +711,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{exc}" if not args.json else str(exc), file=sys.stderr)
         return 2
 
-    findings = find_personal_identities(commits, allowlist)
+    findings = find_personal_identities(
+        commits,
+        allowlist,
+        denylist=denylist,
+        denylist_sha=denylist_sha,
+        product_allow=product_allow,
+        allowed_names=allowed_names,
+    )
     payload = {
         "ok": not findings,
         "range": rev_range,
         "commits_scanned": len(commits),
         "allowlist_entries": len(allowlist),
+        "denylist_tokens": len(denylist),
+        "denylist_sha256_entries": len(denylist_sha),
         "findings": [finding.to_dict() for finding in findings],
     }
 
@@ -502,12 +738,16 @@ def main(argv: list[str] | None = None) -> int:
         if findings:
             offenders = len({finding.sha for finding in findings})
             print(
-                f"{len(findings)} personal address finding(s) across {offenders} commit(s). "
+                f"{len(findings)} personal-identity finding(s) across {offenders} commit(s). "
                 "Set `git config user.email` to your GitHub noreply address and amend; "
-                "for a trailer, rewrite the message (`git commit --amend`) to use a noreply address."
+                "for a trailer, rewrite the message (`git commit --amend`) to use a noreply address; "
+                "for a body or display name, amend the message and `git config user.name`."
             )
         else:
-            print(f"OK: {len(commits)} commit(s), no personal email in any identity or trailer.")
+            print(
+                f"OK: {len(commits)} commit(s), no personal email, display name or message body "
+                f"({len(denylist)} plaintext + {len(denylist_sha)} hashed deny-list token(s))."
+            )
 
     if args.no_fail:
         return 0

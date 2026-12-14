@@ -1,7 +1,7 @@
 """Resolve a user-supplied post reference to a platform-side post id.
 
-Users paste either a full post URL (``https://youtube.com/shorts/RZ6i-0HM5dM``)
-or a bare platform id (``RZ6i-0HM5dM``) into commands like ``xpst delete``.
+Users paste either a full post URL (``https://youtube.com/shorts/exampleVid01``)
+or a bare platform id (``exampleVid01``) into commands like ``xpst delete``.
 This module normalizes both to the platform-side id so the delete path can
 resolve it to xPST's internal record. It performs no I/O and no network calls.
 """

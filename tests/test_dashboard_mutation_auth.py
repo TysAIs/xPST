@@ -331,7 +331,7 @@ def test_bio_edit_form_requires_a_credential_without_basic_auth(tmp_path):
     form = client.get(f"/bio/edit?token={token}")
     assert form.status_code == 200
     assert f'action="/bio/edit?token={token}"' in form.text
-    saved = client.post(f"/bio/edit?token={token}", data={"handle": "Ty"}, follow_redirects=False)
+    saved = client.post(f"/bio/edit?token={token}", data={"handle": "alice"}, follow_redirects=False)
     assert saved.status_code == 303
     assert saved.headers["location"].startswith(f"/bio/edit?token={token}")
     # The redirect target is a real page (the credential survives the save).

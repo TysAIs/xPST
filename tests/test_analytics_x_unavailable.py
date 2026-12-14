@@ -1,11 +1,11 @@
 """X analytics: a vanished post is an ANSWER, a broken payload is a FAILURE.
 
-Measured on the live install 2026-11-16: ``xpst analytics --json`` reported
-``collection_failed_platforms: ["x"]`` for 21 recorded posts, each raising
+Observed on a real installation: ``xpst analytics --json`` reported
+``collection_failed_platforms: ["x"]`` for a batch of recorded posts, each raising
 ``TweetNotAvailable("Tweet … not found in detail response")``. The collector was
 not broken — every one of those posts had been deleted upstream (public oEmbed
-404 for all 21) while a live post from the same account returned real metrics
-(view_count 5853) through the same code path.
+404 for all of them) while a live post from the same account returned real
+metrics through the same code path.
 
 So two outcomes must stay apart, and both must be visible on the surface:
 
@@ -67,7 +67,7 @@ def _tweet_not_available(tweet_id):
 async def test_deleted_posts_are_unavailable_not_a_collection_failure(tmp_path):
     """Every requested post gone upstream → status unavailable + reason."""
     _creds(tmp_path)
-    ids = ["2099499691050422512", "2099818214285029604"]
+    ids = ["1800000000000000001", "1800000000000000002"]
     _state(tmp_path, ids)
     collector = AnalyticsCollector(config_dir=str(tmp_path))
 
@@ -200,7 +200,7 @@ async def test_recorded_numbers_are_kept_and_labelled_when_posts_are_gone(tmp_pa
     """With a recorded snapshot the row keeps its numbers AND says why it could
     not refresh — the human table must not quietly show stale data."""
     _creds(tmp_path)
-    ids = ["2099499691050422512"]
+    ids = ["1800000000000000001"]
     _state(tmp_path, ids)
     collector = AnalyticsCollector(config_dir=str(tmp_path))
     collector.store.record_snapshots(

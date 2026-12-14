@@ -1417,7 +1417,7 @@ class CrossPostEngine:
         Args:
             video_id: xPST's internal video id, OR the platform-side post id,
                 OR a full post URL (e.g.
-                ``https://youtube.com/shorts/RZ6i-0HM5dM``). A platform id or
+                ``https://youtube.com/shorts/exampleVid01``). A platform id or
                 URL is resolved to the internal record before deleting.
             platform: Platform name to delete from.
             soft: Request a reversible unpublish instead of a hard delete
@@ -1432,7 +1432,7 @@ class CrossPostEngine:
         if not post_data:
             # Accept a platform-side post id or a full post URL, not just the
             # internal id: a real user copy-pastes what the platform shows them
-            # (e.g. "RZ6i-0HM5dM" or its /shorts/ URL), never xPST's key.
+            # (e.g. "exampleVid01" or its /shorts/ URL), never xPST's key.
             from xpst.utils.post_refs import extract_post_id
 
             candidate = extract_post_id(video_id)

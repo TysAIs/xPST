@@ -5,31 +5,62 @@
 # unioned with XPST_PUBLIC_SAFETY_DENYLIST, so the gate enforces it in CI with
 # no environment plumbing.
 #
-# Format: one banned token per line, matched case-insensitively on word
-# boundaries in the publishable tree and in built artifacts, and reported
-# (never gating) in git history. '#' starts a comment; blank lines are
-# ignored. Findings never echo the matched value.
+# Format
+# ------
+#   <token>            a banned token, matched case-insensitively on word
+#                      boundaries in the publishable tree and in built
+#                      artifacts, and reported (never gating) in git history.
+#   sha256:<hex>       the SHA-256 of a banned token, matched by hashing each
+#                      word-shaped run in the scanned text. Use this for the
+#                      maintainer's own identifiers: the repository then never
+#                      publishes them in plaintext, while the gate still
+#                      enforces them.
+#   allow:<string>     a product-level identifier D-2 permits; a banned token
+#                      occurring inside one of these strings is ignored.
+#   # ...              comment; blank lines are ignored.
+#
+# Findings never echo the matched value.
+#
+# Why hashes and not plaintext
+# ----------------------------
+# The maintainer's personal identifiers must not sit in a public repository at
+# all -- not even in the file whose job is to ban them. A hash keeps the gate
+# working while removing the plaintext. A hash of a short token is NOT a secret
+# (it is brute-forceable in milliseconds); it is a plaintext-removal measure.
+# The real secrecy comes from the CI half below, which is a repository secret.
+#
+# Adding an entry
+# ---------------
+#   printf '%s' 'the-token' | sha256sum
+# then paste `sha256:<hex>` here. Matching is case-insensitive, so hash the
+# lower-cased form.
 #
 # This file is the list of banned names, not personal data: it is the one
 # tracked file the scan exempts from its own deny list.
 
-# The maintainer's public handles and account names.
+# The maintainer's public handles and account names. `tysais` is the public
+# GitHub organisation that owns the project, which D-2 permits as a product
+# identifier (see the `allow:` lines below); the rest are personal account
+# names and are hashed.
 tysais
-tys.ais
-tys_ais
-tysn
-tysn.dev
-tysn_dev
+sha256:e4d669d692a69968f020d8d781573cf98fcf8ff69007bbc4cabebefdf0616436
+sha256:2ba8d5e6b758336c56fb1fc6ba1ac54332a6fa9cea96a3b20b678a3b96cc60ba
+sha256:358bc115f056a331d5d89a06ca4e57f7b725ed8de296a382aed0bd2c25413ead
+sha256:8b2e814d859559b01d210ca0daaec27e909e3717cc8a32c709f960e88b8f8d57
+sha256:28fc9adbf28ef5609dfc1a2a638e74e1094d744a82533984a15669b4bdec7b73
 
-# The maintainer's personal identifiers (name, earlier account names) are
-# NEVER committed to this repository. Locally they are exported through the
+# The maintainer's personal identifiers (name, earlier account names, machine
+# hostnames, the two-character nickname) are NEVER committed to this repository
+# in any form, plaintext or hashed. Locally they are exported through the
 # XPST_PUBLIC_SAFETY_DENYLIST environment variable; in CI the same variable is
 # filled from the repository secret of that name by every workflow that runs
 # the scanner (.github/workflows/public-safety.yml, ci.yml, security-scan.yml).
 # scripts/scan_public_safety.py unions it with this file in every mode.
-
-# Account identifiers from earlier personal accounts are likewise supplied
-# only through the environment variable above, never committed.
+#
+# The hashed half of that private list travels in
+# XPST_PUBLIC_SAFETY_DENYLIST_SHA256 (space- or comma-separated `sha256:<hex>`
+# entries), so a CI job can enforce the identifiers without ever holding the
+# plaintext. Both variables are optional and both are unioned.
 
 # Product-level identifiers. D-2 permits these because they name the project,
 # not the person; matching ignores any banned token that occurs inside one of
@@ -44,7 +75,18 @@ allow: com.tysais.xpst
 # (the PyPI trusted-publisher form needs the exact spelling; see docs/PYPI.md).
 allow: `tysais`
 
+# The same name as a quoted string literal, which is how tests and config
+# templates spell the org (``"TysAIs"``). Same reasoning: it names the public
+# account that owns the project, not the person.
+allow: "tysais"
+
 # The GitHub handle as release notes write it ("by @TysAIs"): the public
 # account that owns the project, not the person. Same reasoning as the
 # product identifiers above.
 allow: @tysais
+
+# The public GitHub org as a commit display name. The org account commits as
+# `TysAIs`, which is the project's own identity (D-2), not the person's. Matched
+# exactly, so the org name passes as an author/committer name while the same
+# token in prose or a file is still a finding.
+allow-name: tysais

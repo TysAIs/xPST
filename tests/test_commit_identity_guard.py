@@ -1163,3 +1163,196 @@ def test_guard_source_carries_no_real_address_literal():
     # The masking example it does carry is a reserved documentation name.
     assert RESERVED_EMAIL in source
     assert "s***@e***.test" in source
+
+
+# --- Message bodies and display names -------------------------------------
+# The audit found the owner's hostname and local home path in commit message
+# bodies and the two-character nickname in 91 author display names. Both publish
+# exactly as loudly as the address does, and neither was scanned before.
+DENY_TOKEN = "zzqq" + "-denied"
+DENY_SHA = "sha256:" + __import__("hashlib").sha256(DENY_TOKEN.encode()).hexdigest()
+
+
+def _commit_with_body(repo: Path, message: str, *, author: str = NOREPLY_EMAIL) -> str:
+    env = _git_env(repo)
+    env["GIT_AUTHOR_EMAIL"] = author
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text(f"{message}\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", message, env=env)
+    return _run(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _guard_with_denylist(repo: Path, *args: str, sha: str | None = None) -> subprocess.CompletedProcess[str]:
+    env = _git_env(repo)
+    env["XPST_PUBLIC_SAFETY_DENYLIST"] = DENY_TOKEN
+    if sha:
+        env["XPST_PUBLIC_SAFETY_DENYLIST_SHA256"] = sha
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--repo", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+def test_home_path_in_a_commit_body_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, "feat: thing\n\ninstalled into /home/" + "zzqquser" + "/.venvs/xpst\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "body" in result.stdout
+
+
+def test_home_path_placeholder_in_a_body_passes(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, "docs: thing\n\nlives at /home/user/.venvs and /home/<user>/x\n")
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_denylisted_token_in_a_commit_body_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\npassed on {DENY_TOKEN} today\n")
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert DENY_TOKEN not in result.stdout
+
+
+def test_hashed_denylisted_token_in_a_commit_body_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, f"feat: thing\n\npassed on {DENY_TOKEN} today\n")
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", sha=DENY_SHA)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert DENY_TOKEN not in result.stdout
+
+
+def test_denylisted_author_display_name_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    env = _git_env(repo)
+    env["GIT_AUTHOR_NAME"] = DENY_TOKEN
+    env["GIT_AUTHOR_EMAIL"] = NOREPLY_EMAIL
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text("x\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", "feat: thing", env=env)
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "author-name" in result.stdout
+    assert DENY_TOKEN not in result.stdout
+
+
+def test_hashed_denylisted_author_display_name_fails(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    env = _git_env(repo)
+    env["GIT_AUTHOR_NAME"] = DENY_TOKEN
+    env["GIT_AUTHOR_EMAIL"] = NOREPLY_EMAIL
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text("x\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", "feat: thing", env=env)
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", sha=DENY_SHA)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "author-name" in result.stdout
+
+
+def test_clean_display_name_passes(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, "feat: thing\n\nno identifiers here\n")
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", sha=DENY_SHA)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_product_org_display_name_is_not_a_finding(tmp_path):
+    """The public GitHub org is a D-2 product identifier, not a person.
+
+    ``tysais`` is a plaintext deny-list entry (it is the org name), and the
+    ``allow:`` lines exempt the product strings it appears in. A display name of
+    ``TysAIs`` must therefore pass while the same token in prose still fires.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    env = _git_env(repo)
+    env["GIT_AUTHOR_NAME"] = "Tys" + "AIs"
+    env["GIT_AUTHOR_EMAIL"] = NOREPLY_EMAIL
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text("x\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", "feat: thing", env=env)
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_json_payload_reports_the_denylist_sizes(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    _commit_with_body(repo, "feat: thing\n\nclean body\n")
+
+    result = _guard_with_denylist(repo, "--range", "HEAD~1..HEAD", sha=DENY_SHA, *["--json"])
+
+    payload = json.loads(result.stdout)
+    assert payload["ok"] is True
+    assert payload["denylist_tokens"] >= 1
+    assert payload["denylist_sha256_entries"] >= 1
+
+
+def test_allow_name_exempts_only_the_exact_display_name(tmp_path):
+    """`allow-name:` is an exact display-name exemption, not a token exemption.
+
+    The public GitHub org commits as ``TysAIs``; that is the project's identity
+    (D-2), so it must pass as an author name. The same token in a message body
+    must still fire, or the exemption would be a blanket bypass.
+    """
+    repo = _init_repo(tmp_path / "repo")
+    # The guard reads the deny list from the repository under test, so the
+    # fixture needs the real one to exercise the real `allow-name:` line.
+    (repo / ".public-safety-denylist").write_text(
+        (ROOT / ".public-safety-denylist").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    env = _git_env(repo)
+    env["GIT_AUTHOR_NAME"] = "Tys" + "AIs"
+    env["GIT_AUTHOR_EMAIL"] = NOREPLY_EMAIL
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text("x\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", "feat: thing\n\nmaintained by " + "Tys" + "AIs and others\n", env=env)
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "body" in result.stdout
+    assert "author-name" not in result.stdout
+
+
+def test_allow_name_does_not_exempt_a_near_miss(tmp_path):
+    repo = _init_repo(tmp_path / "repo")
+    (repo / ".public-safety-denylist").write_text(
+        (ROOT / ".public-safety-denylist").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    env = _git_env(repo)
+    env["GIT_AUTHOR_NAME"] = "Tys" + "AIs Bot"
+    env["GIT_AUTHOR_EMAIL"] = NOREPLY_EMAIL
+    env["GIT_COMMITTER_EMAIL"] = NOREPLY_EMAIL
+    (repo / "file.txt").write_text("x\n", encoding="utf-8")
+    _run(repo, "add", "-A", env=env)
+    _run(repo, "commit", "-q", "-m", "feat: thing", env=env)
+
+    result = _guard(repo, "--range", "HEAD~1..HEAD")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "author-name" in result.stdout

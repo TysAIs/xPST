@@ -320,8 +320,8 @@ Deleting accepts the platform's own post id or the full post URL, not just
 xPST's internal id:
 
 ```bash
-xpst delete RZ6i-0HM5dM -p youtube --yes
-xpst delete https://youtube.com/shorts/RZ6i-0HM5dM -p youtube --yes
+xpst delete exampleVid01 -p youtube --yes
+xpst delete https://youtube.com/shorts/exampleVid01 -p youtube --yes
 ```
 
 ### Health checks

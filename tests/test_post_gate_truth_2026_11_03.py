@@ -1,10 +1,10 @@
 """Post-gate truth defects from the 2026-11-03 adapter truth matrix (D1-D6) plus
 the 2026-11-07 dry-run readiness contradiction (D7).
 
-Each section reproduces one finding from card ``t_95928695`` (evidence:
-``~/.hermes/profiles/socials/missions/reports/2026-11-03-adapter-truth-matrix.md``
-§3/§5) and pins the behaviour the fix must hold.  The theme is one rule: every
-surface must tell the same truth about whether a post can publish.
+Each section reproduces one finding from card ``t_95928695`` (evidence: the
+2026-11-03 adapter truth matrix, §3/§5) and pins the behaviour the fix must
+hold.  The theme is one rule: every surface must tell the same truth about
+whether a post can publish.
 
 * **D1** the content gate refuses a 463-character caption for X while the X
   uploader silently truncated it to 280 — two answers for one question.  The
@@ -639,7 +639,7 @@ class TestD7DryRunReadinessAgreesWithExitStatus:
         )
         config_path = _tiktok_and_x_config(config_dir, tiktok_enabled=True, x_enabled=True)
 
-        result = _dry_run(config_path, "--text", "B" * 210 + "\n\ndotBANG", "-p", "x")
+        result = _dry_run(config_path, "--text", "B" * 210 + "\n\nexample-tag", "-p", "x")
 
         payload = _payload(result)
         assert payload["blockers"] == [], payload
@@ -672,7 +672,7 @@ class TestD7DryRunReadinessAgreesWithExitStatus:
         [
             (("--text", "probe text", "-p", "tiktok"), False),
             (("--text", "A" * 300, "-p", "x"), False),
-            (("--text", "B" * 210 + "\n\ndotBANG", "-p", "x"), True),
+            (("--text", "B" * 210 + "\n\nexample-tag", "-p", "x"), True),
         ],
     )
     def test_the_field_and_the_blocker_list_never_disagree(

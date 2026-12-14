@@ -50,8 +50,8 @@ reported as deferred rather than failed.
 
 **Measured 2026-11-07 (M0 implementation):** a 390×844, 5 s clip uploaded from a phone
 viewport through the pairing screen produced `390×844 · 5.0s · h264` before confirm, a
-frozen plan for YouTube and X, and per-destination rows carrying `9lZzxG4fUy0`
-(`https://youtube.com/shorts/…`) and `2119335253231968341`
+frozen plan for YouTube and X, and per-destination rows carrying `<youtube-id>`
+(`https://youtube.com/shorts/…`) and `<x-status-id>`
 (`https://x.com/i/status/…`) with `verified` in both cases once the platforms were asked.
 With X deliberately put into a cooldown, the same plan reported `deferred` **with the
 window** and no failure, kept the plan retryable, and the retry — after the window —

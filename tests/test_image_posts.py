@@ -253,7 +253,7 @@ class TestInstagramImagePost:
             return_value=[
                 SimpleNamespace(
                     pk=555,
-                    code="DdQj3rWCn66",
+                    code="SYNTHCODE01",
                     caption_text=caption,
                     taken_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
                 )
@@ -265,7 +265,7 @@ class TestInstagramImagePost:
         result = await _post_image(uploader, photo, caption)
 
         assert result.success is True, result.error
-        assert result.post_url == "https://www.instagram.com/p/DdQj3rWCn66/"
+        assert result.post_url == "https://www.instagram.com/p/SYNTHCODE01/"
         assert result.metadata["reconciled"] is True
         assert client.photo_upload.call_count == 1, "reconciliation must never upload again"
 

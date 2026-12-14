@@ -12,6 +12,13 @@ name: Public Safety
 #    ever resolves to zero tokens. GitHub withholds repository secrets from
 #    fork pull requests, so there the half that is checked in is what runs --
 #    the scan still gates, it just cannot see the private tokens.
+#
+#    The private half has two forms. XPST_PUBLIC_SAFETY_DENYLIST carries the
+#    plaintext identifiers; XPST_PUBLIC_SAFETY_DENYLIST_SHA256 carries
+#    `sha256:<hex>` digests of the same identifiers, so a job can enforce them
+#    without holding the plaintext. Both are optional and both are unioned with
+#    the checked-in file. The owner's own hostname and nickname live only in
+#    the hashed variable, which is why the repository never publishes them.
 #  * history-scan (manual, report only) walks every commit and blob reachable
 #    from any ref and reports the categories with their commit SHAs. It never
 #    rewrites history; a full-history rewrite is a human decision.
@@ -48,6 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       XPST_PUBLIC_SAFETY_DENYLIST: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST }}
+      XPST_PUBLIC_SAFETY_DENYLIST_SHA256: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST_SHA256 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -203,6 +211,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       XPST_PUBLIC_SAFETY_DENYLIST: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST }}
+      XPST_PUBLIC_SAFETY_DENYLIST_SHA256: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST_SHA256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -255,6 +264,7 @@ jobs:
       contents: read
     env:
       XPST_PUBLIC_SAFETY_DENYLIST: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST }}
+      XPST_PUBLIC_SAFETY_DENYLIST_SHA256: ${{ secrets.XPST_PUBLIC_SAFETY_DENYLIST_SHA256 }}
     steps:
       - uses: actions/checkout@v7
 

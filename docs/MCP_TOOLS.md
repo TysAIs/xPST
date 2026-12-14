@@ -423,7 +423,7 @@ Example response:
 { "ok": true, "video_id": "7301234567890", "platform": "all", "removed": ["youtube", "x"], "success": true,
   "operation": "delete", "scope": "platform_and_local_state", "platform_deleted": true,
   "results": [
-    { "platform": "youtube", "outcome": "deleted", "platform_deleted": true, "post_id": "RZ6i-0HM5dM",
+    { "platform": "youtube", "outcome": "deleted", "platform_deleted": true, "post_id": "exampleVid01",
       "message": "Deleted from youtube", "share_url": null, "detail": null, "local_record_removed": true },
     { "platform": "x", "outcome": "pending", "platform_deleted": false, "post_id": "111",
       "message": "Delete pending on x - remove manually: https://x.com/i/status/111", "share_url": "https://x.com/i/status/111",
