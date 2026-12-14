@@ -38,7 +38,6 @@ pub mod error;
 #[cfg(feature = "live-http")]
 pub mod http;
 pub mod media;
-pub mod oauth1;
 pub mod preflight;
 pub mod request;
 pub mod shapes;
@@ -55,7 +54,9 @@ pub use error::XError;
 #[cfg(feature = "live-http")]
 pub use http::HttpTransport;
 pub use media::{Media, MediaSource, MEDIA_CHUNK_BYTES};
-pub use oauth1::{Credentials, OAuth1Signer};
+// The OAuth 1.0a signer is `xpst-provider`'s (M0.6): one RFC 5849
+// implementation shared with the read-only identity probe.
 pub use preflight::{x_text_limit, PlanDecision, PostPlan, PreflightReport, Refusal};
 pub use request::PublishRequest;
 pub use transport::{Body, Method, Multipart, Request, Response, Transport, TransportError};
+pub use xpst_provider::oauth1::{Credentials, OAuth1Signer};

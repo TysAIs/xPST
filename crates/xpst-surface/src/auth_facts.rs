@@ -153,7 +153,7 @@ pub fn tiktok_browser_jar_exists(view: &ConfigView, dir: &Path) -> bool {
 pub fn credential_inputs(
     view: &ConfigView,
     dir: &Path,
-) -> BTreeMap<Platform, xpst_verify::identity::CredentialInput> {
+) -> BTreeMap<Platform, xpst_auth::probe::identity::CredentialInput> {
     let mut inputs = BTreeMap::new();
     for platform in Platform::ALL {
         let name = platform.as_str();
@@ -175,7 +175,7 @@ pub fn credential_inputs(
         };
         inputs.insert(
             platform,
-            xpst_verify::identity::CredentialInput {
+            xpst_auth::probe::identity::CredentialInput {
                 enabled: if platform == Platform::Local {
                     true
                 } else {
@@ -194,7 +194,7 @@ pub fn credential_inputs(
                     // and signs with it when no bearer token exists. Built for
                     // every platform (the struct is per-platform) but only X's
                     // planner reads it.
-                    let quartet = xpst_verify::platform::OAuth1Credential::new(
+                    let quartet = xpst_auth::probe::platform::OAuth1Credential::new(
                         view.text_or_empty(name, "api_key"),
                         view.text_or_empty(name, "api_secret"),
                         view.text_or_empty(name, "access_token"),
@@ -208,7 +208,7 @@ pub fn credential_inputs(
                 bluesky_service: text("service"),
                 account_type: view.text_or_empty("instagram", "account_type"),
                 account_type_source: view.text_or_empty("instagram", "account_type_source"),
-                graph_api_base: xpst_verify::identity::graph_api_base(),
+                graph_api_base: xpst_auth::probe::identity::graph_api_base(),
             },
         );
     }

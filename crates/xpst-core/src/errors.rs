@@ -9,7 +9,7 @@
 //! needs (design risk #2).
 //!
 //! It lives in `xpst-core` because that crate is the dependency-free base both
-//! `xpst-verify` and `xpst-publish` already sit above.
+//! `xpst-auth`'s live probes and `xpst-publish` already sit above.
 
 /// `truncate_error()`: bound a message at 600 characters on a word boundary.
 ///

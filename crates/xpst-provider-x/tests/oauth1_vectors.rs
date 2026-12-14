@@ -10,8 +10,7 @@
 //! is frozen; a diff now means the fixture was hand-edited or the signer changed.
 
 use serde_json::Value;
-use xpst_provider_x::oauth1::OAuth1Signer;
-use xpst_provider_x::transport::Method;
+use xpst_provider::oauth1::OAuth1Signer;
 use xpst_provider_x::Credentials;
 
 fn fixture() -> Value {
@@ -49,7 +48,7 @@ fn signatures_match_the_python_rfc5849_reference() {
         let timestamp = case["timestamp"].as_i64().unwrap();
         let url = case["url"].as_str().unwrap();
 
-        let header = signer.authorization_header(Method::Post, url, &body_params, nonce, timestamp);
+        let header = signer.authorization_header("POST", url, &body_params, nonce, timestamp);
         assert_eq!(
             header,
             case["expected_header"].as_str().unwrap(),
@@ -75,7 +74,7 @@ fn signatures_match_the_python_rfc5849_reference() {
         ];
         params.extend(body_params);
         assert_eq!(
-            signer.signature(Method::Post, url, &params),
+            signer.signature("POST", url, &params),
             case["expected_signature"].as_str().unwrap(),
             "signature mismatch for {name}"
         );
@@ -84,7 +83,7 @@ fn signatures_match_the_python_rfc5849_reference() {
 
 #[test]
 fn nonces_do_not_repeat_within_a_process() {
-    let first = xpst_provider_x::oauth1::fresh_nonce();
-    let second = xpst_provider_x::oauth1::fresh_nonce();
+    let first = xpst_provider::oauth1::fresh_nonce();
+    let second = xpst_provider::oauth1::fresh_nonce();
     assert_ne!(first, second);
 }

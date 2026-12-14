@@ -10,6 +10,7 @@
 //! how the duplicate-post defect this type exists to prevent happened twice.
 
 pub mod http;
+pub mod oauth1;
 pub mod response_shape;
 pub mod unconfirmed;
 
@@ -18,5 +19,6 @@ pub use http::{
     BlockingHttpAdapter, ClientConfig, HttpAdapter, HttpFailure, HttpFailureKind, HttpMethod,
     PreparedRequest, PreparedResponse, Proxy, Redirects, Retries, RetryAfter, Tls,
 };
+pub use oauth1::{Credentials, OAuth1Signer};
 pub use response_shape::{is_empty_body, shape_for, BodyShape, EndpointShape, ShapeViolation};
 pub use unconfirmed::{Candidate, CandidateKind, Operation, Platform, Reconciliation, Unconfirmed};

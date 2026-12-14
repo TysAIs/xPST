@@ -7,6 +7,12 @@ resolver = "2"
 # `crates/xpst-app` (a five-line stub that duplicated the shell) and
 # `crates/xpst-provider-meta` (a five-line Messenger stub) were removed in M0.4
 # with the rest of the non-cross-poster scope creep. Neither had a dependent.
+#
+# `crates/xpst-authflow` and `crates/xpst-verify` were removed in M0.6: the
+# acquisition flows and the ban-risk registry are `xpst-auth::flow`, the live
+# read-only probes are `xpst-auth::probe`, and the one OAuth 1.0a signer is
+# `xpst-provider::oauth1`. One auth crate, one signer, and no `libdbus-1`
+# system package on a headless build.
 members = [
     "crates/xpst-cli",
     "crates/xpst-core",
@@ -14,7 +20,6 @@ members = [
     "crates/xpst-surface",
     "crates/xpst-state",
     "crates/xpst-auth",
-    "crates/xpst-authflow",
     "crates/xpst-provider",
     "crates/xpst-provider-youtube",
     "crates/xpst-provider-x",
@@ -31,7 +36,6 @@ members = [
     "crates/xpst-pipeline",
     "crates/xpst-publish",
     "crates/xpst-jobs",
-    "crates/xpst-verify",
     "xtask",
 ]
 exclude = ["src-tauri"]

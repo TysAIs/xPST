@@ -23,7 +23,7 @@
 //! Storage is [`xpst_auth::credentials::CredentialStore`]'s job — the
 //! profile-path store, whose Fernet format the shipped Python engine writes and
 //! reads back — and this crate never touches it beyond handing the caller the
-//! key to look up. (`xpst-authflow`'s Argon2id file store writes the same
+//! key to look up. (The Argon2id file store `xpst-authflow` used to ship wrote the same
 //! directory in a different envelope and is not on the profile path; see
 //! `docs/technical/rust-provider-integration-design.md` §2.1.)
 //!

@@ -27,6 +27,18 @@ reqwest = { version = "0.13", default-features = false, features = [
     "http2",
     "blocking",
 ], optional = true }
+# The one OAuth 1.0a user-context signer in the workspace (RFC 5849 HMAC-SHA1).
+# It lives here, in the crate that owns the provider trait and the shared HTTP
+# adapter, because both the X publishing path and the read-only identity probe
+# need it and two copies drift. `base64`/`hmac`/`sha1` are MIT OR Apache-2.0 and
+# were already in the lockfile through `xpst-provider-x`.
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+
+[dev-dependencies]
+# The signer's vectors are JSON, captured from Python's own `hmac`/`hashlib`.
+serde_json = "1"
 
 [lints]
 workspace = true

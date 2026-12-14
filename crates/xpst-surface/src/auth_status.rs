@@ -38,10 +38,10 @@ use xpst_auth::badges::attach_badge_truth;
 use xpst_auth::canonical::{build_canonical_status, ProviderFacts};
 use xpst_auth::credential_health::build_credential_health;
 use xpst_auth::credentials::CredentialStore;
+use xpst_auth::probe::live::LiveProbe;
 use xpst_auth::probe::ProbeSource;
+use xpst_auth::probe::{HttpTransport, Transport};
 use xpst_auth::{Platform, TokenState};
-use xpst_verify::live_probe::LiveProbe;
-use xpst_verify::{HttpTransport, Transport};
 
 use crate::auth_facts::{provider_facts, refresh_records};
 use crate::config_view::ConfigView;
@@ -59,7 +59,7 @@ use crate::quota::Quotas;
 /// The opt-in is an environment variable rather than a flag because the card
 /// that wired this command forbids a new flag: `auth status` must answer to the
 /// same command name and the same flags as the Python CLI, and `cargo xtask
-/// parity` fails on any extra one. `xpst-verify`'s own binary uses `--live` for
+/// parity` fails on any extra one. The probe's own binary used `--live` for
 /// the same interlock; this is the same switch, spelled for a command that
 /// cannot grow a flag.
 pub const LIVE_PROBE_ENV: &str = "XPST_AUTH_STATUS_LIVE";
@@ -103,7 +103,7 @@ pub fn live_probe<'a>(
     LiveProbe {
         config_dir: dir,
         transport: Some(transport as &dyn Transport),
-        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
+        timeout: Duration::from_secs(xpst_auth::probe::LIVE_CHECK_TIMEOUT_SECONDS),
         now,
         ytdlp_path: crate::ytdlp::resolve_ytdlp_path(),
         inputs: crate::auth_facts::credential_inputs(view, dir),
@@ -124,7 +124,7 @@ pub fn offline_probe<'a>(view: &ConfigView, dir: &'a Path, now: f64) -> LiveProb
     LiveProbe {
         config_dir: dir,
         transport: None,
-        timeout: Duration::from_secs(xpst_verify::LIVE_CHECK_TIMEOUT_SECONDS),
+        timeout: Duration::from_secs(xpst_auth::probe::LIVE_CHECK_TIMEOUT_SECONDS),
         now,
         ytdlp_path: crate::ytdlp::resolve_ytdlp_path(),
         inputs: crate::auth_facts::credential_inputs(view, dir),

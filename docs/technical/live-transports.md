@@ -176,11 +176,11 @@ transport itself.
 
 - **No platform has been called.** This slice ends at "the mapping is correct".
   Reaching a real endpoint is the next change, and it needs: credentials from
-  `xpst-authflow`, a dry-run path in the pipeline, and an operator's explicit
+  `xpst-auth::flow`, a dry-run path in the pipeline, and an operator's explicit
   go-ahead.
 - **OAuth token acquisition is out of scope.** `token::TokenSource`,
-  `xpst-authflow` and the OAuth 1.0a signer supply credentials; the transports
-  take them already minted.
+  `xpst-auth::flow` and the OAuth 1.0a signer (`xpst-provider::oauth1`) supply
+  credentials; the transports take them already minted.
 - **Bluesky `Retry-After`** — see above. Status and error name are classified;
   the header is lost in `atrium`'s error type.
 - **The blocking transports cannot be used inside an async executor.**

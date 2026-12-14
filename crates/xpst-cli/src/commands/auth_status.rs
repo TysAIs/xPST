@@ -10,7 +10,7 @@
 //! table.
 //!
 //! **This is the first command in the Rust engine that opens a socket.** The
-//! probe is [`xpst_verify::LiveProbe`]: one identity request per platform, no
+//! probe is [`xpst_auth::probe::LiveProbe`]: one identity request per platform, no
 //! retries, no token refresh, and a credential shape the endpoint cannot use
 //! (a browser cookie session) classified `unsupported` rather than failed.
 //!
@@ -43,6 +43,7 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use serde_json::Value;
+use xpst_auth::probe::HttpTransport;
 use xpst_auth::refresh::{
     attempt_outcome, due_platforms, report_document, RefreshOutcome, DEFAULT_BASE_DELAY_SECONDS,
     DEFAULT_DEADLINE_SECONDS, DEFAULT_MAX_ATTEMPTS, DEFAULT_REFRESH_LEAD_SECONDS, REPORT_FILENAME,
@@ -50,7 +51,6 @@ use xpst_auth::refresh::{
 use xpst_auth::Platform;
 use xpst_surface::auth_status::{self, Surface};
 use xpst_surface::config_view::ConfigView;
-use xpst_verify::HttpTransport;
 
 use crate::commands::config_view;
 use crate::output::{write_python_json_value, write_text};

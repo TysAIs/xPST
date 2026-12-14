@@ -4,7 +4,7 @@
 //! (and `repair_local_setup` for `--fix`). The report is assembled from the
 //! canonical provider status ([`crate::provider_status`], the same
 //! function `xpst providers` renders), the ban-risk registry
-//! (`xpst_authflow::risk`), the local folder set and the helper-tool probes.
+//! (`xpst_auth::flow::risk`), the local folder set and the helper-tool probes.
 //!
 //! `readiness` is deliberately **offline and deterministic**: it never runs a
 //! live credential probe, so every live-derived fact is `null` ("not probed")
@@ -29,8 +29,8 @@
 use std::path::PathBuf;
 
 use xpst_auth::credentials::CredentialStore;
-use xpst_authflow::risk::{Acknowledgements, UNOFFICIAL_AUTH_PATHS};
-use xpst_authflow::AuthMode;
+use xpst_auth::flow::risk::{Acknowledgements, UNOFFICIAL_AUTH_PATHS};
+use xpst_auth::flow::AuthMode;
 use xpst_config::Value as YamlValue;
 
 use crate::config_view::{self, ConfigView};
@@ -564,7 +564,7 @@ fn ban_risk_checks(view: &ConfigView) -> Vec<Check> {
 }
 
 /// The stored acknowledgement, in the shipped writer's `sort_keys=True` order.
-fn acknowledgement_value(entry: &xpst_authflow::risk::Acknowledgement) -> YamlValue {
+fn acknowledgement_value(entry: &xpst_auth::flow::risk::Acknowledgement) -> YamlValue {
     object(vec![
         ("acknowledged_at", string(entry.acknowledged_at.clone())),
         ("auth_mode", string(entry.auth_mode.clone())),

@@ -20,7 +20,7 @@
 //! is synthetic.
 //!
 //! **This test is the guard against the second store.** Before tranche 1 the
-//! profile path was read through `xpst-authflow`'s Argon2id file store, which
+//! profile path was read through the Argon2id file store `xpst-authflow` shipped, which
 //! writes the same directory in a different envelope and cannot decrypt a
 //! Python-written entry at all. Pointing this test at that store fails with
 //! `could not access …/credentials/.fallback_secret: stream did not contain

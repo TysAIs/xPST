@@ -84,7 +84,7 @@ default keys are Python's own store keys:
 The entry format is interchangeable between the engines: a credential written by
 either one is readable by the other, and `crates/xpst-auth/tests/round_trip.rs`
 pins both directions against a fixture captured from the real Python store.
-(`xpst-authflow`'s Argon2id file store writes the same directory in a different
+(the Argon2id file store that `xpst-authflow` used to ship wrote the same directory in a different
 envelope; it is not on the profile path — see
 `docs/technical/rust-provider-integration-design.md` §2.1.)
 
