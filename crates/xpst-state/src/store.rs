@@ -29,6 +29,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fd_lock::RwLock;
@@ -437,6 +438,17 @@ fn write_atomic(path: &Path, state: &State) -> Result<(), StateError> {
 /// is removed if anything before the rename fails, so a disk-full write cannot
 /// leave litter behind.
 ///
+/// **Concurrent writers of the same target never fail each other.** The temp
+/// name is unique per *call* (pid + a process-wide counter + a nanosecond
+/// stamp), and the rename always names the file this call actually created. An
+/// earlier version retried `create_new` with a second name but then renamed the
+/// FIRST one over the target: when two writers in one process picked the same
+/// nanosecond, the loser's rename hit `ENOENT` because the winner had already
+/// moved that name away, and the caller reported "could not create its config
+/// file". The counter is what makes the collision impossible rather than
+/// unlikely — two calls in the same process cannot share a suffix even if the
+/// clock does not advance between them.
+///
 /// **The file is owner-only (0600) on Unix.** Every document this primitive
 /// writes — `state.json`, `schedule.json`, the publish-job ledger — carries
 /// account details, captions and media paths, and the shipped Python engine
@@ -459,42 +471,33 @@ pub fn write_atomic_bytes(path: &Path, payload: &[u8]) -> Result<(), StateError>
         |name| name.to_string_lossy().to_string(),
     );
 
-    let tmp_path = dir.join(format!(
-        "{file_name}.tmp.{}.{}",
-        std::process::id(),
-        unique_suffix()
-    ));
+    // The name this call created, and therefore the only name it may rename.
+    // `None` until the create succeeds, so the cleanup below can never remove a
+    // peer's temp file.
+    let mut created: Option<PathBuf> = None;
     let result = (|| -> std::io::Result<()> {
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         // A temp name that already exists is a leftover from a crashed writer
-        // (or a peer that picked the same nanosecond). Retrying with a fresh
-        // suffix is what keeps two concurrent writers from failing each other
-        // with `AlreadyExists` — the lock serialises the common case, but the
-        // config materialisation path takes no lock at all.
-        let mut file = match options.open(&tmp_path) {
-            Ok(file) => file,
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                let retry = dir.join(format!(
-                    "{file_name}.tmp.{}.{}",
-                    std::process::id(),
-                    unique_suffix()
-                ));
-                let mut retry_options = OpenOptions::new();
-                retry_options.create_new(true).write(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    retry_options.mode(0o600);
-                }
-                retry_options.open(&retry)?
+        // (or a peer that picked the same suffix). Retrying with a fresh suffix
+        // is what keeps two concurrent writers from failing each other with
+        // `AlreadyExists` — the lock serialises the common case, but the config
+        // materialisation path takes no lock at all.
+        let (tmp_path, mut file) = loop {
+            let candidate = temp_path(dir, &file_name);
+            let mut options = OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
             }
-            Err(err) => return Err(err),
+            match options.open(&candidate) {
+                Ok(file) => {
+                    created = Some(candidate.clone());
+                    break (candidate, file);
+                }
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
         };
         file.write_all(payload)?;
         // Durability of the bytes must precede the rename, or a power loss can
@@ -507,7 +510,9 @@ pub fn write_atomic_bytes(path: &Path, payload: &[u8]) -> Result<(), StateError>
     })();
 
     if let Err(err) = result {
-        let _ = fs::remove_file(&tmp_path);
+        if let Some(tmp_path) = created {
+            let _ = fs::remove_file(tmp_path);
+        }
         return Err(StateError::Io {
             path: display,
             message: err.to_string(),
@@ -526,6 +531,29 @@ fn unique_suffix() -> u128 {
         .unwrap_or(0)
 }
 
+/// The temp name for one write attempt: `<file>.tmp.<pid>.<sequence>.<nanos>`.
+///
+/// The sequence is a process-wide counter, so two calls in the same process get
+/// different names even when the clock does not advance between them — the
+/// nanosecond stamp alone is not enough, because two threads can read the same
+/// value and a coarse clock can hand two calls the same tick. The pid keeps
+/// separate processes apart.
+fn temp_path(dir: &Path, file_name: &str) -> PathBuf {
+    dir.join(format!(
+        "{file_name}.tmp.{}.{}.{}",
+        std::process::id(),
+        next_temp_sequence(),
+        unique_suffix()
+    ))
+}
+
+/// A process-wide monotonic counter, so two calls in the same process get
+/// different temp names even when the clock does not advance between them.
+fn next_temp_sequence() -> u64 {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Best-effort directory fsync so the rename itself is durable. Failure is not
 /// an error: some filesystems refuse to fsync a directory, and the rename has
 /// already happened.
@@ -537,6 +565,9 @@ fn sync_dir(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+
     use super::*;
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -632,6 +663,48 @@ mod tests {
         assert!(
             leftovers.is_empty(),
             "temp files left behind: {leftovers:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The temp name is unique per CALL, not per clock tick.
+    ///
+    /// This is the property the nanosecond stamp alone could not give: two threads
+    /// can read the same value, and a coarse clock can hand two calls the same
+    /// tick. The counter makes a same-process collision impossible, so the
+    /// `AlreadyExists` retry is a leftover-from-a-crash path rather than the thing
+    /// that keeps concurrent writers apart.
+    ///
+    /// Proven by generating names from many threads at once and asserting the set
+    /// has no duplicates — the pre-fix name (pid + nanos, no counter) collides
+    /// under exactly this load, which is what the M0.2 worker observed.
+    #[test]
+    fn temp_names_are_unique_per_call_not_per_clock_tick() {
+        let dir = temp_dir("temp-names");
+        let barrier = Arc::new(Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let barrier = Arc::clone(&barrier);
+            let dir = dir.clone();
+            handles.push(thread::spawn(move || {
+                barrier.wait();
+                (0..500)
+                    .map(|_| temp_path(&dir, STATE_FILE_NAME))
+                    .collect::<Vec<_>>()
+            }));
+        }
+        let mut names = Vec::new();
+        for handle in handles {
+            names.extend(handle.join().expect("name generator thread panicked"));
+        }
+        assert_eq!(names.len(), 8 * 500);
+        let unique: std::collections::BTreeSet<_> = names.iter().collect();
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "two calls picked the same temp name: {} names, {} unique",
+            names.len(),
+            unique.len()
         );
         let _ = fs::remove_dir_all(&dir);
     }
