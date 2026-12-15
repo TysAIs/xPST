@@ -11,8 +11,7 @@ use xpst_provider_youtube::capability::{
     UPLOADS_PER_DAY_PER_PROJECT,
 };
 use xpst_provider_youtube::mode::{
-    mode_from_config, resolve_mode, Refusal, CODE_AMBIGUOUS, CODE_CONFIG_INVALID, CODE_ENVELOPE,
-    CODE_UNMEASURABLE,
+    mode_from_config, resolve_mode, Refusal, CODE_CONFIG_INVALID, CODE_ENVELOPE, CODE_UNMEASURABLE,
 };
 
 fn measured(duration: f64, width: u32, height: u32) -> MediaMeasurements {
@@ -34,7 +33,10 @@ fn capability_carries_the_documented_limits() {
 
     assert_eq!(capability.max_bytes, 256 * 1024 * 1024 * 1024, "256 GB");
     assert_eq!(capability.max_duration_seconds, 12 * 60 * 60, "12 h");
-    assert_eq!(capability.shorts_max_duration_seconds, 60, "Shorts ≤ 60 s");
+    assert_eq!(
+        capability.shorts_max_duration_seconds, 180,
+        "Shorts ≤ 180 s (YouTube raised the ceiling from 60 s; M-04)"
+    );
     assert_eq!(capability.shorts_max_aspect_ratio, 1.0, "square-or-taller");
     assert_eq!(capability.uploads_per_day_per_project, 100);
     assert_eq!(UPLOADS_PER_DAY_PER_PROJECT, 100);
@@ -70,7 +72,7 @@ fn capability_cannot_disagree_with_the_planner_registry() {
     );
     assert_eq!(capability.modes, row.modes);
     assert_eq!(capability.containers, row.containers);
-    assert_eq!(capability.duration_ceiling(VideoMode::Shorts), 60);
+    assert_eq!(capability.duration_ceiling(VideoMode::Shorts), 180);
     assert_eq!(capability.duration_ceiling(VideoMode::Long), 43_200);
 }
 
@@ -123,37 +125,71 @@ fn an_unmeasurable_video_is_refused_with_the_question() {
         .starts_with("YOUTUBE_MODE_UNMEASURABLE: "));
     assert!(refusal.message().contains("--shorts or --long"));
     assert!(refusal.message().contains("youtube.video_mode"));
-    assert!(refusal.message().contains("60 s"));
+    assert!(
+        refusal.message().contains("180 s"),
+        "the question names the current Shorts ceiling: {}",
+        refusal.message()
+    );
     assert!(refusal.message().contains("clip.mp4"));
     assert!(!refusal.retryable());
 }
 
+/// `M-04`: with the Shorts ceiling and the long-form floor both at 180 s, the
+/// ambiguous band is EMPTY for a measured duration.
+///
+/// The classifier's rule is "≤ ceiling and not known-landscape → Shorts; ≥ floor
+/// or known-landscape → Long". While the ceiling was 60 s and the floor 180 s,
+/// a 61-179 s video with an unmeasured aspect fell between them and was refused
+/// with the question. Now every positive finite duration is decided, so
+/// `CODE_AMBIGUOUS` is unreachable — retained in the code for the day the two
+/// constants diverge again, and pinned here as unreachable so a future threshold
+/// change has to come with a test.
 #[test]
-fn an_ambiguous_video_is_refused_with_both_thresholds_and_the_measurement() {
-    // 90 s is over the Shorts ceiling but under the long-form floor; portrait
-    // alone does not settle it, so xPST must ask.
-    let refusal = resolve_mode(None, "clip.mp4", &measured(90.0, 1080, 1920))
-        .expect_err("ambiguous is refused");
+fn the_ambiguous_band_is_empty_while_the_thresholds_meet() {
+    use xpst_core::envelope::{
+        classify_video_mode, LONG_FORM_CLASSIFICATION_MIN_SECONDS,
+        SHORTS_CLASSIFICATION_MAX_SECONDS,
+    };
+    assert_eq!(
+        SHORTS_CLASSIFICATION_MAX_SECONDS, LONG_FORM_CLASSIFICATION_MIN_SECONDS,
+        "this test pins the consequence of the two thresholds meeting"
+    );
 
-    assert_eq!(refusal.code(), CODE_AMBIGUOUS);
-    assert!(
-        refusal.message().contains("90 s (1 min 30 s)"),
-        "{}",
-        refusal.message()
+    // Every duration is decided, with or without a measured aspect.
+    for duration in [1.0, 60.0, 90.0, 179.9, 180.0, 181.0, 600.0] {
+        for (width, height) in [
+            (None, None),
+            (Some(1080), Some(1920)),
+            (Some(1920), Some(1080)),
+        ] {
+            assert!(
+                classify_video_mode(Some(duration), width, height).is_some(),
+                "{duration}s at {width:?}x{height:?} must be decided, not ambiguous"
+            );
+        }
+    }
+
+    // 90 s with no measured aspect is a Short: it is under the ceiling and
+    // nothing says it is landscape.
+    assert_eq!(
+        resolve_mode(
+            None,
+            "clip.mp4",
+            &MediaMeasurements {
+                duration_s: Some(90.0),
+                size_bytes: Some(2 * 1024 * 1024),
+                width: None,
+                height: None,
+            },
+        ),
+        Ok(VideoMode::Shorts)
     );
-    assert!(refusal.message().contains("1080x1920"));
-    assert!(
-        refusal.message().contains("≤ 60 s"),
-        "{}",
-        refusal.message()
+
+    // 90 s LANDSCAPE is long-form, because the aspect settles it.
+    assert_eq!(
+        resolve_mode(None, "clip.mp4", &measured(90.0, 1920, 1080)),
+        Ok(VideoMode::Long)
     );
-    assert!(
-        refusal.message().contains("≥ 180 s"),
-        "{}",
-        refusal.message()
-    );
-    assert!(refusal.message().contains("xPST will not guess"));
-    assert_eq!(refusal.mode(), None);
 }
 
 #[test]
@@ -166,7 +202,8 @@ fn classification_that_is_clear_is_accepted() {
         resolve_mode(None, "b.mp4", &measured(300.0, 1920, 1080)),
         Ok(VideoMode::Long)
     );
-    // A landscape video under 60 s is long-form: it is not square-or-taller.
+    // A landscape video under the Shorts ceiling is long-form: it is not
+    // square-or-taller.
     assert_eq!(
         resolve_mode(None, "c.mp4", &measured(30.0, 1920, 1080)),
         Ok(VideoMode::Long)
@@ -191,9 +228,9 @@ fn over_the_shorts_ceiling_names_the_measurement_and_the_limit() {
     let refusal = resolve_mode(
         Some(VideoMode::Shorts),
         "clip.mp4",
-        &measured(90.0, 1080, 1920),
+        &measured(181.0, 1080, 1920),
     )
-    .expect_err("90 s is over the Shorts ceiling");
+    .expect_err("181 s is over the Shorts ceiling");
 
     assert_eq!(refusal.code(), CODE_ENVELOPE);
     assert_eq!(refusal.envelope_code(), Some("video_envelope.duration"));
@@ -201,16 +238,16 @@ fn over_the_shorts_ceiling_names_the_measurement_and_the_limit() {
     assert!(
         refusal
             .message()
-            .contains("Short-form is 90 s (1 min 30 s)"),
+            .contains("Short-form is 181 s (3 min 1 s)"),
         "{}",
         refusal.message()
     );
     assert!(
-        refusal.message().contains("60 s (1 min)"),
+        refusal.message().contains("180 s (3 min)"),
         "{}",
         refusal.message()
     );
-    assert_eq!(refusal.measurements().duration_s, Some(90.0));
+    assert_eq!(refusal.measurements().duration_s, Some(181.0));
 }
 
 #[test]

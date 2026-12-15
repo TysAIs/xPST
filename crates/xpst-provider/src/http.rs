@@ -225,7 +225,13 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 
 /// Header names whose values are credentials. Their values are replaced, not
 /// truncated: half a bearer token is still half a bearer token.
-const SENSITIVE_HEADERS: [&str; 7] = [
+///
+/// `location` is here because a redirect target is frequently a capability, not
+/// a location: Google's resumable-upload `Location` embeds an `upload_id` that
+/// lets whoever holds it write into that session, and X's media `INIT` answers
+/// with a `Location` carrying the media id. A `Debug` that printed it would leak
+/// the same capability the query redactor already protects (`H-07`).
+const SENSITIVE_HEADERS: [&str; 8] = [
     "authorization",
     "proxy-authorization",
     "cookie",
@@ -233,6 +239,7 @@ const SENSITIVE_HEADERS: [&str; 7] = [
     "x-api-key",
     "x-auth-token",
     "x-amz-security-token",
+    "location",
 ];
 
 /// Query parameter names that carry credentials or signatures.
@@ -278,14 +285,23 @@ fn is_sensitive_param(name: &str) -> bool {
 /// A header list rendered for a human, with credential values removed.
 struct RedactedHeaders<'a>(&'a [(String, String)]);
 
+/// How much of a long, non-sensitive header value a `Debug` keeps.
+const HEADER_PREVIEW_BYTES: usize = 120;
+
 impl fmt::Debug for RedactedHeaders<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut list = formatter.debug_list();
         for (name, value) in self.0 {
             if is_sensitive_header(name) {
                 list.entry(&format_args!("{name}: <redacted>"));
-            } else if value.len() > 120 {
-                list.entry(&format_args!("{name}: {}…", &value[..120]));
+            } else if value.len() > HEADER_PREVIEW_BYTES {
+                // `M-01`: `&value[..120]` panics when byte 120 lands inside a
+                // multi-byte character, which a lossily-decoded header value
+                // routinely does. Truncate on a char boundary instead.
+                list.entry(&format_args!(
+                    "{name}: {}…",
+                    truncate_on_char_boundary(value, HEADER_PREVIEW_BYTES)
+                ));
             } else {
                 list.entry(&format_args!("{name}: {value}"));
             }
@@ -294,10 +310,35 @@ impl fmt::Debug for RedactedHeaders<'_> {
     }
 }
 
-/// Remove credentials from a URL: userinfo and sensitive query parameters.
+/// The longest prefix of `value` that is at most `max_bytes` long and ends on a
+/// character boundary.
+///
+/// `str::floor_char_boundary` is still unstable, so this walks back from the
+/// limit to the first boundary. At most three bytes of walking, because UTF-8
+/// sequences are at most four bytes long.
+#[must_use]
+pub fn truncate_on_char_boundary(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+/// Remove credentials from a URL: userinfo, sensitive query parameters, and a
+/// fragment that carries a credential.
 ///
 /// Everything else is preserved, because the URL is the most useful fact an
 /// error can carry and a blanket `<url removed>` makes a 404 undebuggable.
+///
+/// The fragment is redacted rather than dropped: `#access_token=…` is a real
+/// shape (OAuth 2.0 implicit flow, and several platforms' error redirects), and
+/// the previous implementation appended it verbatim (`H-07`). A fragment with
+/// no credential in it survives unchanged, because `#section-2` is a useful
+/// fact.
 #[must_use]
 pub fn redact_url(url: &str) -> String {
     let (without_fragment, fragment) = match url.split_once('#') {
@@ -316,9 +357,21 @@ pub fn redact_url(url: &str) -> String {
     }
     if let Some(fragment) = fragment {
         redacted.push('#');
-        redacted.push_str(fragment);
+        redacted.push_str(&redact_fragment(fragment));
     }
     redacted
+}
+
+/// Redact a fragment that is itself a query string (`#access_token=…`).
+///
+/// A fragment is not always a query: `#section-2` has no `=` and is left alone.
+/// When it does look like one, every sensitive parameter in it is redacted by
+/// the same rule the query uses.
+fn redact_fragment(fragment: &str) -> String {
+    if !fragment.contains('=') {
+        return fragment.to_owned();
+    }
+    redact_query(fragment)
 }
 
 fn redact_userinfo(head: &str) -> String {
@@ -351,17 +404,34 @@ fn redact_query(query: &str) -> String {
         .join("&")
 }
 
-/// Redact every URL inside a free-text message.
+/// Redact every URL inside a free-text message, and every raw bearer token.
 ///
 /// `reqwest` renders the request URL inside its `Display`, so any detail built
 /// from a client error has to go through this — otherwise a Graph API failure
 /// message quietly contains the user's access token.
+///
+/// Two shapes the previous version missed (`H-07`):
+///
+/// * an **uppercase** scheme (`HTTPS://…`). URL schemes are case-insensitive,
+///   and a platform that echoes one back in an error body is not unusual.
+/// * a **raw `Bearer <token>`** with no URL around it, which is how an
+///   `Authorization` header value appears when a caller formats one into a
+///   message.
 #[must_use]
 pub fn redact_text(text: &str) -> String {
+    let with_urls = redact_urls_in_text(text);
+    redact_bearer_tokens(&with_urls)
+}
+
+/// Rewrite every `http(s)://` URL inside `text` through [`redact_url`].
+fn redact_urls_in_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     loop {
-        let start = match (rest.find("http://"), rest.find("https://")) {
+        let start = match (
+            find_ascii_case_insensitive(rest, "http://"),
+            find_ascii_case_insensitive(rest, "https://"),
+        ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (Some(a), None) | (None, Some(a)) => Some(a),
             (None, None) => None,
@@ -376,6 +446,50 @@ pub fn redact_text(text: &str) -> String {
             .find(|character: char| !is_url_character(character))
             .unwrap_or(after.len());
         out.push_str(&redact_url(&after[..end]));
+        rest = &after[end..];
+    }
+}
+
+/// The byte offset of the first case-insensitive occurrence of `needle`.
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let haystack = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    (0..=haystack.len() - needle.len())
+        .find(|&start| haystack[start..start + needle.len()].eq_ignore_ascii_case(needle))
+}
+
+/// Replace the credential in every `Bearer <token>` occurrence.
+///
+/// The scheme word is matched case-insensitively (RFC 6750 makes it
+/// case-insensitive) and the token runs to the next whitespace, quote or
+/// comma — the characters that end a header value in prose.
+fn redact_bearer_tokens(text: &str) -> String {
+    const SCHEME: &str = "bearer ";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let Some(start) = find_ascii_case_insensitive(rest, SCHEME) else {
+            out.push_str(rest);
+            return out;
+        };
+        let token_start = start + SCHEME.len();
+        out.push_str(&rest[..token_start]);
+        let after = &rest[token_start..];
+        let end = after
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, '"' | '\'' | ',' | ')' | ']')
+            })
+            .unwrap_or(after.len());
+        if end == 0 {
+            // `Bearer` with nothing after it: leave it alone rather than
+            // inventing a redaction.
+            out.push_str(after);
+            return out;
+        }
+        out.push_str(REDACTED);
         rest = &after[end..];
     }
 }
@@ -677,23 +791,49 @@ pub enum RetryAfter {
 }
 
 impl RetryAfter {
+    /// The longest wait this type will report: seven days.
+    ///
+    /// A platform that answers `Retry-After: 999999999` (or `u64::MAX`) is
+    /// either broken or hostile, and honouring it parks the account for
+    /// decades. Worse, the value is converted to `i64` milliseconds downstream,
+    /// where an out-of-range value silently became `None` — a rate limit
+    /// reported as "no retry-after at all" (`M-01`). Clamping keeps the fact
+    /// ("this account is throttled") and bounds the consequence.
+    pub const MAX_DELAY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
     /// Parse a header value. `None` when it is neither form.
+    ///
+    /// A leading `+` is rejected: `u64::from_str` accepts `"+60"`, but RFC 9110
+    /// defines delta-seconds as `1*DIGIT`, and a platform that sends `+60` is
+    /// sending something else. Accepting it silently would make this parser
+    /// disagree with every other one.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let trimmed = value.trim();
-        if let Ok(seconds) = trimmed.parse::<u64>() {
-            return Some(Self::Seconds(seconds));
+        if !trimmed.is_empty() && trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+            let seconds = trimmed.parse::<u64>().ok()?;
+            return Some(Self::Seconds(seconds.min(Self::MAX_DELAY.as_secs())));
         }
         httpdate::parse_http_date(trimmed).ok().map(Self::At)
     }
 
-    /// How long to wait, relative to `now`.
+    /// How long to wait, relative to `now`, clamped to [`Self::MAX_DELAY`].
     #[must_use]
     pub fn delay(self, now: SystemTime) -> Duration {
-        match self {
+        let raw = match self {
             Self::Seconds(seconds) => Duration::from_secs(seconds),
             Self::At(at) => at.duration_since(now).unwrap_or(Duration::ZERO),
-        }
+        };
+        raw.min(Self::MAX_DELAY)
+    }
+
+    /// The wait in milliseconds, for a caller that stores an `i64`.
+    ///
+    /// Always representable: [`Self::MAX_DELAY`] is seven days, which is
+    /// 604,800,000 ms.
+    #[must_use]
+    pub fn delay_ms(self, now: SystemTime) -> i64 {
+        i64::try_from(self.delay(now).as_millis()).unwrap_or(i64::MAX)
     }
 
     /// The wait rendered back, for a message a user reads.
@@ -708,9 +848,19 @@ impl RetryAfter {
 /// Parsing is offered here, at the seam that hands the response back, but the
 /// decision to wait is never made here: the transport returns the response
 /// unchanged and whoever owns the retry loop honours or refuses the delay.
+///
+/// **Every** `Retry-After` header is scanned, not just the first (`M-01`). A
+/// response can carry several — an intermediary's and the origin's — and the
+/// first one is not necessarily the readable one. The longest readable value
+/// wins, because under-waiting is what earns a second strike.
 #[must_use]
 pub fn retry_after(headers: &[(String, String)]) -> Option<RetryAfter> {
-    header_value(headers, "Retry-After").and_then(RetryAfter::parse)
+    let now = SystemTime::now();
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("Retry-After"))
+        .filter_map(|(_, value)| RetryAfter::parse(value))
+        .max_by_key(|parsed| parsed.delay(now))
 }
 
 // ---------------------------------------------------------------------------
@@ -791,6 +941,25 @@ const HEX: [u8; 16] = *b"0123456789ABCDEF";
 // The live adapters
 // ---------------------------------------------------------------------------
 
+/// The most response bytes any adapter will buffer.
+///
+/// `M-01`: `answer.bytes().await` was unbounded, so a hostile or broken endpoint
+/// answering with a multi-gigabyte body was an OOM. 16 MiB is far above the
+/// largest legitimate body on these paths — a YouTube `videos.insert` resource
+/// is a few kilobytes, an X `media/STATUS` reply is smaller, and the largest
+/// thing any of them returns is an error document — while being small enough to
+/// fail fast.
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The per-read socket timeout.
+///
+/// `M-01`: the client had a total request deadline but no per-read deadline, so
+/// a socket that dribbled one byte a minute held the pipeline for the full 300 s
+/// and then reported a timeout with no progress information. 30 s is long enough
+/// for a slow domestic uplink to deliver a chunk and short enough that a stalled
+/// connection is declared stalled.
+pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The two adapters that actually open a socket, behind `live-http`.
 #[cfg(feature = "live-http")]
 mod live {
@@ -798,7 +967,7 @@ mod live {
 
     use super::{
         ClientConfig, HttpAdapter, HttpFailure, HttpFailureKind, HttpMethod, PreparedRequest,
-        PreparedResponse, Proxy, Redirects, Retries, Tls,
+        PreparedResponse, Proxy, Redirects, Retries, Tls, DEFAULT_READ_TIMEOUT, MAX_RESPONSE_BYTES,
     };
 
     /// Build a client from `config`.
@@ -820,6 +989,10 @@ mod live {
             .user_agent(config.user_agent.clone())
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
+            // `M-01`: a per-read deadline, so a socket that stalls mid-body is
+            // declared stalled instead of holding the pipeline to the total
+            // request deadline.
+            .read_timeout(DEFAULT_READ_TIMEOUT)
             .redirect(redirects)
             // `reqwest` 0.13 retries protocol NACKs on its own by default. That
             // is a second request nobody asked for, and for `media_publish` it
@@ -871,6 +1044,43 @@ mod live {
         }
     }
 
+    /// Read a response body, refusing one larger than [`MAX_RESPONSE_BYTES`].
+    ///
+    /// `Content-Length` is checked first so an honest oversized body is refused
+    /// before a byte is buffered; the streamed read then enforces the same cap
+    /// for a chunked response that declares no length.
+    async fn bounded_body(answer: reqwest::Response) -> Result<Vec<u8>, HttpFailure> {
+        if let Some(declared) = answer.content_length() {
+            if declared > MAX_RESPONSE_BYTES as u64 {
+                return Err(HttpFailure::new(
+                    HttpFailureKind::Protocol,
+                    format!(
+                        "the response declared {declared} bytes, over the {MAX_RESPONSE_BYTES}-byte \
+                         ceiling this client will buffer"
+                    ),
+                ));
+            }
+        }
+        let mut answer = answer;
+        let mut body: Vec<u8> = Vec::new();
+        loop {
+            let chunk = answer.chunk().await.map_err(classify)?;
+            let Some(chunk) = chunk else {
+                return Ok(body);
+            };
+            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                return Err(HttpFailure::new(
+                    HttpFailureKind::Protocol,
+                    format!(
+                        "the response body exceeded the {MAX_RESPONSE_BYTES}-byte ceiling this \
+                         client will buffer"
+                    ),
+                ));
+            }
+            body.extend_from_slice(&chunk);
+        }
+    }
+
     /// Classify a client error.
     ///
     /// `reqwest` has no `is_tls()`, so a certificate failure is recognised by
@@ -878,7 +1088,13 @@ mod live {
     /// negative degrades to [`HttpFailureKind::Connect`], which the pipeline's
     /// retry budget caps; the alternative — reporting a permanently broken
     /// trust store as retryable forever — is worse.
+    ///
+    /// `M-01`: the URL is stripped **before** the classification walks the
+    /// source chain. `mentions_tls` matches the substring `tls`, and a URL like
+    /// `https://api.example/tls/status` made every connect error to it look like
+    /// a permanent certificate failure.
     fn classify(error: reqwest::Error) -> HttpFailure {
+        let error = error.without_url();
         let kind = if error.is_timeout() {
             HttpFailureKind::Timeout
         } else if error.is_redirect() {
@@ -892,10 +1108,10 @@ mod live {
         } else {
             HttpFailureKind::Other
         };
-        // The URL is dropped from the client error before it is rendered, and
-        // the caller's own URL is redacted by `HttpFailure::new`. Belt and
-        // braces, because this is the one string that reaches a user.
-        HttpFailure::new(kind, error.without_url().to_string())
+        // The URL is already gone from the client error; the caller's own URL is
+        // redacted by `HttpFailure::new`. Belt and braces, because this is the
+        // one string that reaches a user.
+        HttpFailure::new(kind, error.to_string())
     }
 
     fn mentions_tls(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -980,8 +1196,8 @@ mod live {
                 let answer = builder.body(body).send().await.map_err(classify)?;
                 let status = answer.status().as_u16();
                 let headers = answer.headers().clone();
-                let bytes = answer.bytes().await.map_err(classify)?;
-                Ok(response(status, &headers, bytes.to_vec()))
+                let bytes = bounded_body(answer).await?;
+                Ok(response(status, &headers, bytes))
             }
         }
     }
@@ -1008,6 +1224,11 @@ mod live {
                 .user_agent(config.user_agent.clone())
                 .connect_timeout(config.connect_timeout)
                 .timeout(config.request_timeout)
+                // `M-01`: the blocking builder has no `read_timeout`, so the
+                // per-read deadline is expressed at the socket instead. A
+                // connection that stops acknowledging for 30 s is declared
+                // stalled rather than held to the total request deadline.
+                .tcp_user_timeout(DEFAULT_READ_TIMEOUT)
                 .redirect(redirects)
                 .retry(match config.retries {
                     Retries::Never => reqwest::retry::never(),
@@ -1054,9 +1275,55 @@ mod live {
             let answer = builder.body(body).send().map_err(classify)?;
             let status = answer.status().as_u16();
             let headers = answer.headers().clone();
-            let bytes = answer.bytes().map_err(classify)?;
-            Ok(response(status, &headers, bytes.to_vec()))
+            // `M-01`: bounded, exactly as the async adapter is. The blocking
+            // client has no `chunk()`, so the cap is enforced by reading at most
+            // one byte past the ceiling and refusing if it arrives.
+            let bytes = bounded_blocking_body(answer)?;
+            Ok(response(status, &headers, bytes))
         }
+    }
+
+    /// Read a blocking response body, refusing one larger than
+    /// [`MAX_RESPONSE_BYTES`].
+    fn bounded_blocking_body(
+        mut answer: reqwest::blocking::Response,
+    ) -> Result<Vec<u8>, HttpFailure> {
+        if let Some(declared) = answer.content_length() {
+            if declared > MAX_RESPONSE_BYTES as u64 {
+                return Err(HttpFailure::new(
+                    HttpFailureKind::Protocol,
+                    format!(
+                        "the response declared {declared} bytes, over the {MAX_RESPONSE_BYTES}-byte \
+                         ceiling this client will buffer"
+                    ),
+                ));
+            }
+        }
+        let mut body: Vec<u8> = Vec::with_capacity(
+            answer
+                .content_length()
+                .and_then(|length| usize::try_from(length).ok())
+                .unwrap_or(0)
+                .min(MAX_RESPONSE_BYTES),
+        );
+        // One byte past the ceiling is enough to know the body is too large.
+        let read = std::io::Read::take(&mut answer, MAX_RESPONSE_BYTES as u64 + 1);
+        std::io::Read::read_to_end(&mut { read }, &mut body).map_err(|error| {
+            HttpFailure::new(
+                HttpFailureKind::Protocol,
+                format!("could not read the response body: {error}"),
+            )
+        })?;
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err(HttpFailure::new(
+                HttpFailureKind::Protocol,
+                format!(
+                    "the response body exceeded the {MAX_RESPONSE_BYTES}-byte ceiling this client \
+                     will buffer"
+                ),
+            ));
+        }
+        Ok(body)
     }
 }
 
@@ -1287,11 +1554,196 @@ mod tests {
         assert_eq!(RetryAfter::parse("soon"), None);
     }
 
+    /// `M-01`: `u64::from_str` accepts `"+60"`, but RFC 9110 delta-seconds is
+    /// `1*DIGIT`. Accepting it made this parser disagree with every other one.
+    #[test]
+    fn retry_after_rejects_a_leading_plus() {
+        assert_eq!(RetryAfter::parse("+60"), None);
+        assert_eq!(RetryAfter::parse("+0"), None);
+        assert_eq!(RetryAfter::parse("-60"), None);
+        assert_eq!(RetryAfter::parse("60.5"), None);
+        assert_eq!(RetryAfter::parse(""), None);
+        // A plain value still parses.
+        assert_eq!(RetryAfter::parse("60"), Some(RetryAfter::Seconds(60)));
+    }
+
+    /// `M-01`: an absurd value is clamped, not honoured and not dropped.
+    ///
+    /// The old parser returned `u64::MAX`, which the Bluesky adapter's
+    /// `i64::try_from` turned into `None` — a rate limit reported as "no
+    /// retry-after at all".
+    #[test]
+    fn retry_after_is_clamped_to_seven_days() {
+        let seven_days = 7 * 24 * 60 * 60;
+        assert_eq!(
+            RetryAfter::parse("999999999"),
+            Some(RetryAfter::Seconds(seven_days))
+        );
+        assert_eq!(
+            RetryAfter::parse(&u64::MAX.to_string()),
+            Some(RetryAfter::Seconds(seven_days))
+        );
+        // A value under the ceiling is untouched.
+        assert_eq!(RetryAfter::parse("3600"), Some(RetryAfter::Seconds(3600)));
+
+        let now = SystemTime::UNIX_EPOCH;
+        assert_eq!(
+            RetryAfter::Seconds(u64::MAX).delay(now),
+            RetryAfter::MAX_DELAY
+        );
+        // The millisecond conversion is always representable, which is the
+        // property the downstream `i64` needs.
+        assert_eq!(RetryAfter::Seconds(u64::MAX).delay_ms(now), 604_800_000_i64);
+    }
+
+    /// `M-01`: every `Retry-After` header is scanned, and the longest wins.
+    #[test]
+    fn every_retry_after_header_is_scanned() {
+        let headers = vec![
+            ("Retry-After".to_owned(), "not-a-number".to_owned()),
+            ("retry-after".to_owned(), "30".to_owned()),
+            ("RETRY-AFTER".to_owned(), "90".to_owned()),
+        ];
+        assert_eq!(retry_after(&headers), Some(RetryAfter::Seconds(90)));
+
+        // The first header being unreadable must not hide the second.
+        let headers = vec![
+            ("Retry-After".to_owned(), "soon".to_owned()),
+            ("Retry-After".to_owned(), "45".to_owned()),
+        ];
+        assert_eq!(retry_after(&headers), Some(RetryAfter::Seconds(45)));
+
+        // No readable header at all is `None`, not a zero wait.
+        let headers = vec![("Retry-After".to_owned(), "soon".to_owned())];
+        assert_eq!(retry_after(&headers), None);
+    }
+
     #[test]
     fn retry_after_is_read_case_insensitively_from_a_header_list() {
         let headers = vec![("retry-after".to_owned(), "42".to_owned())];
         assert_eq!(retry_after(&headers), Some(RetryAfter::Seconds(42)));
         assert_eq!(retry_after(&[]), None);
+    }
+
+    /// `M-01`: a multi-byte header value longer than the preview window must not
+    /// panic. `&value[..120]` did, whenever byte 120 landed inside a character.
+    #[test]
+    fn a_multibyte_header_value_over_the_preview_window_does_not_panic() {
+        // 200 `é` characters: 400 bytes, so byte 120 is inside the 61st
+        // character (each is two bytes, so boundaries are at even offsets).
+        let value = "é".repeat(200);
+        assert_eq!(value.len(), 400);
+        let original_len = value.len();
+        let response = PreparedResponse::new(200).with_header("x-long", value);
+        let rendered = format!("{response:?}");
+        assert!(rendered.contains("x-long"), "{rendered}");
+        assert!(rendered.contains('…'), "{rendered}");
+        // The preview is at most 120 bytes and is valid UTF-8 by construction.
+        assert!(
+            rendered.len() < original_len + 200,
+            "the preview must be truncated: {} bytes",
+            rendered.len()
+        );
+
+        // A three-byte character straddling the boundary is the harder case.
+        let value = "€".repeat(100);
+        assert_eq!(value.len(), 300);
+        let response = PreparedResponse::new(200).with_header("x-euro", value);
+        let rendered = format!("{response:?}");
+        assert!(rendered.contains("x-euro"), "{rendered}");
+
+        // And a four-byte character.
+        let value = "🎉".repeat(80);
+        let response = PreparedResponse::new(200).with_header("x-emoji", value);
+        let rendered = format!("{response:?}");
+        assert!(rendered.contains("x-emoji"), "{rendered}");
+    }
+
+    #[test]
+    fn the_char_boundary_truncation_never_splits_a_character() {
+        assert_eq!(truncate_on_char_boundary("abcdef", 3), "abc");
+        assert_eq!(truncate_on_char_boundary("abcdef", 100), "abcdef");
+        // `é` is two bytes: a limit of 3 must stop at 2, not split it.
+        assert_eq!(truncate_on_char_boundary("ééé", 3), "é");
+        assert_eq!(truncate_on_char_boundary("ééé", 4), "éé");
+        // `€` is three bytes.
+        assert_eq!(truncate_on_char_boundary("€€", 4), "€");
+        // A limit of zero is empty, not a panic.
+        assert_eq!(truncate_on_char_boundary("abc", 0), "");
+    }
+
+    /// `H-07`: `Location` is a capability on these paths, not a location.
+    #[test]
+    fn a_location_header_is_redacted() {
+        let response = PreparedResponse::new(200).with_header(
+            "Location",
+            "https://upload.youtube.com/upload?uploadType=resumable&upload_id=SECRET-SESSION",
+        );
+        let rendered = format!("{response:?}");
+        assert!(!rendered.contains("SECRET-SESSION"), "{rendered}");
+        assert!(rendered.contains("Location: <redacted>"), "{rendered}");
+    }
+
+    /// `H-07`: a fragment that carries a credential is redacted.
+    #[test]
+    fn a_fragment_carrying_a_credential_is_redacted() {
+        let redacted = redact_url("https://app.example/callback#access_token=SECRET-VALUE");
+        assert!(!redacted.contains("SECRET-VALUE"), "{redacted}");
+        assert!(redacted.contains("access_token=REDACTED"), "{redacted}");
+        assert!(
+            redacted.contains("https://app.example/callback"),
+            "{redacted}"
+        );
+
+        // A fragment that is not a query survives: `#section-2` is a fact.
+        assert_eq!(
+            redact_url("https://docs.example/page#section-2"),
+            "https://docs.example/page#section-2"
+        );
+        // A fragment with a non-sensitive parameter keeps it.
+        assert_eq!(
+            redact_url("https://app.example/cb#state=abc&access_token=SECRET"),
+            "https://app.example/cb#state=abc&access_token=REDACTED"
+        );
+    }
+
+    /// `H-07`: an uppercase scheme and a raw `Bearer` token are both redacted.
+    #[test]
+    fn redact_text_catches_an_uppercase_scheme_and_a_raw_bearer_token() {
+        let message = "failed for HTTPS://graph.example/v1?access_token=SECRET-1";
+        let redacted = redact_text(message);
+        assert!(!redacted.contains("SECRET-1"), "{redacted}");
+        assert!(redacted.contains("access_token=REDACTED"), "{redacted}");
+
+        let message = "sent with Authorization: Bearer SECRET-TOKEN to the API";
+        let redacted = redact_text(message);
+        assert!(!redacted.contains("SECRET-TOKEN"), "{redacted}");
+        assert!(redacted.contains("Bearer REDACTED"), "{redacted}");
+        assert!(redacted.contains("to the API"), "{redacted}");
+
+        // The scheme word is case-insensitive, as RFC 6750 requires.
+        let redacted = redact_text("authorization: bearer SECRET-2");
+        assert!(!redacted.contains("SECRET-2"), "{redacted}");
+
+        // A quoted token ends at the quote.
+        let redacted = redact_text(r#"header was "Bearer SECRET-3" here"#);
+        assert!(!redacted.contains("SECRET-3"), "{redacted}");
+        assert!(redacted.contains(r#""Bearer REDACTED""#), "{redacted}");
+
+        // A bare `Bearer` at the end of the text has no token to redact, so it
+        // is left alone rather than inventing one.
+        assert_eq!(redact_text("the scheme is Bearer"), "the scheme is Bearer");
+        // A word after `Bearer` is treated as a token and redacted. That is
+        // over-redaction on prose ("the Bearer scheme"), and it is the safe
+        // direction: a missed token is a leaked credential, a redacted English
+        // word is a slightly odd log line.
+        assert_eq!(redact_text("the Bearer scheme"), "the Bearer REDACTED");
+    }
+
+    #[test]
+    fn the_response_body_ceiling_is_sixteen_mebibytes() {
+        assert_eq!(MAX_RESPONSE_BYTES, 16 * 1024 * 1024);
+        assert_eq!(DEFAULT_READ_TIMEOUT, Duration::from_secs(30));
     }
 
     #[test]

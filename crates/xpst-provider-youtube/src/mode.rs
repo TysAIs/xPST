@@ -7,7 +7,7 @@
 //!   envelope.
 //! * With no explicit mode, the media probe decides. A video that cannot be
 //!   measured is **refused**, and so is one that is neither clearly short-form
-//!   nor clearly long-form (over 60 s but under 180 s, portrait) — refused with
+//!   nor clearly long-form (a landscape video under 180 s) — refused with
 //!   the question ("--shorts or --long"), never defaulted. Guessing is exactly
 //!   how a landscape long-form video used to ship as a Short.
 //! * The ceiling for the chosen mode is enforced with the *measured* number in

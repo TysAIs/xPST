@@ -160,10 +160,12 @@ fn every_request_in_the_sequence_is_signed_with_its_own_nonce() {
     let nonces: Vec<String> = sent
         .iter()
         .map(|request| {
+            // RFC 5849 §3.5.1: the parameter name is NOT quoted (`C-01`), so the
+            // header reads `oauth_nonce="…"`, not `"oauth_nonce"="…"`.
             request
                 .header("authorization")
                 .expect("signed")
-                .split("\"oauth_nonce\"=\"")
+                .split("oauth_nonce=\"")
                 .nth(1)
                 .expect("a nonce")
                 .split('"')

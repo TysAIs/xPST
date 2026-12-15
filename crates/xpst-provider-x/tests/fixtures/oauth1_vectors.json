@@ -1,4 +1,5 @@
 {
+  "_note": "Expected headers follow RFC 5849 \u00a73.5.1: each parameter is name=\"value\" with the name NOT quoted. The previous fixture quoted the names (the C-01 defect) because the capture script repeated the bug; the signatures were always correct and are unchanged.",
   "cases": [
     {
       "body_params": [],
@@ -8,7 +9,7 @@
         "consumer_key": "ck-test-0001",
         "consumer_secret": "cs-test-0001"
       },
-      "expected_header": "OAuth \"oauth_consumer_key\"=\"ck-test-0001\", \"oauth_nonce\"=\"nonce-create-0001\", \"oauth_signature\"=\"Az0XVmBkzGkdCqqTcne0bEoiWq8%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1780000000\", \"oauth_token\"=\"at-test-0001\", \"oauth_version\"=\"1.0\"",
+      "expected_header": "OAuth oauth_consumer_key=\"ck-test-0001\", oauth_nonce=\"nonce-create-0001\", oauth_signature=\"Az0XVmBkzGkdCqqTcne0bEoiWq8%3D\", oauth_signature_method=\"HMAC-SHA1\", oauth_timestamp=\"1780000000\", oauth_token=\"at-test-0001\", oauth_version=\"1.0\"",
       "expected_signature": "Az0XVmBkzGkdCqqTcne0bEoiWq8=",
       "method": "POST",
       "name": "create_post_json_body_signs_oauth_only",
@@ -37,7 +38,7 @@
         "consumer_key": "ck-test-0001",
         "consumer_secret": "cs-test-0001"
       },
-      "expected_header": "OAuth \"oauth_consumer_key\"=\"ck-test-0001\", \"oauth_nonce\"=\"nonce-init-0001\", \"oauth_signature\"=\"OInD2w4kKY9cxs2pzPnKr8s8KGg%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1780000001\", \"oauth_token\"=\"at-test-0001\", \"oauth_version\"=\"1.0\"",
+      "expected_header": "OAuth oauth_consumer_key=\"ck-test-0001\", oauth_nonce=\"nonce-init-0001\", oauth_signature=\"OInD2w4kKY9cxs2pzPnKr8s8KGg%3D\", oauth_signature_method=\"HMAC-SHA1\", oauth_timestamp=\"1780000001\", oauth_token=\"at-test-0001\", oauth_version=\"1.0\"",
       "expected_signature": "OInD2w4kKY9cxs2pzPnKr8s8KGg=",
       "method": "POST",
       "name": "upload_init_form_params_are_signed",
@@ -66,7 +67,7 @@
         "consumer_key": "ck-test-0001",
         "consumer_secret": "cs-test-0001"
       },
-      "expected_header": "OAuth \"oauth_consumer_key\"=\"ck-test-0001\", \"oauth_nonce\"=\"nonce-append-0001\", \"oauth_signature\"=\"ytHodGEGVzGZ7G7Yj67w9MuKMcw%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1780000002\", \"oauth_token\"=\"at-test-0001\", \"oauth_version\"=\"1.0\"",
+      "expected_header": "OAuth oauth_consumer_key=\"ck-test-0001\", oauth_nonce=\"nonce-append-0001\", oauth_signature=\"ytHodGEGVzGZ7G7Yj67w9MuKMcw%3D\", oauth_signature_method=\"HMAC-SHA1\", oauth_timestamp=\"1780000002\", oauth_token=\"at-test-0001\", oauth_version=\"1.0\"",
       "expected_signature": "ytHodGEGVzGZ7G7Yj67w9MuKMcw=",
       "method": "POST",
       "name": "upload_append_form_params_are_signed",
@@ -87,7 +88,7 @@
         "consumer_key": "ck-test-0001",
         "consumer_secret": "cs-test-0001"
       },
-      "expected_header": "OAuth \"oauth_consumer_key\"=\"ck-test-0001\", \"oauth_nonce\"=\"nonce-encode-0001\", \"oauth_signature\"=\"ulpSK%2FQuaEtcoOs4c%2FS1jIdKxzw%3D\", \"oauth_signature_method\"=\"HMAC-SHA1\", \"oauth_timestamp\"=\"1780000003\", \"oauth_token\"=\"at-test-0001\", \"oauth_version\"=\"1.0\"",
+      "expected_header": "OAuth oauth_consumer_key=\"ck-test-0001\", oauth_nonce=\"nonce-encode-0001\", oauth_signature=\"ulpSK%2FQuaEtcoOs4c%2FS1jIdKxzw%3D\", oauth_signature_method=\"HMAC-SHA1\", oauth_timestamp=\"1780000003\", oauth_token=\"at-test-0001\", oauth_version=\"1.0\"",
       "expected_signature": "ulpSK/QuaEtcoOs4c/S1jIdKxzw=",
       "method": "POST",
       "name": "encoding_of_reserved_and_unicode_values",
