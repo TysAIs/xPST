@@ -1535,11 +1535,16 @@ pub fn build_live_adapter(
                 }
             };
             let app_password = store.retrieve("bluesky_app_password").unwrap_or_default();
-            crate::bluesky::live_publisher(&service, &identifier, &app_password)
-                .ok()
-                .map(|publisher| {
-                    Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
-                })
+            crate::bluesky::live_publisher_persistent(
+                &service,
+                &identifier,
+                &app_password,
+                config_dir,
+            )
+            .ok()
+            .map(|publisher| {
+                Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
+            })
         }
         "youtube" => {
             let document = youtube_token_document(view, &store)?;

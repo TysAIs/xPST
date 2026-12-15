@@ -107,6 +107,83 @@ pub struct ImageAttachment {
     /// non-empty one is the difference between a post a blind reader can use
     /// and one they cannot.
     pub alt: String,
+    /// Pixel dimensions parsed from the image header at load time, when
+    /// they could be parsed (§4.3.1). `None` omits `aspectRatio` rather
+    /// than guessing.
+    pub aspect_ratio: Option<AspectRatio>,
+}
+
+/// The credential-store key a persisted Bluesky session lives under
+/// (`bluesky_session`, part-providers §4.2 fix 3).
+pub const BLUESKY_SESSION_KEY: &str = "bluesky_session";
+
+/// The persistence seam for a Bluesky session (part-providers §4.2 fix 3,
+/// part-limits §2.2): a fresh process must reuse a stored session instead
+/// of paying a `createSession` against the 30-per-5-minutes budget on
+/// every run. The provider owns the (de)serialisation; the store only
+/// moves the opaque string. Wired in `xpst-publish` to
+/// `xpst-auth::CredentialStore` under [`BLUESKY_SESSION_KEY`].
+pub trait SessionStore: Send + Sync {
+    /// The stored session string, when one exists and is readable.
+    fn load_session(&self) -> Option<String>;
+    /// Persist the session string, replacing any previous one.
+    fn save_session(&self, serialized: &str);
+    /// Drop the stored session (the PDS rejected it).
+    fn clear_session(&self);
+}
+
+impl Session {
+    /// Serialise for a [`SessionStore`]. The tokens are the payload, so
+    /// this string is bearer-equivalent and must only ever live inside
+    /// an encrypted credential store.
+    #[must_use]
+    pub fn to_store_string(&self) -> String {
+        serde_json::json!({
+            "did": self.did,
+            "handle": self.handle,
+            "access_jwt": self.access_jwt,
+            "refresh_jwt": self.refresh_jwt,
+        })
+        .to_string()
+    }
+
+    /// Parse a string written by [`Self::to_store_string`]; `None` for
+    /// anything else, so a corrupt entry reads as "no stored session"
+    /// and the caller falls back to one `createSession`.
+    #[must_use]
+    pub fn from_store_string(text: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+        Some(Self {
+            did: value.get("did")?.as_str()?.to_owned(),
+            handle: value.get("handle")?.as_str()?.to_owned(),
+            access_jwt: value.get("access_jwt")?.as_str()?.to_owned(),
+            refresh_jwt: value
+                .get("refresh_jwt")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        })
+    }
+}
+
+/// A hashtag facet (`app.bsky.richtext.facet#tag`), already offset in
+/// UTF-8 bytes (§4.3.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagFacet {
+    /// Inclusive byte offset of the `#`.
+    pub byte_start: usize,
+    /// Exclusive byte offset just past the tag body.
+    pub byte_end: usize,
+    /// The tag body, without the `#`.
+    pub tag: String,
+}
+
+/// An image's pixel dimensions, for the embed's `aspectRatio` (§4.3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AspectRatio {
+    /// Width in pixels (> 0).
+    pub width: u32,
+    /// Height in pixels (> 0).
+    pub height: u32,
 }
 
 /// A link facet, already offset in UTF-8 bytes.
@@ -131,6 +208,8 @@ pub struct PostDraft {
     pub images: Vec<ImageAttachment>,
     /// Link annotations.
     pub facets: Vec<LinkFacet>,
+    /// Hashtag annotations (§4.3.3).
+    pub tag_facets: Vec<TagFacet>,
     /// The record key the write must use.
     ///
     /// Not optional on purpose. Left unset, the PDS generates a key, and a

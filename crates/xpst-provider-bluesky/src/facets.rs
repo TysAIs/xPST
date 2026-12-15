@@ -9,7 +9,8 @@
 //! mention needs a handle→DID resolution call per mention, and a wrong DID is
 //! worse than an unfaceted plain-text handle.
 
-use crate::transport::LinkFacet;
+use crate::transport::{LinkFacet, TagFacet};
+use unicode_segmentation::UnicodeSegmentation;
 
 const PREFIXES: [&str; 2] = ["http://", "https://"];
 
@@ -54,6 +55,55 @@ pub fn link_facets(text: &str) -> Vec<LinkFacet> {
             });
         }
         cursor = if end > start { end } else { start + 1 };
+    }
+    facets
+}
+
+/// Every hashtag in `text`, in order, with byte offsets (§4.3.3).
+///
+/// A `#tag` token counts only at the start of the text or after
+/// whitespace, outside every link facet's byte range, with a body that
+/// is not numeric-only, at most 64 graphemes and at most 640 bytes (the
+/// AT Protocol lexicon caps for `app.bsky.richtext.facet#tag`).
+pub fn tag_facets(text: &str, links: &[LinkFacet]) -> Vec<TagFacet> {
+    let mut facets = Vec::new();
+    for (start, ch) in text.char_indices() {
+        if ch != '#' {
+            continue;
+        }
+        if start > 0 {
+            let before = text[..start].chars().next_back();
+            if !before.is_some_and(|c| c.is_whitespace()) {
+                continue;
+            }
+        }
+        if links
+            .iter()
+            .any(|link| start >= link.byte_start && start < link.byte_end)
+        {
+            continue;
+        }
+        let mut end = start + 1;
+        for (offset, c) in text[start + 1..].char_indices() {
+            if c.is_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                end = start + 1 + offset + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let body = text[start + 1..end].trim_end_matches(['.', '-']);
+        if body.is_empty() || body.chars().all(|c| c.is_numeric()) {
+            continue;
+        }
+        let byte_end = start + 1 + body.len();
+        if body.graphemes(true).count() > 64 || body.len() > 640 {
+            continue;
+        }
+        facets.push(TagFacet {
+            byte_start: start,
+            byte_end,
+            tag: body.to_owned(),
+        });
     }
     facets
 }

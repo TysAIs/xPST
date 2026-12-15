@@ -16,7 +16,19 @@ fn provider(fake: FakeTransport) -> BlueskyProvider<FakeTransport> {
 }
 
 fn png(filename: &str, len: usize) -> ImageInput {
-    ImageInput::new(filename, vec![0u8; len]).with_alt("alt text")
+    // Real PNG magic bytes, zero padding after (chunk 9b / D-C9-4: the
+    // zero-filled fixture was the reason the matches-none magic-byte
+    // refusal could not land).
+    let mut bytes = vec![0u8; len.max(8)];
+    bytes[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    bytes.truncate(len.max(8));
+    ImageInput::new(filename, bytes).with_alt("alt text")
+}
+
+fn png_bytes(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len.max(8)];
+    bytes[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    bytes
 }
 
 /// A family emoji: one grapheme, 25 UTF-8 bytes.
@@ -134,8 +146,15 @@ async fn four_images_are_one_native_multi_image_post() {
     let fake = FakeTransport::new();
     let provider = provider(fake);
 
+    // JPEG names need JPEG magic bytes (chunk 9b / D-C9-4): this
+    // fixture previously sent zero-filled (then PNG-magic) bytes under
+    // .jpg names, which the contradiction rule rightly refuses.
     let images: Vec<ImageInput> = (0..MAX_IMAGES_PER_POST)
-        .map(|index| png(&format!("p{index}.jpg"), 16))
+        .map(|index| {
+            let mut bytes = vec![0u8; 16];
+            bytes[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+            ImageInput::new(format!("p{index}.jpg"), bytes).with_alt("alt text")
+        })
         .collect();
     let outcome = provider.publish_images(&images, "").await;
 
@@ -279,7 +298,7 @@ async fn an_oversized_image_is_refused_with_its_size_and_the_cap() {
     let fake = FakeTransport::new();
     let provider = provider(fake);
 
-    let oversized = ImageInput::new("huge.png", vec![0u8; MAX_IMAGE_BYTES + 1]);
+    let oversized = ImageInput::new("huge.png", png_bytes(MAX_IMAGE_BYTES + 1));
     let outcome = provider.publish_images(&[oversized], "too big").await;
 
     let PublishOutcome::Refused(refusal) = outcome else {
@@ -306,7 +325,7 @@ async fn an_image_exactly_at_the_cap_is_uploaded() {
     let fake = FakeTransport::new();
     let provider = provider(fake);
 
-    let at_cap = ImageInput::new("big.png", vec![0u8; MAX_IMAGE_BYTES]);
+    let at_cap = ImageInput::new("big.png", png_bytes(MAX_IMAGE_BYTES));
     let outcome = provider.publish_images(&[at_cap], "at the cap").await;
 
     assert!(
@@ -530,7 +549,7 @@ fn the_capability_declaration_matches_the_refusals() {
     let refusal = xpst_provider_bluesky::capabilities::check_image_count(9).unwrap_err();
     assert_eq!(refusal.limit, Some(capabilities.images.max_images_per_post));
     let refusal =
-        xpst_provider_bluesky::capabilities::check_image("x.png", &vec![0; MAX_IMAGE_BYTES + 1])
+        xpst_provider_bluesky::capabilities::check_image("x.png", &png_bytes(MAX_IMAGE_BYTES + 1))
             .unwrap_err();
     assert_eq!(refusal.limit, Some(capabilities.images.max_bytes_per_image));
 }

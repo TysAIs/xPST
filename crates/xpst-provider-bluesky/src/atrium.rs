@@ -26,7 +26,7 @@ use std::str::FromStr;
 use async_trait::async_trait;
 use atrium_api::app::bsky::embed::images;
 use atrium_api::app::bsky::feed::post::{RecordData, RecordEmbedRefs};
-use atrium_api::app::bsky::richtext::facet::{ByteSliceData, LinkData, MainFeaturesItem};
+use atrium_api::app::bsky::richtext::facet::{ByteSliceData, LinkData, MainFeaturesItem, TagData};
 use atrium_api::client::AtpServiceClient;
 use atrium_api::com::atproto::repo::{delete_record, get_record, put_record, upload_blob};
 use atrium_api::com::atproto::server::create_session;
@@ -579,26 +579,42 @@ fn record_unknown(draft: &PostDraft) -> Result<Unknown, TransportError> {
         tags: None,
         text: draft.text.clone(),
     };
-    if !draft.facets.is_empty() {
-        record.facets = Some(
-            draft
-                .facets
-                .iter()
-                .map(|facet| {
-                    Object::from(atrium_api::app::bsky::richtext::facet::MainData {
-                        features: vec![Union::Refs(MainFeaturesItem::Link(Box::new(
-                            Object::from(LinkData {
-                                uri: facet.uri.clone(),
-                            }),
-                        )))],
-                        index: Object::from(ByteSliceData {
-                            byte_start: facet.byte_start,
-                            byte_end: facet.byte_end,
-                        }),
-                    })
-                })
-                .collect(),
-        );
+    if !draft.facets.is_empty() || !draft.tag_facets.is_empty() {
+        let mut facets: Vec<Object<atrium_api::app::bsky::richtext::facet::MainData>> =
+            Vec::with_capacity(draft.facets.len() + draft.tag_facets.len());
+        for facet in &draft.facets {
+            facets.push(Object::from(
+                atrium_api::app::bsky::richtext::facet::MainData {
+                    features: vec![Union::Refs(MainFeaturesItem::Link(Box::new(Object::from(
+                        LinkData {
+                            uri: facet.uri.clone(),
+                        },
+                    ))))],
+                    index: Object::from(ByteSliceData {
+                        byte_start: facet.byte_start,
+                        byte_end: facet.byte_end,
+                    }),
+                },
+            ));
+        }
+        for facet in &draft.tag_facets {
+            facets.push(Object::from(
+                atrium_api::app::bsky::richtext::facet::MainData {
+                    features: vec![Union::Refs(MainFeaturesItem::Tag(Box::new(Object::from(
+                        TagData {
+                            tag: facet.tag.clone(),
+                        },
+                    ))))],
+                    index: Object::from(ByteSliceData {
+                        byte_start: facet.byte_start,
+                        byte_end: facet.byte_end,
+                    }),
+                },
+            ));
+        }
+        // The record orders facets by byte range, links and tags together.
+        facets.sort_by_key(|facet| facet.data.index.data.byte_start);
+        record.facets = Some(facets);
     }
     if !draft.images.is_empty() {
         let mut items = Vec::with_capacity(draft.images.len());
@@ -613,7 +629,14 @@ fn record_unknown(draft: &PostDraft) -> Result<Unknown, TransportError> {
             )?;
             items.push(Object::from(images::ImageData {
                 alt: attachment.alt.clone(),
-                aspect_ratio: None,
+                aspect_ratio: attachment.aspect_ratio.and_then(|ratio| {
+                    Some(Object::from(
+                        atrium_api::app::bsky::embed::defs::AspectRatioData {
+                            width: std::num::NonZeroU64::new(u64::from(ratio.width))?,
+                            height: std::num::NonZeroU64::new(u64::from(ratio.height))?,
+                        },
+                    ))
+                }),
                 image: AtBlobRef::Typed(TypedBlobRef::Blob(atrium_api::types::Blob {
                     r#ref: atrium_api::types::CidLink(*cid.as_ref()),
                     mime_type: attachment.blob.mime.clone(),
@@ -799,12 +822,14 @@ mod tests {
                     size: 42,
                 },
                 alt: "alt".to_owned(),
+                aspect_ratio: None,
             }],
             facets: vec![LinkFacet {
                 byte_start: 3,
                 byte_end: 22,
                 uri: "https://example.com".to_owned(),
             }],
+            tag_facets: Vec::new(),
             rkey: "3jzfcijpj2z2a".to_owned(),
         }
     }

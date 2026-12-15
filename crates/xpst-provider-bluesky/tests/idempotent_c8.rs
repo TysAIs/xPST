@@ -39,6 +39,7 @@ fn draft(text: &str) -> PostDraft {
         created_at: "2026-11-17T12:00:00.000Z".to_owned(),
         images: Vec::new(),
         facets: Vec::new(),
+        tag_facets: Vec::new(),
         rkey: TID.to_owned(),
     }
 }

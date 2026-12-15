@@ -40,7 +40,8 @@ use xpst_pipeline::outcome::FailureClass;
 use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOutcome};
 use xpst_provider_bluesky::{
     delivery_rkey, AtUri, BlueskyCredentials, BlueskyProvider, BlueskyTransport, DeleteReport,
-    FailureCode, ImageInput, PublishOutcome, Readback, ReadbackState, TransportError,
+    FailureCode, ImageInput, PublishOutcome, Readback, ReadbackState, SessionStore, TransportError,
+    BLUESKY_SESSION_KEY,
 };
 
 /// The platform id this adapter publishes to.
@@ -460,6 +461,41 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
     }
 }
 
+/// The [`SessionStore`] seam wired to the encrypted credential store
+/// (§4.2 fix 3): the provider's persisted session lives under
+/// `bluesky_session` in `xpst-auth::CredentialStore`, so a fresh
+/// process reuses the previous process's login (refreshing it if the
+/// PDS has expired it) instead of paying a `createSession` every run.
+pub struct CredentialStoreSessionStore {
+    store: std::sync::Arc<xpst_auth::credentials::CredentialStore>,
+}
+
+impl CredentialStoreSessionStore {
+    /// A store rooted at `config_dir` (the `CredentialStore` root).
+    #[must_use]
+    pub fn new(config_dir: &std::path::Path) -> Self {
+        Self {
+            store: std::sync::Arc::new(xpst_auth::credentials::CredentialStore::new(config_dir)),
+        }
+    }
+}
+
+impl SessionStore for CredentialStoreSessionStore {
+    fn load_session(&self) -> Option<String> {
+        self.store.retrieve(BLUESKY_SESSION_KEY)
+    }
+
+    fn save_session(&self, serialized: &str) {
+        // A failed save degrades to the pre-9b behaviour (one
+        // createSession next run); it must never fail a publish.
+        let _ = self.store.store(BLUESKY_SESSION_KEY, serialized);
+    }
+
+    fn clear_session(&self) {
+        self.store.delete(BLUESKY_SESSION_KEY);
+    }
+}
+
 /// The transport error a caller sees when a live publish cannot even start.
 ///
 /// Kept here rather than in the provider crate because it is a *composition*
@@ -506,6 +542,22 @@ pub fn live_publisher(
     Ok(BlueskyPublisher::with_transport(
         transport,
         BlueskyCredentials::new(identifier, app_password),
+    ))
+}
+
+/// [`live_publisher`] with the cross-process session store wired to
+/// the credential store at `config_dir` (§4.2 fix 3).
+pub fn live_publisher_persistent(
+    service: &str,
+    identifier: &str,
+    app_password: &str,
+    config_dir: &std::path::Path,
+) -> Result<BlueskyPublisher<xpst_provider_bluesky::atrium::AtriumTransport>, AdapterError> {
+    let publisher = live_publisher(service, identifier, app_password)?;
+    let store: std::sync::Arc<dyn SessionStore> =
+        std::sync::Arc::new(CredentialStoreSessionStore::new(config_dir));
+    Ok(BlueskyPublisher::new(
+        publisher.provider.clone_with_session_store(store),
     ))
 }
 

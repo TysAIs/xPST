@@ -358,6 +358,9 @@ pub struct BlueskyProvider<T: BlueskyTransport> {
     /// provider per post must not `createSession` per clone — that is
     /// the login-storm the 30/5min cap punishes.
     session: std::sync::Arc<Mutex<Option<Session>>>,
+    /// The cross-process session persistence seam (§4.2 fix 3), when a
+    /// caller wired one. `None` keeps the in-process-only behaviour.
+    session_store: Option<std::sync::Arc<dyn crate::transport::SessionStore>>,
 }
 
 impl<T: BlueskyTransport + Clone> Clone for BlueskyProvider<T> {
@@ -375,6 +378,7 @@ impl<T: BlueskyTransport + Clone> Clone for BlueskyProvider<T> {
             credentials: self.credentials.clone(),
             capabilities: self.capabilities,
             session: std::sync::Arc::clone(&self.session),
+            session_store: self.session_store.clone(),
         }
     }
 }
@@ -387,6 +391,42 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             credentials,
             capabilities: BlueskyCapabilities::REFERENCE,
             session: std::sync::Arc::new(Mutex::new(None)),
+            session_store: None,
+        }
+    }
+
+    /// Wire the cross-process session store (§4.2 fix 3): a fresh
+    /// provider first tries the stored `bluesky_session` and persists
+    /// every session it creates or refreshes, so separate processes
+    /// share one login instead of one `createSession` each.
+    #[must_use]
+    pub fn with_session_store(
+        mut self,
+        store: std::sync::Arc<dyn crate::transport::SessionStore>,
+    ) -> Self {
+        self.session_store = Some(store);
+        self
+    }
+
+    /// A clone of this provider with `store` wired as its session
+    /// store, sharing the session cache and the transport.
+    #[must_use]
+    pub fn clone_with_session_store(
+        &self,
+        store: std::sync::Arc<dyn crate::transport::SessionStore>,
+    ) -> Self
+    where
+        T: Clone,
+    {
+        let mut cloned = self.clone();
+        cloned.session_store = Some(store);
+        cloned
+    }
+
+    /// Persist `session` through the wired store, when there is one.
+    fn persist_session(&self, session: &Session) {
+        if let Some(store) = &self.session_store {
+            store.save_session(&session.to_store_string());
         }
     }
 
@@ -426,6 +466,19 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         if let Some(session) = guard.as_ref() {
             return Ok(session.clone());
         }
+        // Cross-process reuse (§4.2 fix 3): a session a previous
+        // process persisted is tried before spending a `createSession`.
+        // If the PDS has expired it, the call sites' single
+        // refresh-then-create recovery (§4.2 fix 3) handles that.
+        if let Some(store) = &self.session_store {
+            if let Some(stored) = store
+                .load_session()
+                .and_then(|text| Session::from_store_string(&text))
+            {
+                *guard = Some(stored.clone());
+                return Ok(stored);
+            }
+        }
         let session = self
             .transport
             .create_session(
@@ -435,6 +488,8 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             .await
             .map_err(AuthFailure::from_transport)?;
         *guard = Some(session.clone());
+        drop(guard);
+        self.persist_session(&session);
         Ok(session)
     }
 
@@ -545,6 +600,11 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                     mime,
                     bytes: image.bytes.as_slice(),
                     alt: image.alt.as_str(),
+                    // Dimensions probed from the image's own header at
+                    // load time (§4.3.1); unparseable stays `None` and
+                    // the embed omits `aspectRatio` rather than guessing.
+                    aspect_ratio: capabilities::image_dimensions(&image.bytes)
+                        .map(|(width, height)| crate::transport::AspectRatio { width, height }),
                 }),
                 Err(refusal) => return PublishOutcome::Refused(refusal),
             }
@@ -848,6 +908,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 Ok(blob) => attachments.push(ImageAttachment {
                     blob,
                     alt: image.alt.to_owned(),
+                    aspect_ratio: image.aspect_ratio,
                 }),
                 Err(error) if error.is_expired_token() => return Err(error),
                 Err(error) => {
@@ -857,9 +918,10 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         }
 
         let link_facets = facets::link_facets(text);
+        let tag_facets = facets::tag_facets(text, &link_facets);
         let rkey = supplied_rkey
             .map(str::to_owned)
-            .unwrap_or_else(|| record_key(text, &attachments, &link_facets));
+            .unwrap_or_else(|| record_key(text, &attachments, &link_facets, &tag_facets));
         let draft = PostDraft {
             text: text.to_owned(),
             created_at: jiff::Timestamp::now()
@@ -867,6 +929,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 .to_string(),
             images: attachments,
             facets: link_facets,
+            tag_facets,
             rkey,
         };
 
@@ -936,6 +999,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             match self.transport.refresh_session(&refresh_jwt).await {
                 Ok(fresh) => {
                     *self.session.lock().await = Some(fresh.clone());
+                    self.persist_session(&fresh);
                     return Ok(fresh);
                 }
                 Err(error)
@@ -957,6 +1021,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             .await
             .map_err(AuthFailure::from_transport)?;
         *self.session.lock().await = Some(fresh.clone());
+        self.persist_session(&fresh);
         Ok(fresh)
     }
 
@@ -1079,6 +1144,9 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     async fn forget_session_if_rejected(&self, error: &TransportError) {
         if error.needs_reauth() {
             self.session.lock().await.take();
+            if let Some(store) = &self.session_store {
+                store.clear_session();
+            }
         }
     }
 }
@@ -1088,6 +1156,7 @@ struct PreparedImage<'a> {
     mime: &'static str,
     bytes: &'a [u8],
     alt: &'a str,
+    aspect_ratio: Option<crate::transport::AspectRatio>,
 }
 
 /// The record key for a post, derived from everything that defines it.
@@ -1104,8 +1173,10 @@ fn record_key(
     text: &str,
     images: &[ImageAttachment],
     link_facets: &[crate::transport::LinkFacet],
+    tag_facets: &[crate::transport::TagFacet],
 ) -> String {
-    let mut parts: Vec<String> = Vec::with_capacity(2 + images.len() * 3 + link_facets.len() * 3);
+    let mut parts: Vec<String> =
+        Vec::with_capacity(2 + images.len() * 3 + link_facets.len() * 3 + tag_facets.len() * 3);
     parts.push(capabilities::POST_COLLECTION.to_owned());
     parts.push(text.to_owned());
     for image in images {
@@ -1115,6 +1186,11 @@ fn record_key(
     }
     for facet in link_facets {
         parts.push(facet.uri.clone());
+        parts.push(facet.byte_start.to_string());
+        parts.push(facet.byte_end.to_string());
+    }
+    for facet in tag_facets {
+        parts.push(facet.tag.clone());
         parts.push(facet.byte_start.to_string());
         parts.push(facet.byte_end.to_string());
     }
