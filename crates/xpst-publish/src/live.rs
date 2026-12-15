@@ -85,7 +85,7 @@ use crate::state_sink::StateDocumentSink;
 /// first two whose ids are minted server-side. A destination outside this set is
 /// reported `unavailable` with the reason, never silently dropped and never
 /// attempted.
-pub const PUBLISHABLE: [&str; 3] = ["bluesky", "x", "youtube"];
+pub const PUBLISHABLE: [&str; 4] = ["bluesky", "instagram", "x", "youtube"];
 
 /// Everything a live run needs from the caller.
 pub struct LiveContext<'a> {
@@ -1575,8 +1575,54 @@ pub fn build_live_adapter(
                     Box::new(publisher) as Box<dyn xpst_pipeline::provider::DestinationPublisher>
                 })
         }
+        // Instagram is wired here rather than behind a `?` so a missing
+        // credential produces a **configured-but-refusing** adapter: the
+        // destination reports its own `NotConfigured` refusal and the siblings
+        // in a multi-destination run still publish (`C-12`).
+        "instagram" => {
+            let user_id = instagram_user_id(view);
+            let token = instagram_access_token(&store);
+            Some(Box::new(crate::instagram::live_publisher(&user_id, &token))
+                as Box<dyn xpst_pipeline::provider::DestinationPublisher>)
+        }
         _ => None,
     }
+}
+
+/// The Instagram professional account id.
+///
+/// `accounts.instagram.user_id` is the canonical key; `graph_ig_user_id` and
+/// `business_account_id` are the spellings the shipped engine's setup wizard
+/// writes, so all three are read. The retired `instagram_session.json` is
+/// deliberately never consulted: it belongs to the cookie-session path, which
+/// cannot publish through the Graph API at all.
+#[must_use]
+pub fn instagram_user_id(view: &xpst_surface::config_view::ConfigView) -> String {
+    for key in ["user_id", "graph_ig_user_id", "business_account_id"] {
+        let value = view.python_text("instagram", key);
+        if !value.trim().is_empty() {
+            return value.trim().to_owned();
+        }
+    }
+    String::new()
+}
+
+/// The Instagram Graph access token.
+///
+/// `instagram_graph_token` is what `xpst auth instagram` stores;
+/// `instagram_access_token` is the older key. Both are read from the encrypted
+/// store, never from `config.yaml` — a token in a plaintext config is a token in
+/// every backup.
+#[must_use]
+pub fn instagram_access_token(store: &xpst_auth::credentials::CredentialStore) -> String {
+    for key in ["instagram_graph_token", "instagram_access_token"] {
+        if let Some(value) = store.retrieve(key) {
+            if !value.trim().is_empty() {
+                return value.trim().to_owned();
+            }
+        }
+    }
+    String::new()
 }
 
 /// The `google.oauth2.credentials` document the credential store holds.

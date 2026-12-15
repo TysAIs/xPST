@@ -179,6 +179,78 @@ pub const MEDIA_TRANSPORT_ERROR_CODE: &str = "content_type.media_transport";
 /// platform's own constraint, not xPST's summary of it.
 pub const THREADS_PUBLIC_URL_REQUIREMENT: &str = "Threads has no upload endpoint: its API fetches your media from a public server, and xPST is a local tool with no server to host a file for it. A local file cannot be published to Threads, and xPST cannot deliver a media URL either yet — post this content from the Threads app instead.";
 
+/// The requirement for an Instagram **feed image** (`C-12`).
+///
+/// Instagram is the destination whose answer differs by modality: a Reel takes a
+/// local file over Meta's resumable upload, and a feed image does not — Meta
+/// fetches the picture from a public HTTPS URL itself. A single per-destination
+/// flag cannot say that, which is why [`media_transport_for`] exists.
+pub const INSTAGRAM_IMAGE_PUBLIC_URL_REQUIREMENT: &str = "Instagram fetches feed images from a public HTTPS URL itself — there is no way to send it an image file, so a local image would be refused after the upload started. Put the image at a public URL (any host, or a CDN) and post that URL, or publish the photo from the Instagram app. (A Reel is different: a local video is uploaded over Meta's resumable endpoint.)";
+
+/// How a destination accepts media for one modality.
+///
+/// The same vocabulary as `xpst_provider::contract::MediaTransportRule`, kept
+/// here because `xpst-core` is the base crate and must not depend on
+/// `xpst-provider`. The two are converted at the boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaTransportRule {
+    /// The modality carries no media at all (text-only).
+    None,
+    /// The provider uploads the bytes itself; a URL is refused.
+    LocalFileOnly,
+    /// The platform fetches the bytes; a local path is refused.
+    PublicUrlOnly,
+    /// Either works.
+    LocalFileOrPublicUrl,
+}
+
+impl MediaTransportRule {
+    /// The stable machine spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::LocalFileOnly => "local_file_only",
+            Self::PublicUrlOnly => "public_url_only",
+            Self::LocalFileOrPublicUrl => "local_file_or_public_url",
+        }
+    }
+}
+
+/// How a destination accepts media for one modality (`C-12`).
+///
+/// `content_type` is the post's kind and `item_kind` is one item's kind, because
+/// a carousel's children each follow their own rule: an Instagram carousel takes
+/// a local **video** child and refuses a local **image** child.
+///
+/// The table is deliberately explicit rather than derived from
+/// [`DESTINATION_CONTENT_PROFILES`]'s single `media_transport` scalar, which
+/// cannot express "video yes, image no".
+#[must_use]
+pub fn media_transport_for(
+    platform: &str,
+    content_type: Option<ContentType>,
+    item_kind: Option<MediaKind>,
+) -> MediaTransportRule {
+    let platform = platform.trim().to_ascii_lowercase();
+    match (platform.as_str(), content_type, item_kind) {
+        // A text post carries no media.
+        (_, Some(ContentType::Text | ContentType::Thread), _) => MediaTransportRule::None,
+        // Threads fetches everything itself.
+        ("threads", _, _) => MediaTransportRule::PublicUrlOnly,
+        // Instagram: a feed image is URL-only; a Reel and a video child are
+        // either; an image child is URL-only.
+        ("instagram", Some(ContentType::Image), _) => MediaTransportRule::PublicUrlOnly,
+        ("instagram", Some(ContentType::Carousel), Some(MediaKind::Image)) => {
+            MediaTransportRule::PublicUrlOnly
+        }
+        ("instagram", Some(ContentType::Carousel), _) => MediaTransportRule::LocalFileOrPublicUrl,
+        ("instagram", Some(ContentType::Video), _) => MediaTransportRule::LocalFileOrPublicUrl,
+        // Everything else uploads the bytes itself.
+        _ => MediaTransportRule::LocalFileOnly,
+    }
+}
+
 /// Maximum number of media items one post may carry (`MAX_MEDIA_ITEMS`).
 pub const MAX_MEDIA_ITEMS: usize = 10;
 

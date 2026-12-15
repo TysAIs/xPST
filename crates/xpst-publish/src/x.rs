@@ -274,6 +274,25 @@ fn outcome_for(error: XError, text_post: bool) -> ProviderOutcome {
                 metadata: serde_json::Map::new(),
             }
         }
+        // `H-03`: the client already decided this one may have landed — a
+        // timeout, a post-send I/O failure, a 502/503/504 or a truncated 2xx on
+        // `POST /2/tweets`. It is `Unknown` for the same reason a transport
+        // failure is, and the media ids travel with it so the operator can find
+        // the upload.
+        XError::Unconfirmed { detail, media_ids } => {
+            let mut metadata = serde_json::Map::new();
+            if !media_ids.is_empty() {
+                metadata.insert("media_ids".to_owned(), serde_json::json!(media_ids));
+            }
+            ProviderOutcome::Unknown {
+                detail: wrap(format!(
+                    "{detail}. The outcome is unconfirmed: read the account back before retrying, \
+                     because a blind retry can publish a second post."
+                )),
+                code: Some("X_PUBLISH_UNCONFIRMED".to_owned()),
+                metadata,
+            }
+        }
         other => {
             let code = other.code().to_owned();
             let retryable = other.retryable();
@@ -521,7 +540,7 @@ impl Transport for ScriptedTransport {
             .expect("scripted transport script lock")
             .pop_front()
             .unwrap_or_else(|| {
-                Err(TransportError::Io(
+                Err(TransportError::PostSendIo(
                     "the scripted transport had no response scripted".to_owned(),
                 ))
             });

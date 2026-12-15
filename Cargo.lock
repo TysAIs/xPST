@@ -4070,6 +4070,7 @@ dependencies = [
  "xpst-pipeline",
  "xpst-provider",
  "xpst-provider-bluesky",
+ "xpst-provider-instagram",
  "xpst-provider-x",
  "xpst-provider-youtube",
  "xpst-source",
