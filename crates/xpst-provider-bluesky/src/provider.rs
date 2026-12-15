@@ -189,8 +189,8 @@ pub enum PublishOutcome {
     /// [`Unconfirmed::candidates`](xpst_provider::Unconfirmed::candidates) is the
     /// record the request would have created, so "did it land?" is one
     /// [`BlueskyProvider::readback`] away and the answer is exact. Retrying the
-    /// same content is safe too — it addresses the same record key, and the PDS
-    /// overwrites rather than appending, so the worst case is one post, not two.
+    /// same content is safe too — the write is a `putRecord` upsert at the
+    /// same record key (`C-11`), so the worst case is one post, not two.
     Unconfirmed(Unconfirmed),
     /// The PDS was asked and the attempt failed in a way that did not produce a
     /// record. `retryable` says whether the identical request is worth sending
@@ -707,7 +707,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
 
         let candidate_uri = draft.at_uri(&session.did);
 
-        match self.transport.create_post(&session, &draft).await {
+        match self.transport.put_post(&session, &draft).await {
             Ok(created) => {
                 let kind = if images.is_empty() {
                     PublishedKind::Text

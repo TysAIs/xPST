@@ -85,7 +85,7 @@ impl<T: BlueskyTransport> BlueskyPublisher<T> {
     }
 
     /// The provider's transport, for a test that wants to inspect what was
-    /// asked of the PDS (the seam tests count `createRecord` calls).
+    /// asked of the PDS (the seam tests count `putRecord` calls).
     #[must_use]
     pub fn transport(&self) -> &T {
         self.provider.transport()

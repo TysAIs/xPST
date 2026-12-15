@@ -316,8 +316,20 @@ pub trait BlueskyTransport: Send + Sync {
         bytes: &[u8],
     ) -> Result<BlobRef, TransportError>;
 
-    /// Write one `app.bsky.feed.post` record.
-    async fn create_post(
+    /// Write one `app.bsky.feed.post` record idempotently (`C-11`).
+    ///
+    /// The write is `com.atproto.repo.putRecord` addressed at the draft's
+    /// client-chosen `rkey`: an upsert, so re-sending the same draft after
+    /// a lost response rewrites the same record instead of failing with a
+    /// duplicate-key error or appending a second post. (The strict
+    /// `createRecord` operation is NOT this trait's write path: on a real
+    /// PDS it answers HTTP 400 `RecordAlreadyExists` when the `rkey`
+    /// already exists.) If an endpoint still answers a put with that 400
+    /// conflict, the implementation must read the record back and return
+    /// the existing record only when the stored content matches the draft
+    /// (text, images and facets; `createdAt` is regenerated per attempt
+    /// and is not part of the match).
+    async fn put_post(
         &self,
         session: &Session,
         draft: &PostDraft,

@@ -28,7 +28,7 @@ use atrium_api::app::bsky::embed::images;
 use atrium_api::app::bsky::feed::post::{RecordData, RecordEmbedRefs};
 use atrium_api::app::bsky::richtext::facet::{ByteSliceData, LinkData, MainFeaturesItem};
 use atrium_api::client::AtpServiceClient;
-use atrium_api::com::atproto::repo::{create_record, delete_record, get_record, upload_blob};
+use atrium_api::com::atproto::repo::{delete_record, get_record, put_record, upload_blob};
 use atrium_api::com::atproto::server::create_session;
 use atrium_api::types::string::{AtIdentifier, Did, Handle, Nsid, RecordKey};
 use atrium_api::types::{BlobRef as AtBlobRef, Object, TypedBlobRef, Union, Unknown};
@@ -147,6 +147,53 @@ impl<A: HttpAdapter + Sync> AtriumTransport<A> {
 
     fn client(&self, session: Option<&Session>) -> AtpServiceClient<HttpXrpc<&A>> {
         AtpServiceClient::new(self.xrpc(session))
+    }
+
+    /// The `C-11` fallback read: fetch the record at the draft's `rkey`
+    /// and return it as the write's result when the stored content
+    /// matches the draft. The match is on text, embed and facets —
+    /// `createdAt` is regenerated on every attempt, so it cannot be part
+    /// of the match or a genuine retry would never settle. Any read
+    /// failure or mismatch answers `None`, and the caller keeps the
+    /// original conflict error.
+    async fn get_matching_record(
+        &self,
+        session: &Session,
+        draft: &PostDraft,
+    ) -> Option<CreatedRecord> {
+        let uri = AtUri {
+            repo: session.did.clone(),
+            collection: POST_COLLECTION.to_owned(),
+            rkey: draft.rkey.clone(),
+        };
+        let parameters = get_record::ParametersData {
+            repo: identifier(&uri.repo).ok()?,
+            collection: nsid(&uri.collection).ok()?,
+            rkey: RecordKey::new(uri.rkey.clone()).ok()?,
+            cid: None,
+        };
+        let output = self
+            .client(Some(session))
+            .service
+            .com
+            .atproto
+            .repo
+            .get_record(parameters.into())
+            .await
+            .ok()?;
+        let stored = serde_json::to_value(&output.value).ok()?;
+        let expected = serde_json::to_value(record_unknown(draft).ok()?).ok()?;
+        let matches = ["$type", "text", "embed", "facets"]
+            .iter()
+            .all(|field| stored.get(field) == expected.get(field));
+        if !matches {
+            return None;
+        }
+        Some(CreatedRecord {
+            uri: output.uri.clone(),
+            cid: output.cid.as_ref().map(|cid| cid.as_ref().to_string())?,
+            rkey: draft.rkey.clone(),
+        })
     }
 }
 
@@ -283,7 +330,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
         }
     }
 
-    async fn create_post(
+    async fn put_post(
         &self,
         session: &Session,
         draft: &PostDraft,
@@ -291,27 +338,51 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
         // The key is supplied, never generated. A generated key hides which
         // record a lost response would have written, which is the difference
         // between a reconciliable outcome and a duplicate post.
+        //
+        // The write is `com.atproto.repo.putRecord` (`C-11`): AT Protocol's
+        // idempotent upsert for a client-chosen `rkey`. The strict
+        // `createRecord` this used before answers HTTP 400
+        // `RecordAlreadyExists` when the key already exists on a real PDS,
+        // which is exactly what a crash-resume or lost-response retry hits.
         let rkey =
             RecordKey::new(draft.rkey.clone()).map_err(|error| TransportError::Protocol {
                 detail: format!("invalid record key {:?}: {error}", draft.rkey),
             })?;
-        let input = create_record::InputData {
+        let input = put_record::InputData {
             collection: nsid(POST_COLLECTION)?,
             record: record_unknown(draft)?,
             repo: identifier(&session.did)?,
-            rkey: Some(rkey),
+            rkey,
             swap_commit: None,
-            validate: None,
+            swap_record: None,
+            validate: Some(true),
         };
-        let output = self
-            .client(Some(session))
+        let client = self.client(Some(session));
+        let output = match client
             .service
             .com
             .atproto
             .repo
-            .create_record(input.into())
+            .put_record(input.into())
             .await
-            .map_err(|error| classify(error, "createRecord"))?;
+        {
+            Ok(output) => output,
+            Err(error) => {
+                let classified = classify(error, "putRecord");
+                // Defensive fallback (`C-11`): a custom PDS may still
+                // answer a put at an existing key with a 400 key conflict.
+                // Settle from the stored record instead of failing the
+                // retry: read it back and return it only when its content
+                // matches this draft. A mismatch means the key is held by
+                // a different post, and the original 400 stands.
+                if is_record_conflict(&classified) {
+                    if let Some(created) = self.get_matching_record(session, draft).await {
+                        return Ok(created);
+                    }
+                }
+                return Err(classified);
+            }
+        };
         Ok(CreatedRecord {
             uri: output.uri.clone(),
             cid: output.cid.as_ref().to_string(),
@@ -384,7 +455,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
 }
 
 /// The `app.bsky.feed.post` record, with its `$type`, as the value
-/// `createRecord` needs.
+/// `putRecord` needs.
 fn record_unknown(draft: &PostDraft) -> Result<Unknown, TransportError> {
     let mut record = RecordData {
         created_at: atrium_api::types::string::Datetime::from_str(&draft.created_at).map_err(
@@ -494,6 +565,13 @@ fn identifier(value: &str) -> Result<AtIdentifier, TransportError> {
         .map_err(|error| TransportError::Protocol {
             detail: format!("invalid handle {value:?}: {error}"),
         })
+}
+
+/// Whether a classified failure is the HTTP 400 duplicate-`rkey` conflict
+/// a strict PDS answers a write at an existing key with (`C-11`).
+fn is_record_conflict(error: &TransportError) -> bool {
+    matches!(error, TransportError::Rejected { status: 400, detail }
+        if detail.contains("RecordAlreadyExists"))
 }
 
 /// Names the PDS uses when a credential, rather than a request, is the problem.
@@ -694,6 +772,20 @@ mod tests {
             matches!(classified, TransportError::NotFound { .. }),
             "{classified:?}"
         );
+    }
+
+    #[test]
+    fn a_record_already_exists_400_is_the_c11_conflict() {
+        let conflict = TransportError::Rejected {
+            status: 400,
+            detail: "putRecord answered HTTP 400 (RecordAlreadyExists: record exists)".to_owned(),
+        };
+        assert!(is_record_conflict(&conflict));
+        let other = TransportError::Rejected {
+            status: 400,
+            detail: "putRecord answered HTTP 400 (InvalidRequest: bad record)".to_owned(),
+        };
+        assert!(!is_record_conflict(&other));
     }
 
     #[test]
