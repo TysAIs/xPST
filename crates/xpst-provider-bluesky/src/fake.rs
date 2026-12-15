@@ -61,6 +61,8 @@ pub enum Call {
         /// The record key the request named.
         rkey: String,
     },
+    /// `com.atproto.server.refreshSession`.
+    RefreshSession,
     /// `com.atproto.repo.getRecord`.
     GetPost {
         /// The URI that was asked about.
@@ -79,6 +81,7 @@ impl Call {
     pub fn nsid(&self) -> &'static str {
         match self {
             Self::CreateSession { .. } => "com.atproto.server.createSession",
+            Self::RefreshSession => "com.atproto.server.refreshSession",
             Self::UploadBlob { .. } => "com.atproto.repo.uploadBlob",
             Self::CreatePost { .. } => "com.atproto.repo.createRecord",
             Self::PutPost { .. } => "com.atproto.repo.putRecord",
@@ -90,6 +93,11 @@ impl Call {
 
 struct FakeState {
     fail_session: Option<TransportError>,
+    fail_refresh: Option<TransportError>,
+    fail_upload_once: Option<TransportError>,
+    fail_create_once: Option<TransportError>,
+    fail_get_once: Option<TransportError>,
+    fail_delete_once: Option<TransportError>,
     fail_upload: Option<TransportError>,
     fail_create: Option<TransportError>,
     lose_create_response: Option<TransportError>,
@@ -115,6 +123,11 @@ struct FakeState {
 impl FakeState {
     fn reset_errors(&mut self) {
         self.fail_session = None;
+        self.fail_refresh = None;
+        self.fail_upload_once = None;
+        self.fail_create_once = None;
+        self.fail_get_once = None;
+        self.fail_delete_once = None;
         self.fail_upload = None;
         self.fail_create = None;
         self.lose_create_response = None;
@@ -178,6 +191,11 @@ impl FakeTransport {
         Self {
             state: std::sync::Arc::new(Mutex::new(FakeState {
                 fail_session: None,
+                fail_refresh: None,
+                fail_upload_once: None,
+                fail_create_once: None,
+                fail_get_once: None,
+                fail_delete_once: None,
                 fail_upload: None,
                 fail_create: None,
                 lose_create_response: None,
@@ -198,6 +216,36 @@ impl FakeTransport {
     /// Make `createSession` fail with `error`.
     pub fn fail_session(&self, error: TransportError) -> &Self {
         self.state().fail_session = Some(error);
+        self
+    }
+
+    /// Make `refreshSession` fail with `error`.
+    pub fn fail_refresh(&self, error: TransportError) -> &Self {
+        self.state().fail_refresh = Some(error);
+        self
+    }
+
+    /// Make the NEXT `uploadBlob` fail once with `error`, then succeed.
+    pub fn fail_upload_once(&self, error: TransportError) -> &Self {
+        self.state().fail_upload_once = Some(error);
+        self
+    }
+
+    /// Make the NEXT record write fail once with `error`, then succeed.
+    pub fn fail_create_once(&self, error: TransportError) -> &Self {
+        self.state().fail_create_once = Some(error);
+        self
+    }
+
+    /// Make the NEXT `getRecord` fail once with `error`, then succeed.
+    pub fn fail_get_once(&self, error: TransportError) -> &Self {
+        self.state().fail_get_once = Some(error);
+        self
+    }
+
+    /// Make the NEXT `deleteRecord` fail once with `error`, then succeed.
+    pub fn fail_delete_once(&self, error: TransportError) -> &Self {
+        self.state().fail_delete_once = Some(error);
         self
     }
 
@@ -399,8 +447,23 @@ impl BlueskyTransport for FakeTransport {
                 did: FAKE_DID.to_owned(),
                 handle: FAKE_HANDLE.to_owned(),
                 access_jwt: "fake-access-jwt".to_owned(),
+                refresh_jwt: Some("fake-refresh-jwt".to_owned()),
             }),
         }
+    }
+
+    async fn refresh_session(&self, _refresh_jwt: &str) -> Result<Session, TransportError> {
+        let mut state = self.state();
+        state.calls.push(Call::RefreshSession);
+        if let Some(error) = state.fail_refresh.clone() {
+            return Err(error);
+        }
+        Ok(Session {
+            did: FAKE_DID.to_owned(),
+            handle: FAKE_HANDLE.to_owned(),
+            access_jwt: "fake-access-jwt-refreshed".to_owned(),
+            refresh_jwt: Some("fake-refresh-jwt-2".to_owned()),
+        })
     }
 
     async fn upload_blob(
@@ -414,6 +477,9 @@ impl BlueskyTransport for FakeTransport {
             mime: mime.to_owned(),
             bytes: bytes.len(),
         });
+        if let Some(error) = state.fail_upload_once.take() {
+            return Err(error);
+        }
         if let Some(error) = state.fail_upload.clone() {
             return Err(error);
         }
@@ -435,6 +501,9 @@ impl BlueskyTransport for FakeTransport {
             images: draft.images.len(),
             rkey: draft.rkey.clone(),
         });
+        if let Some(error) = state.fail_create_once.take() {
+            return Err(error);
+        }
         if let Some(error) = state.fail_create.clone() {
             return Err(error);
         }
@@ -510,6 +579,9 @@ impl BlueskyTransport for FakeTransport {
     ) -> Result<PostRecordView, TransportError> {
         let mut state = self.state();
         state.calls.push(Call::GetPost { uri: uri.to_uri() });
+        if let Some(error) = state.fail_get_once.take() {
+            return Err(error);
+        }
         if let Some(error) = state.fail_get.clone() {
             return Err(error);
         }
@@ -524,6 +596,9 @@ impl BlueskyTransport for FakeTransport {
     async fn delete_post(&self, _session: &Session, uri: &AtUri) -> Result<(), TransportError> {
         let mut state = self.state();
         state.calls.push(Call::DeletePost { uri: uri.to_uri() });
+        if let Some(error) = state.fail_delete_once.take() {
+            return Err(error);
+        }
         if let Some(error) = state.fail_delete.clone() {
             return Err(error);
         }

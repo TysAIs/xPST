@@ -259,6 +259,17 @@ pub enum AuthFailure {
         /// What happened.
         detail: String,
     },
+    /// The PDS throttled the login itself (`C-09`): `createSession`
+    /// answered 429. This is NOT a generic retryable failure — looping
+    /// on it burns the 30-per-5-minutes `createSession` budget — so it
+    /// carries the parsed wait and maps to `FailureCode::RateLimited`.
+    RateLimited {
+        /// Seconds the PDS asked for, from the captured
+        /// `ratelimit-reset` / `Retry-After` headers, when it said.
+        retry_after_s: Option<u64>,
+        /// What happened.
+        detail: String,
+    },
 }
 
 /// What asking the platform about a recorded post produced.
@@ -343,23 +354,27 @@ pub struct BlueskyProvider<T: BlueskyTransport> {
     transport: T,
     credentials: BlueskyCredentials,
     capabilities: BlueskyCapabilities,
-    session: Mutex<Option<Session>>,
+    /// Shared across clones (`C-09`/`H-06`): a batch that clones the
+    /// provider per post must not `createSession` per clone — that is
+    /// the login-storm the 30/5min cap punishes.
+    session: std::sync::Arc<Mutex<Option<Session>>>,
 }
 
 impl<T: BlueskyTransport + Clone> Clone for BlueskyProvider<T> {
     /// A second handle on the same account.
     ///
-    /// The transport is cloned (a reqwest client is a handle, and the scripted
-    /// fake is a shared recorder), and the session cache starts empty: a clone
-    /// re-authenticates on first use rather than sharing a mutex across two
-    /// owners, which is what keeps `publish_live`'s "build the adapter lazily"
-    /// path free of interior-mutability surprises.
+    /// The transport is cloned (a reqwest client is a handle, and the
+    /// scripted fake is a shared recorder) and the session cache is
+    /// SHARED (`Arc`), so a clone reuses the session the original
+    /// authenticated with instead of spending another `createSession`
+    /// against the 30-per-5-minutes cap (`C-09` exit check: provider
+    /// clone shares session).
     fn clone(&self) -> Self {
         Self {
             transport: self.transport.clone(),
             credentials: self.credentials.clone(),
             capabilities: self.capabilities,
-            session: Mutex::new(None),
+            session: std::sync::Arc::clone(&self.session),
         }
     }
 }
@@ -371,7 +386,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             transport,
             credentials,
             capabilities: BlueskyCapabilities::REFERENCE,
-            session: Mutex::new(None),
+            session: std::sync::Arc::new(Mutex::new(None)),
         }
     }
 
@@ -483,6 +498,17 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                     detail: format!("BLUESKY_POST_FAILED: {detail}"),
                     retry_after_ms: None,
                 },
+                AuthFailure::RateLimited {
+                    retry_after_s,
+                    detail,
+                } => PublishOutcome::Failed {
+                    code: FailureCode::RateLimited,
+                    retryable: false,
+                    detail: format!("BLUESKY_POST_FAILED: {detail}"),
+                    retry_after_ms: retry_after_s
+                        .and_then(|s| i64::try_from(s).ok())
+                        .map(|s| s.saturating_mul(1000)),
+                },
             };
         }
         if !rkey::is_tid(rkey) {
@@ -528,6 +554,24 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
 
     /// Ask the PDS whether a recorded post is still there.
     pub async fn readback(&self, uri: &str) -> Readback {
+        // Pre-auth record-key validation (`M-02`, §4.3.5): a key that is
+        // not valid AT Protocol RecordKey syntax can never be asked
+        // about, and finding that out must not spend a session exchange.
+        if let Some(parsed) = AtUri::parse(uri) {
+            if !valid_record_key(&parsed.rkey) {
+                return Readback {
+                    state: ReadbackState::SubmittedUnconfirmed,
+                    post_uri: parsed.to_uri(),
+                    cid: None,
+                    handle: None,
+                    rkey: Some(parsed.rkey.clone()),
+                    detail: Some(format!(
+                        "invalid record key {:?}, so it cannot be asked about",
+                        parsed.rkey
+                    )),
+                };
+            }
+        }
         let Some(parsed) = AtUri::parse(uri) else {
             return Readback {
                 state: ReadbackState::SubmittedUnconfirmed,
@@ -553,39 +597,68 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 };
             }
         };
-        let handle = Some(session.handle.clone());
-        let rkey = Some(parsed.rkey.clone());
-        match self.transport.get_post(&session, &parsed).await {
-            Ok(view) => Readback {
-                state: ReadbackState::Verified,
-                post_uri: parsed.to_uri(),
-                cid: view.cid,
-                handle,
-                rkey,
-                detail: Some(match view.record_type {
-                    Some(record_type) => format!("the PDS returned the record ({record_type})"),
-                    None => "the PDS returned the record".to_owned(),
-                }),
-            },
-            Err(TransportError::NotFound { detail }) => Readback {
-                state: ReadbackState::NotFound,
-                post_uri: parsed.to_uri(),
-                cid: None,
-                handle,
-                rkey,
-                detail: Some(detail),
-            },
-            Err(error) => {
-                self.forget_session_if_rejected(&error).await;
-                Readback {
-                    state: ReadbackState::SubmittedUnconfirmed,
+        let mut session = session;
+        let mut retried = false;
+        loop {
+            let result = self.transport.get_post(&session, &parsed).await;
+            if let Err(error) = &result {
+                if error.is_expired_token() && !retried {
+                    retried = true;
+                    match self.recover_session(&session).await {
+                        Ok(fresh) => {
+                            session = fresh;
+                            continue;
+                        }
+                        Err(failure) => {
+                            return Readback {
+                                state: ReadbackState::SubmittedUnconfirmed,
+                                post_uri: parsed.to_uri(),
+                                cid: None,
+                                handle: Some(session.handle.clone()),
+                                rkey: Some(parsed.rkey.clone()),
+                                detail: Some(format!(
+                                    "the session could not be recovered: {}",
+                                    failure.detail()
+                                )),
+                            };
+                        }
+                    }
+                }
+            }
+            let handle = Some(session.handle.clone());
+            let rkey = Some(parsed.rkey.clone());
+            break match result {
+                Ok(view) => Readback {
+                    state: ReadbackState::Verified,
+                    post_uri: parsed.to_uri(),
+                    cid: view.cid,
+                    handle,
+                    rkey,
+                    detail: Some(match view.record_type {
+                        Some(record_type) => format!("the PDS returned the record ({record_type})"),
+                        None => "the PDS returned the record".to_owned(),
+                    }),
+                },
+                Err(TransportError::NotFound { detail }) => Readback {
+                    state: ReadbackState::NotFound,
                     post_uri: parsed.to_uri(),
                     cid: None,
                     handle,
                     rkey,
-                    detail: Some(format!("the readback failed: {}", error.detail())),
+                    detail: Some(detail),
+                },
+                Err(error) => {
+                    self.forget_session_if_rejected(&error).await;
+                    Readback {
+                        state: ReadbackState::SubmittedUnconfirmed,
+                        post_uri: parsed.to_uri(),
+                        cid: None,
+                        handle,
+                        rkey,
+                        detail: Some(format!("the readback failed: {}", error.detail())),
+                    }
                 }
-            }
+            };
         }
     }
 
@@ -606,6 +679,16 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
         // record may be deleted through this path. Any other collection
         // — a profile, a follow, a like — is refused BEFORE the session
         // exchange, so a guarded delete makes zero network calls.
+        if !valid_record_key(&parsed.rkey) {
+            return DeleteReport {
+                outcome: DeleteOutcome::Pending,
+                post_uri: parsed.to_uri(),
+                detail: Some(format!(
+                    "invalid record key {:?}, so nothing was deleted",
+                    parsed.rkey
+                )),
+            };
+        }
         if parsed.collection != capabilities::POST_COLLECTION {
             return DeleteReport {
                 outcome: DeleteOutcome::Refused,
@@ -627,7 +710,34 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 };
             }
         };
-        match self.transport.delete_post(&session, &parsed).await {
+        let mut session = session;
+        let mut retried = false;
+        let delete_result = loop {
+            let result = self.transport.delete_post(&session, &parsed).await;
+            match &result {
+                Err(error) if error.is_expired_token() && !retried => {
+                    retried = true;
+                    match self.recover_session(&session).await {
+                        Ok(fresh) => {
+                            session = fresh;
+                            continue;
+                        }
+                        Err(failure) => {
+                            return DeleteReport {
+                                outcome: DeleteOutcome::Pending,
+                                post_uri: parsed.to_uri(),
+                                detail: Some(format!(
+                                    "the session could not be recovered: {}",
+                                    failure.detail()
+                                )),
+                            };
+                        }
+                    }
+                }
+                _ => break result,
+            }
+        };
+        match delete_result {
             Ok(()) => DeleteReport {
                 outcome: DeleteOutcome::Deleted,
                 post_uri: parsed.to_uri(),
@@ -659,22 +769,74 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
     ) -> PublishOutcome {
         let session = match self.authenticate().await {
             Ok(session) => session,
-            Err(failure) => {
-                return match failure {
-                    AuthFailure::NeedsReauth { detail } => PublishOutcome::NeedsReauth { detail },
-                    AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
-                        code: FailureCode::Network,
-                        retryable,
-                        // The shipped `post_text` wraps whatever the session
-                        // layer raised: `BLUESKY_POST_FAILED: {exc}`, and the
-                        // session layer's own sentence is
-                        // `BLUESKY_SESSION_ERROR: …`.
-                        detail: format!("BLUESKY_POST_FAILED: {detail}"),
-                        retry_after_ms: None,
-                    },
-                };
-            }
+            Err(failure) => return Self::publish_auth_failure(failure),
         };
+        match self
+            .publish_attempt(&session, text, images, supplied_rkey)
+            .await
+        {
+            Ok(outcome) => outcome,
+            // `ExpiredToken` mid-publish (`H-06`): recover the session
+            // ONCE (refresh, falling back to one createSession) and
+            // retry the whole attempt ONCE. The write is a putRecord
+            // upsert at a content-derived key, so the retry cannot
+            // duplicate a post the first attempt landed.
+            Err(expired) => match self.recover_session(&session).await {
+                Ok(fresh) => match self
+                    .publish_attempt(&fresh, text, images, supplied_rkey)
+                    .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(second) => self.outcome_for(second, "POST").await,
+                },
+                Err(_) => self.outcome_for(expired, "POST").await,
+            },
+        }
+    }
+
+    /// The outcome for an authentication failure at publish time.
+    fn publish_auth_failure(failure: AuthFailure) -> PublishOutcome {
+        match failure {
+            AuthFailure::NeedsReauth { detail } => PublishOutcome::NeedsReauth { detail },
+            AuthFailure::Unavailable { retryable, detail } => PublishOutcome::Failed {
+                code: FailureCode::Network,
+                retryable,
+                // The shipped `post_text` wraps whatever the session
+                // layer raised: `BLUESKY_POST_FAILED: {exc}`, and the
+                // session layer's own sentence is
+                // `BLUESKY_SESSION_ERROR: …`.
+                detail: format!("BLUESKY_POST_FAILED: {detail}"),
+                retry_after_ms: None,
+            },
+            // A throttled login (`C-09`) is a rate limit, never a
+            // network failure: retrying immediately would loop into
+            // the createSession cap.
+            AuthFailure::RateLimited {
+                retry_after_s,
+                detail,
+            } => PublishOutcome::Failed {
+                code: FailureCode::RateLimited,
+                retryable: false,
+                detail: format!("BLUESKY_POST_FAILED: {detail}"),
+                retry_after_ms: retry_after_s
+                    .and_then(|s| i64::try_from(s).ok())
+                    .map(|s| s.saturating_mul(1000)),
+            },
+        }
+    }
+
+    /// One publish attempt against `session`. An `ExpiredToken`
+    /// transport failure is returned as `Err` so the caller can run
+    /// the single recovery-and-retry (`H-06`); every other failure is
+    /// already the caller's outcome.
+    async fn publish_attempt(
+        &self,
+        session: &Session,
+        text: &str,
+        images: &[PreparedImage<'_>],
+        supplied_rkey: Option<&str>,
+    ) -> Result<PublishOutcome, TransportError> {
+        let session = session.clone();
 
         let mut attachments = Vec::with_capacity(images.len());
         for image in images {
@@ -687,7 +849,10 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                     blob,
                     alt: image.alt.to_owned(),
                 }),
-                Err(error) => return self.outcome_for(error, "BLOB_UPLOAD").await,
+                Err(error) if error.is_expired_token() => return Err(error),
+                Err(error) => {
+                    return Ok(self.outcome_for(error, "BLOB_UPLOAD").await);
+                }
             }
         }
 
@@ -707,7 +872,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
 
         let candidate_uri = draft.at_uri(&session.did);
 
-        match self.transport.put_post(&session, &draft).await {
+        Ok(match self.transport.put_post(&session, &draft).await {
             Ok(created) => {
                 let kind = if images.is_empty() {
                     PublishedKind::Text
@@ -730,6 +895,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             // may exist, and because the rkey was derived from this content the
             // URI it would occupy is known exactly — so say that instead of
             // choosing between "published" and "failed to send".
+            Err(error) if error.is_expired_token() => return Err(error),
             Err(error) if error.may_have_been_written() => {
                 PublishOutcome::Unconfirmed(Unconfirmed::new(
                     Platform::Bluesky,
@@ -748,7 +914,50 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 ))
             }
             Err(error) => self.outcome_for(error, "POST").await,
+        })
+    }
+
+    /// Recover from an expired session (`H-06`, §4.2.3): try
+    /// `refreshSession` ONCE; if the refresh itself is rejected with
+    /// `ExpiredToken`/`InvalidToken`, try `createSession` ONCE. The
+    /// recovered session replaces the shared cache. A 429 or an
+    /// invalid password never loops: it is returned as the failure.
+    async fn recover_session(&self, failed: &Session) -> Result<Session, AuthFailure> {
+        {
+            let guard = self.session.lock().await;
+            if let Some(cached) = guard.as_ref() {
+                if cached.access_jwt != failed.access_jwt {
+                    // Another task already recovered this session.
+                    return Ok(cached.clone());
+                }
+            }
         }
+        if let Some(refresh_jwt) = failed.refresh_jwt.clone() {
+            match self.transport.refresh_session(&refresh_jwt).await {
+                Ok(fresh) => {
+                    *self.session.lock().await = Some(fresh.clone());
+                    return Ok(fresh);
+                }
+                Err(error)
+                    if error.detail().contains("ExpiredToken")
+                        || error.detail().contains("InvalidToken") =>
+                {
+                    // The refresh token is dead too: fall through to
+                    // the single createSession below.
+                }
+                Err(error) => return Err(AuthFailure::from_transport(error)),
+            }
+        }
+        let fresh = self
+            .transport
+            .create_session(
+                &self.credentials.identifier,
+                self.credentials.app_password.expose(),
+            )
+            .await
+            .map_err(AuthFailure::from_transport)?;
+        *self.session.lock().await = Some(fresh.clone());
+        Ok(fresh)
     }
 
     /// Translate a transport failure into the outcome a caller has to act on.
@@ -799,6 +1008,7 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             TransportError::Upstream { .. } => FailureCode::Upstream,
             TransportError::Network { .. } => FailureCode::Network,
             TransportError::Rejected { .. }
+            | TransportError::AccountSuspended { .. }
             | TransportError::NotFound { .. }
             | TransportError::Protocol { .. } => FailureCode::Rejected,
             TransportError::CredentialsRejected { .. } | TransportError::Unauthorized { .. } => {
@@ -914,6 +1124,34 @@ fn record_key(
 
 impl AuthFailure {
     fn from_transport(error: TransportError) -> Self {
+        // A throttled login stays a rate limit (`C-09`), never a
+        // retryable network failure.
+        if let TransportError::RateLimited {
+            retry_after_s,
+            detail,
+        } = &error
+        {
+            return Self::RateLimited {
+                retry_after_s: *retry_after_s,
+                detail: format!("createSession answered HTTP 429 ({detail})"),
+            };
+        }
+        if let TransportError::AccountSuspended { detail } = &error {
+            return Self::Unavailable {
+                retryable: false,
+                detail: format!("BLUESKY_ACCOUNT_SUSPENDED: {detail}"),
+            };
+        }
+        // `AuthFactorTokenRequired` (`M-05`): the fix is a dedicated
+        // app password, stated plainly.
+        if error.detail().contains("AuthFactorTokenRequired") {
+            return Self::NeedsReauth {
+                detail: "BLUESKY_AUTH_FAILED: the PDS requires an auth factor token \
+                     (AuthFactorTokenRequired). Create a dedicated app password in \
+                     Bluesky Settings → App Passwords and run `xpst auth bluesky` again."
+                    .to_owned(),
+            };
+        }
         if error.needs_reauth() {
             // The shipped `_create_session` sentence, verbatim: it names the PDS's
             // own error name and message, then the fix. `error.detail()` is the
@@ -976,9 +1214,25 @@ impl AuthFailure {
     /// The message a surface should show.
     pub fn detail(&self) -> &str {
         match self {
-            Self::NeedsReauth { detail } | Self::Unavailable { detail, .. } => detail,
+            Self::NeedsReauth { detail }
+            | Self::Unavailable { detail, .. }
+            | Self::RateLimited { detail, .. } => detail,
         }
     }
+}
+
+/// Whether `key` is valid AT Protocol RecordKey syntax: 1–512 chars
+/// of `[A-Za-z0-9._~:-]`, and neither `.` nor `..` (`M-02` pre-auth
+/// validation; the §4.3.5 alternative to a strict TID check, since
+/// record keys are not all TIDs).
+fn valid_record_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 512
+        && key != "."
+        && key != ".."
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b':' | b'-'))
 }
 
 /// The `error: message` pair out of a transport detail, as the shipped

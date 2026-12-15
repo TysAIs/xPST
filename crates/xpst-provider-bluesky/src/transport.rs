@@ -27,6 +27,47 @@ pub struct Session {
     pub handle: String,
     /// The access JWT sent as `Authorization: Bearer …`.
     pub access_jwt: String,
+    /// The refresh JWT for `com.atproto.server.refreshSession` (`H-06`).
+    ///
+    /// Bearer-equivalent like the access token, so it is redacted in
+    /// `Debug` and is `None` only for a session a transport built without
+    /// one (the provider then falls back to a fresh `createSession`).
+    pub refresh_jwt: Option<String>,
+}
+
+/// Raw rate-limit headers captured off a response BEFORE `atrium-api`
+/// discards them (`C-09`, part-providers §4.2).
+///
+/// The XRPC error type carries no headers, so the live transport parks
+/// these in a side channel at the HTTP seam and the classifier reads
+/// them back when it builds a `RateLimited` error.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RateLimitMeta {
+    /// `Retry-After`, already resolved to delta-seconds.
+    pub retry_after_s: Option<u64>,
+    /// `ratelimit-reset`: Unix epoch seconds when the window resets.
+    pub reset_epoch_s: Option<u64>,
+    /// `ratelimit-remaining`.
+    pub remaining: Option<u64>,
+    /// `ratelimit-limit`.
+    pub limit: Option<u64>,
+}
+
+impl RateLimitMeta {
+    /// The wait the PDS is asking for: the longer of the explicit
+    /// `Retry-After` delta and the time until `ratelimit-reset`.
+    #[must_use]
+    pub fn retry_after_seconds(&self, now_unix: u64) -> Option<u64> {
+        let from_reset = self
+            .reset_epoch_s
+            .map(|reset| reset.saturating_sub(now_unix));
+        match (self.retry_after_s, from_reset) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
 }
 
 impl fmt::Debug for Session {
@@ -35,6 +76,10 @@ impl fmt::Debug for Session {
             .field("did", &self.did)
             .field("handle", &self.handle)
             .field("access_jwt", &"<redacted>")
+            .field(
+                "refresh_jwt",
+                &self.refresh_jwt.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -202,6 +247,14 @@ pub enum TransportError {
         /// The PDS's own error name and message.
         detail: String,
     },
+    /// The account itself is suspended or taken down (`AccountTakedown` /
+    /// `AccountDeactivated`, `M-05`): permanent, never retried, and not a
+    /// credential problem a fresh app password can fix.
+    #[error("account suspended: {detail}")]
+    AccountSuspended {
+        /// The PDS's own error name and message.
+        detail: String,
+    },
     /// The record is not there.
     #[error("not found: {detail}")]
     NotFound {
@@ -246,6 +299,7 @@ impl TransportError {
             Self::RateLimited { .. } | Self::Upstream { .. } | Self::Network { .. } => true,
             Self::CredentialsRejected { .. }
             | Self::Unauthorized { .. }
+            | Self::AccountSuspended { .. }
             | Self::NotFound { .. }
             | Self::Rejected { .. }
             | Self::Protocol { .. } => false,
@@ -285,6 +339,7 @@ impl TransportError {
         match self {
             Self::CredentialsRejected { detail }
             | Self::Unauthorized { detail }
+            | Self::AccountSuspended { detail }
             | Self::RateLimited { detail, .. }
             | Self::NotFound { detail }
             | Self::Upstream { detail, .. }
@@ -292,6 +347,17 @@ impl TransportError {
             | Self::Network { detail }
             | Self::Protocol { detail } => detail,
         }
+    }
+}
+
+impl TransportError {
+    /// Whether this failure is an `ExpiredToken` answer (`H-06`): the one
+    /// auth failure a single `refreshSession` → `createSession` recovery
+    /// may retry. `InvalidToken` at the *operation* level is not retried
+    /// here — it is the recovery path's own failure signal.
+    #[must_use]
+    pub fn is_expired_token(&self) -> bool {
+        matches!(self, Self::Unauthorized { detail } if detail.contains("ExpiredToken"))
     }
 }
 
@@ -307,6 +373,17 @@ pub trait BlueskyTransport: Send + Sync {
         identifier: &str,
         app_password: &str,
     ) -> Result<Session, TransportError>;
+
+    /// Exchange a refresh JWT for a fresh session
+    /// (`com.atproto.server.refreshSession`, `H-06`).
+    ///
+    /// The default refuses: a transport that cannot refresh forces the
+    /// provider's fallback (one fresh `createSession`), never a loop.
+    async fn refresh_session(&self, _refresh_jwt: &str) -> Result<Session, TransportError> {
+        Err(TransportError::Protocol {
+            detail: "this transport does not implement refreshSession".to_owned(),
+        })
+    }
 
     /// Upload one image blob and return the reference the record will hold.
     async fn upload_blob(

@@ -155,6 +155,8 @@ pub enum RefusalCode {
     ImageTooLarge,
     /// One image is not a type the PDS accepts.
     ImageUnsupportedType,
+    /// One image carries zero bytes (`M-02`).
+    EmptyImage,
     /// Video was requested, and video is not a record this adapter writes.
     VideoNeedsVideoService,
 }
@@ -170,6 +172,7 @@ impl RefusalCode {
             Self::TooManyImages => "too_many_images",
             Self::ImageTooLarge => "image_too_large",
             Self::ImageUnsupportedType => "image_unsupported_type",
+            Self::EmptyImage => "empty_image",
             Self::VideoNeedsVideoService => "video_needs_video_service",
         }
     }
@@ -353,7 +356,34 @@ pub fn mime_for_filename(filename: &str) -> Option<&'static str> {
 ///
 /// Returns the MIME type to upload it as. Both checks happen before any network
 /// call, so a refused image never becomes a half-published post.
+/// The MIME type the bytes' magic numbers declare, when they declare
+/// one of the four supported formats (`M-02` sniffing).
+#[must_use]
+pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else {
+        None
+    }
+}
+
 pub fn check_image(filename: &str, bytes: &[u8]) -> Result<&'static str, Refusal> {
+    // A zero-byte image is refused before anything else (`M-02`):
+    // uploading it would mint a blob no reader can render.
+    if bytes.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::EmptyImage,
+            format!("BLUESKY_EMPTY_IMAGE: {filename} is 0 bytes; there is no image to upload."),
+            Some(0),
+            None,
+        ));
+    }
     let Some(mime) = mime_for_filename(filename) else {
         let extension = filename
             .rsplit_once('.')
@@ -369,6 +399,23 @@ pub fn check_image(filename: &str, bytes: &[u8]) -> Result<&'static str, Refusal
             None,
         ));
     };
+    // Magic-byte contradiction (`M-02`): bytes that ARE one supported
+    // format while the filename claims another are refused — the PDS
+    // would store the sniffed type and the post would render wrong.
+    // Bytes matching no known signature are not second-guessed here.
+    if let Some(sniffed) = sniff_mime(bytes) {
+        if sniffed != mime {
+            return Err(Refusal::new(
+                RefusalCode::ImageUnsupportedType,
+                format!(
+                    "BLUESKY_IMAGE_REJECTED: {filename} is named as {mime} but its bytes \
+                     are {sniffed}. Rename it to match its real format and try again."
+                ),
+                None,
+                None,
+            ));
+        }
+    }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(Refusal::new(
             RefusalCode::ImageTooLarge,

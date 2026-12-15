@@ -43,8 +43,8 @@ use xpst_provider::http::{
 
 use crate::capabilities::POST_COLLECTION;
 use crate::transport::{
-    AtUri, BlobRef, BlueskyTransport, CreatedRecord, PostDraft, PostRecordView, Session,
-    TransportError,
+    AtUri, BlobRef, BlueskyTransport, CreatedRecord, PostDraft, PostRecordView, RateLimitMeta,
+    Session, TransportError,
 };
 
 /// The default service entryway.
@@ -81,6 +81,10 @@ pub struct AtriumTransport<A: HttpAdapter = ReqwestAdapter> {
     /// expired mid-post (`BLUESKY_POST_FAILED: HTTP 401`). Both arrive as
     /// `needs_reauth`; only the first is the uploader's own auth sentence.
     last_session_error: std::sync::Mutex<Option<TransportError>>,
+    /// The last response's raw rate-limit headers (`C-09`): `atrium-api`
+    /// discards headers on error, so `HttpXrpc` parks them here and
+    /// `classify`'s 429 result is completed from this side channel.
+    rate_limit: std::sync::Arc<std::sync::Mutex<Option<RateLimitMeta>>>,
 }
 
 impl<A: HttpAdapter + Clone> Clone for AtriumTransport<A> {
@@ -95,6 +99,7 @@ impl<A: HttpAdapter + Clone> Clone for AtriumTransport<A> {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone(),
             ),
+            rate_limit: std::sync::Arc::clone(&self.rate_limit),
         }
     }
 }
@@ -124,6 +129,7 @@ impl<A: HttpAdapter + Sync> AtriumTransport<A> {
             service: normalize_service(service),
             adapter,
             last_session_error: std::sync::Mutex::new(None),
+            rate_limit: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -141,12 +147,43 @@ impl<A: HttpAdapter + Sync> AtriumTransport<A> {
         HttpXrpc {
             adapter: &self.adapter,
             base: self.service.clone(),
+            rate_limit: std::sync::Arc::clone(&self.rate_limit),
             token: session.map(|session| session.access_jwt.clone()),
         }
     }
 
     fn client(&self, session: Option<&Session>) -> AtpServiceClient<HttpXrpc<&A>> {
         AtpServiceClient::new(self.xrpc(session))
+    }
+
+    /// Complete a 429 classification from the captured headers
+    /// (`C-09`): `retry_after_s = max(Retry-After, reset - now)`.
+    fn apply_rate_limit(&self, error: TransportError) -> TransportError {
+        if let TransportError::RateLimited {
+            retry_after_s: None,
+            detail,
+        } = error
+        {
+            let meta = *self
+                .rate_limit
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(meta) = meta {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                return TransportError::RateLimited {
+                    retry_after_s: meta.retry_after_seconds(now),
+                    detail,
+                };
+            }
+            return TransportError::RateLimited {
+                retry_after_s: None,
+                detail,
+            };
+        }
+        error
     }
 
     /// The `C-11` fallback read: fetch the record at the draft's `rkey`
@@ -201,6 +238,10 @@ impl<A: HttpAdapter + Sync> AtriumTransport<A> {
 struct HttpXrpc<A> {
     adapter: A,
     base: String,
+    /// Side channel for raw rate-limit headers (`C-09`), shared with
+    /// the owning transport: filled on EVERY response, read back by
+    /// the transport when an error classifies as 429.
+    rate_limit: std::sync::Arc<std::sync::Mutex<Option<RateLimitMeta>>>,
     /// The bearer token for this exchange, when the call needs authentication.
     ///
     /// Never rendered: this struct has no `Debug`, and the token is used only to
@@ -237,6 +278,43 @@ impl<A: HttpAdapter + Send + Sync> HttpClient for HttpXrpc<A> {
                 .push((name.as_str().to_owned(), value_to_string(value)));
         }
         let answer = self.adapter.execute(prepared).await?;
+        // Capture the raw rate-limit headers NOW (`C-09`): once this
+        // response is handed to atrium-api, an error answer loses its
+        // headers and a 429 becomes a wait with no number.
+        {
+            let mut meta = RateLimitMeta::default();
+            let mut seen = false;
+            for (name, value) in &answer.headers {
+                match name.to_ascii_lowercase().as_str() {
+                    "retry-after" => {
+                        if let Some(parsed) = xpst_provider::http::RetryAfter::parse(value) {
+                            meta.retry_after_s =
+                                Some(parsed.delay(std::time::SystemTime::now()).as_secs());
+                            seen = true;
+                        }
+                    }
+                    "ratelimit-reset" => {
+                        meta.reset_epoch_s = value.trim().parse().ok();
+                        seen = seen || meta.reset_epoch_s.is_some();
+                    }
+                    "ratelimit-remaining" => {
+                        meta.remaining = value.trim().parse().ok();
+                        seen = seen || meta.remaining.is_some();
+                    }
+                    "ratelimit-limit" => {
+                        meta.limit = value.trim().parse().ok();
+                        seen = seen || meta.limit.is_some();
+                    }
+                    _ => {}
+                }
+            }
+            if seen {
+                *self
+                    .rate_limit
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(meta);
+            }
+        }
         let mut out =
             http::Response::builder().status(http::StatusCode::from_u16(answer.status).map_err(
                 |error| TransportError::Protocol {
@@ -289,7 +367,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             .create_session(input.into())
             .await
             .map_err(|error| {
-                let error = classify(error, "createSession");
+                let error = self.apply_rate_limit(classify(error, "createSession"));
                 *self
                     .last_session_error
                     .lock()
@@ -300,6 +378,35 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             did: output.did.as_str().to_owned(),
             handle: output.handle.as_str().to_owned(),
             access_jwt: output.access_jwt.clone(),
+            refresh_jwt: Some(output.refresh_jwt.clone()),
+        })
+    }
+
+    async fn refresh_session(&self, refresh_jwt: &str) -> Result<Session, TransportError> {
+        // `refreshSession` authenticates with the REFRESH token:
+        // atrium-api asks the XrpcClient for the token with
+        // `is_refresh == true`, and HttpXrpc serves the one token it
+        // was built with — so this exchange is built around the
+        // refresh JWT, not a session.
+        let xrpc = HttpXrpc {
+            adapter: &self.adapter,
+            base: self.service.clone(),
+            rate_limit: std::sync::Arc::clone(&self.rate_limit),
+            token: Some(refresh_jwt.to_owned()),
+        };
+        let output = AtpServiceClient::new(xrpc)
+            .service
+            .com
+            .atproto
+            .server
+            .refresh_session()
+            .await
+            .map_err(|error| self.apply_rate_limit(classify(error, "refreshSession")))?;
+        Ok(Session {
+            did: output.did.as_str().to_owned(),
+            handle: output.handle.as_str().to_owned(),
+            access_jwt: output.access_jwt.clone(),
+            refresh_jwt: Some(output.refresh_jwt.clone()),
         })
     }
 
@@ -321,7 +428,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
                 encoding: Some(mime.to_owned()),
             })
             .await
-            .map_err(|error| classify(error, "uploadBlob"))?;
+            .map_err(|error| self.apply_rate_limit(classify(error, "uploadBlob")))?;
         match response {
             OutputDataOrBytes::Data(output) => blob_ref(output.blob.clone()),
             OutputDataOrBytes::Bytes(_) => Err(TransportError::Protocol {
@@ -368,7 +475,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
         {
             Ok(output) => output,
             Err(error) => {
-                let classified = classify(error, "putRecord");
+                let classified = self.apply_rate_limit(classify(error, "putRecord"));
                 // Defensive fallback (`C-11`): a custom PDS may still
                 // answer a put at an existing key with a 400 key conflict.
                 // Settle from the stored record instead of failing the
@@ -411,7 +518,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             .repo
             .get_record(parameters.into())
             .await
-            .map_err(|error| classify(error, "getRecord"))?;
+            .map_err(|error| self.apply_rate_limit(classify(error, "getRecord")))?;
         let record_type = serde_json::to_value(&output.value).ok().and_then(|value| {
             value
                 .get("$type")
@@ -442,7 +549,7 @@ impl<A: HttpAdapter + Send + Sync> BlueskyTransport for AtriumTransport<A> {
             .repo
             .delete_record(input.into())
             .await
-            .map_err(|error| classify(error, "deleteRecord"))?;
+            .map_err(|error| self.apply_rate_limit(classify(error, "deleteRecord")))?;
         Ok(())
     }
 
@@ -510,7 +617,14 @@ fn record_unknown(draft: &PostDraft) -> Result<Unknown, TransportError> {
                 image: AtBlobRef::Typed(TypedBlobRef::Blob(atrium_api::types::Blob {
                     r#ref: atrium_api::types::CidLink(*cid.as_ref()),
                     mime_type: attachment.blob.mime.clone(),
-                    size: attachment.blob.size as usize,
+                    size: usize::try_from(attachment.blob.size).map_err(|_| {
+                        TransportError::Protocol {
+                            detail: format!(
+                                "blob size {} does not fit this platform's usize",
+                                attachment.blob.size
+                            ),
+                        }
+                    })?,
                 })),
             }));
         }
@@ -575,12 +689,15 @@ fn is_record_conflict(error: &TransportError) -> bool {
 }
 
 /// Names the PDS uses when a credential, rather than a request, is the problem.
-const AUTH_ERROR_NAMES: [&str; 5] = [
+const AUTH_ERROR_NAMES: [&str; 6] = [
     "AuthenticationRequired",
     "InvalidIdentifier",
     "InvalidPassword",
     "InvalidToken",
     "ExpiredToken",
+    // `M-05`: the remedy is a dedicated app password, which the
+    // provider words from this name; the class is needs-reauth.
+    "AuthFactorTokenRequired",
 ];
 
 /// Turn an XRPC failure into the class a caller has to act on.
@@ -603,6 +720,12 @@ where
             // happens to contain goes through the same redaction as ours.
             let detail = redact_text(&detail);
             let code = status.as_u16();
+            // `M-05`: a taken-down or deactivated account is a
+            // permanent suspension, never a retry and never a
+            // credential problem.
+            if name == "AccountTakedown" || name == "AccountDeactivated" {
+                return TransportError::AccountSuspended { detail };
+            }
             if code == 401 || AUTH_ERROR_NAMES.contains(&name.as_str()) {
                 return TransportError::Unauthorized { detail };
             }

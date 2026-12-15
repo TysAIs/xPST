@@ -35,6 +35,15 @@ pub fn link_facets(text: &str) -> Vec<LinkFacet> {
             }
             end = start + offset + ch.len_utf8();
         }
+        // Word boundary (`M-02`): a scheme glued to a word character
+        // (`foohttps://bar.com`) is not a link a reader typed.
+        if start > 0 {
+            let before = text[..start].chars().next_back();
+            if before.is_some_and(|ch| ch.is_alphanumeric()) {
+                cursor = start + 1;
+                continue;
+            }
+        }
         let token = trim_trailing(&text[start..end]);
         if has_host(token) {
             let stop = start + token.len();
@@ -62,7 +71,32 @@ fn find_prefix(text: &str, from: usize) -> Option<usize> {
 }
 
 fn trim_trailing(token: &str) -> &str {
-    token.trim_end_matches(|ch| TRAILING.contains(ch))
+    // Balanced parentheses (`M-02`): a trailing `)` that closes a `(`
+    // inside the URL belongs to the URL (Wikipedia titles); an
+    // unmatched one is sentence punctuation and is trimmed, as are
+    // trailing non-ASCII characters (an emoji glued to a URL).
+    let mut end = token.len();
+    loop {
+        let trimmed = token[..end].trim_end_matches(|ch: char| !ch.is_ascii());
+        end = trimmed.len();
+        let Some(last) = token[..end].chars().next_back() else {
+            return &token[..end];
+        };
+        if last == ')' {
+            let opens = token[..end].matches('(').count();
+            let closes = token[..end].matches(')').count();
+            if closes > opens {
+                end -= 1;
+                continue;
+            }
+            return &token[..end];
+        }
+        if TRAILING.contains(last) {
+            end -= last.len_utf8();
+            continue;
+        }
+        return &token[..end];
+    }
 }
 
 fn has_host(token: &str) -> bool {

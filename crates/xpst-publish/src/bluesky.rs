@@ -40,7 +40,7 @@ use xpst_pipeline::outcome::FailureClass;
 use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOutcome};
 use xpst_provider_bluesky::{
     delivery_rkey, AtUri, BlueskyCredentials, BlueskyProvider, BlueskyTransport, DeleteReport,
-    FailureCode, PublishOutcome, Readback, ReadbackState, TransportError,
+    FailureCode, ImageInput, PublishOutcome, Readback, ReadbackState, TransportError,
 };
 
 /// The platform id this adapter publishes to.
@@ -114,6 +114,87 @@ impl<T: BlueskyTransport> BlueskyPublisher<T> {
 /// Bluesky is native async, so — unlike X — there is no `spawn_blocking`
 /// boundary: the calls are awaited directly.
 impl<T: BlueskyTransport> BlueskyPublisher<T> {
+    /// Map a `publish_images` outcome onto the pipeline vocabulary,
+    /// with the same shapes the text path reports (`H-10` wiring).
+    fn map_image_outcome(&self, outcome: PublishOutcome, image_count: usize) -> ProviderOutcome {
+        match outcome {
+            PublishOutcome::Published(post) => {
+                let handle = post
+                    .url
+                    .as_deref()
+                    .and_then(|url| url.strip_prefix("https://bsky.app/profile/"))
+                    .and_then(|rest| rest.split('/').next())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| self.provider.credentials().identifier.clone());
+                let rkey = post.uri.rsplit('/').next().unwrap_or_default().to_owned();
+                let mut metadata = serde_json::Map::new();
+                metadata.insert("cid".to_owned(), serde_json::json!(post.cid));
+                metadata.insert("content_type".to_owned(), serde_json::json!("image"));
+                metadata.insert("handle".to_owned(), serde_json::json!(handle.clone()));
+                metadata.insert("images".to_owned(), serde_json::json!(image_count));
+                metadata.insert("rkey".to_owned(), serde_json::json!(rkey));
+                ProviderOutcome::Published {
+                    post_id: post.uri,
+                    url: post.url,
+                    cid: Some(post.cid),
+                    handle: Some(handle),
+                    metadata,
+                }
+            }
+            PublishOutcome::Refused(refusal) => ProviderOutcome::Refused {
+                code: format!("BLUESKY_{}", refusal.code.as_str().to_uppercase()),
+                detail: refusal.message,
+            },
+            PublishOutcome::NeedsReauth { detail } => ProviderOutcome::Failed {
+                class: FailureClass::Permanent,
+                code: "BLUESKY_NEEDS_REAUTH".to_owned(),
+                detail: xpst_core::errors::truncate_error(&detail),
+                metadata: serde_json::json!({"code": "rejected"}),
+                declared_retryable: true,
+            },
+            PublishOutcome::Unconfirmed(unconfirmed) => {
+                ProviderOutcome::unknown(xpst_core::errors::truncate_error(&unconfirmed.detail))
+            }
+            PublishOutcome::Failed {
+                code,
+                retryable,
+                detail,
+                retry_after_ms,
+            } => {
+                let detail = xpst_core::errors::truncate_error(&detail);
+                if code == FailureCode::RateLimited {
+                    let mut metadata = serde_json::Map::new();
+                    metadata.insert("code".to_owned(), serde_json::json!("rate_limited"));
+                    metadata.insert(
+                        "retry_after_s".to_owned(),
+                        serde_json::json!(retry_after_ms.map(|ms| ms / 1000)),
+                    );
+                    metadata.insert("status".to_owned(), serde_json::json!(429));
+                    ProviderOutcome::RateLimited {
+                        retry_after_ms,
+                        detail,
+                        metadata,
+                    }
+                } else {
+                    ProviderOutcome::Failed {
+                        class: if retryable {
+                            FailureClass::Retryable
+                        } else {
+                            FailureClass::Permanent
+                        },
+                        code: format!("BLUESKY_{}", code.as_str().to_uppercase()),
+                        detail,
+                        metadata: serde_json::json!({
+                            "code": code.as_str(),
+                            "retry_after_s": retry_after_ms.map(|ms| ms / 1000),
+                        }),
+                        declared_retryable: true,
+                    }
+                }
+            }
+        }
+    }
+
     /// Read back one known AT-URI in full: the provider's [`Readback`]
     /// verbatim, carrying the record's `cid`, the session `handle` and
     /// the `rkey` (`H-03`) alongside the tri-state answer.
@@ -180,6 +261,39 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
     }
 
     async fn publish(&self, intent: &DestinationIntent) -> ProviderOutcome {
+        // Image and carousel intents go to `publish_images` (`H-10`):
+        // refusing them with the video sentence was the defect §4.3.1
+        // names. The media bytes are read here, at the adapter seam
+        // that owns the filesystem; the provider checks every limit
+        // before the first upload.
+        if matches!(
+            intent.content_type,
+            xpst_core::content::ContentType::Image | xpst_core::content::ContentType::Carousel
+        ) {
+            let mut inputs = Vec::with_capacity(intent.media.len());
+            for media in &intent.media {
+                let filename = media
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&media.path)
+                    .to_owned();
+                match tokio::fs::read(&media.path).await {
+                    Ok(bytes) => inputs.push(ImageInput::new(filename, bytes)),
+                    Err(error) => {
+                        return ProviderOutcome::Failed {
+                            class: FailureClass::Permanent,
+                            code: "BLUESKY_MEDIA_READ_FAILED".to_owned(),
+                            detail: format!("could not read image {}: {error}", media.path),
+                            metadata: serde_json::json!({"code": "media_read_failed"}),
+                            declared_retryable: true,
+                        };
+                    }
+                }
+            }
+            let outcome = self.provider.publish_images(&inputs, &intent.caption).await;
+            return self.map_image_outcome(outcome, inputs.len());
+        }
         // A video is not a record this adapter writes. Refusing here (rather than
         // letting the route planner be the only guard) is the uploader-side
         // second check design §2.4 asks for: a caller that bypassed the plan
@@ -205,7 +319,16 @@ impl<T: BlueskyTransport + 'static> DestinationPublisher for BlueskyPublisher<T>
                 // `{cid, content_type, handle, images, rkey}` — the fields the
                 // uploader reported — and the MCP document serves it verbatim.
                 // `rkey` is the record key an agent needs to delete the post.
-                let handle = self.provider.credentials().identifier.clone();
+                // `L-02`: the receipt handle is the SESSION's handle
+                // (the provider built the permalink from it), not the
+                // configured identifier, which may be a DID.
+                let handle = post
+                    .url
+                    .as_deref()
+                    .and_then(|url| url.strip_prefix("https://bsky.app/profile/"))
+                    .and_then(|rest| rest.split('/').next())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| self.provider.credentials().identifier.clone());
                 let rkey = post.uri.rsplit('/').next().unwrap_or_default().to_owned();
                 let mut metadata = serde_json::Map::new();
                 metadata.insert("cid".to_owned(), serde_json::json!(post.cid));

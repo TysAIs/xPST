@@ -25,3 +25,6 @@ state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a6
 state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
 chunk 8, commit: see git log (this commit), test: cargo test -p xpst-provider-bluesky = 77 passed (12 unit incl. 1 new C-11 conflict classify, 6 idempotent_c8 new, 4 live_transport incl. putRecord wire, 10 readback_delete_c7, 12 outcomes, 20 publish, 7 pure, 5 unconfirmed, 1 doc); cargo test -p xpst-publish = 212 passed (baseline 211 + 1 new bluesky_idempotent_c8); fmt+clippy clean on both crates
 state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+chunk 9, commit: see git log (this commit), test: cargo test -p xpst-provider-bluesky = 91 passed (14 rate_limit_c9 new, 12 unit, 6 idempotent_c8, 4 live_transport, 12 outcomes, 20 publish, 7 pure, 10 readback_delete_c7, 5 unconfirmed, 1 doc); cargo test -p xpst-publish = 213 passed (baseline 212 + 1 new bluesky_images_c9); fmt+clippy clean on both crates
+state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d

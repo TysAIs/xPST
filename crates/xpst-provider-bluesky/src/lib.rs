@@ -62,7 +62,7 @@ pub use provider::{
 pub use rkey::{is_tid, tid_from_parts};
 pub use transport::{
     AtUri, BlobRef, BlueskyTransport, CreatedRecord, ImageAttachment, LinkFacet, PostDraft,
-    PostRecordView, Session, TransportError,
+    PostRecordView, RateLimitMeta, Session, TransportError,
 };
 
 /// The record key a delivery identity maps to, as a TID the PDS accepts.
