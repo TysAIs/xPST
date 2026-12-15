@@ -88,13 +88,23 @@ impl DuplicatePolicy {
     }
 
     /// Whether a post made at `posted_at` still counts at `now`.
+    ///
+    /// `i64::try_from`, not `window as i64` (`M-06`): a window above
+    /// `i64::MAX` seconds cast to `i64` wraps *negative*, so every comparison
+    /// against it is false and the documented rule silently stops applying. A
+    /// window that large exceeds the Unix epoch span, so the honest answer is
+    /// "always active".
     #[must_use]
     pub fn is_active(&self, posted_at: i64, now: i64) -> bool {
         let Some(window) = self.window_seconds else {
             return true;
         };
-        // A future timestamp (clock skew) counts as recent rather than expired.
-        now.saturating_sub(posted_at) <= window as i64
+        match i64::try_from(window) {
+            // A future timestamp (clock skew) counts as recent rather than
+            // expired.
+            Ok(limit) => now.saturating_sub(posted_at) <= limit,
+            Err(_) => true,
+        }
     }
 }
 

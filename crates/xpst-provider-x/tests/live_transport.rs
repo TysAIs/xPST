@@ -7,6 +7,9 @@
 //!
 //! Nothing here opens a socket — the exchange is performed by a recording
 //! adapter, so there is no host to reach and no way to reach one.
+//!
+//! Every URL is a v2 one (Ruling 3): `initialize`, `{id}/append`,
+//! `{id}/finalize`, `?command=STATUS`, `/tweets`.
 
 use xpst_provider::http::fake::{reply, RecordingAdapter};
 use xpst_provider::http::PreparedResponse;
@@ -22,10 +25,7 @@ fn credentials() -> Credentials {
 fn publisher<A: xpst_provider::http::BlockingHttpAdapter>(
     transport: xpst_provider_x::HttpTransport<A>,
 ) -> XPublisher<xpst_provider_x::HttpTransport<A>> {
-    XPublisher::new(transport, credentials()).with_endpoints(Endpoints::new(
-        "https://api.test/2",
-        "https://upload.test/1.1",
-    ))
+    XPublisher::new(transport, credentials()).with_endpoints(Endpoints::new("https://api.test/2"))
 }
 
 #[test]
@@ -66,18 +66,18 @@ fn a_text_post_is_a_signed_json_post_to_the_tweets_endpoint() {
 #[test]
 fn the_media_protocol_survives_the_mapping_including_the_204_append() {
     let adapter = RecordingAdapter::scripted(vec![
-        // INIT: 202 with the media id.
+        // initialize: 202 with `data.id`.
         Ok(reply(
             202,
-            br#"{"media_id":123,"media_id_string":"123","expires_after_secs":86400}"#.to_vec(),
+            br#"{"data":{"id":"123","media_key":"3_123","expires_after_secs":86400}}"#.to_vec(),
         )),
-        // APPEND: 204 with no body at all. Anything else here would be a lie
+        // append: 204 with no body at all. Anything else here would be a lie
         // about what the endpoint does.
         Ok(PreparedResponse::new(204)),
-        // FINALIZE: processing already finished.
+        // finalize: processing already finished.
         Ok(reply(
             200,
-            br#"{"media_id_string":"123","processing_info":{"state":"succeeded"}}"#.to_vec(),
+            br#"{"data":{"id":"123","processing_info":{"state":"succeeded"}}}"#.to_vec(),
         )),
         // POST /2/tweets.
         Ok(reply(
@@ -98,15 +98,20 @@ fn the_media_protocol_survives_the_mapping_including_the_204_append() {
     assert_eq!(published.post_id, "1790000000000000002");
 
     let sent = x.into_transport().adapter().requests();
-    assert_eq!(sent.len(), 4, "INIT, APPEND, FINALIZE, POST");
+    assert_eq!(sent.len(), 4, "initialize, append, finalize, POST");
 
-    assert_eq!(sent[0].url, "https://upload.test/1.1/media/upload.json");
-    assert_eq!(
-        String::from_utf8_lossy(&sent[0].body),
-        "command=INIT&media_type=video%2Fmp4&total_bytes=4"
-    );
+    // 1. initialize: JSON with the category.
+    assert_eq!(sent[0].url, "https://api.test/2/media/upload/initialize");
+    assert_eq!(sent[0].header("content-type"), Some("application/json"));
+    let init: serde_json::Value =
+        serde_json::from_slice(&sent[0].body).expect("initialize body is JSON");
+    assert_eq!(init["media_type"], "video/mp4");
+    assert_eq!(init["total_bytes"], 4);
+    assert_eq!(init["media_category"], "tweet_video");
 
+    // 2. append: multipart, `segment_index` only, `{id}` in the path.
     let append = &sent[1];
+    assert_eq!(append.url, "https://api.test/2/media/upload/123/append");
     let content_type = append.header("content-type").expect("a content type");
     let boundary = content_type
         .split("boundary=")
@@ -118,33 +123,40 @@ fn the_media_protocol_survives_the_mapping_including_the_204_append() {
     );
     let body = String::from_utf8_lossy(&append.body);
     assert!(
-        body.contains("name=\"command\"\r\n\r\nAPPEND\r\n"),
-        "{body}"
-    );
-    assert!(body.contains("name=\"media_id\"\r\n\r\n123\r\n"), "{body}");
-    assert!(
         body.contains("name=\"segment_index\"\r\n\r\n0\r\n"),
         "{body}"
+    );
+    assert!(
+        !body.contains("name=\"command\""),
+        "v2 has no `command` field on append: {body}"
+    );
+    assert!(
+        !body.contains("name=\"media_id\""),
+        "v2 has no `media_id` field on append: {body}"
     );
     assert!(body.contains("name=\"media\"; filename="), "{body}");
     assert!(body.ends_with(&format!("--{boundary}--\r\n")), "{body}");
 
-    assert_eq!(
-        String::from_utf8_lossy(&sent[2].body),
-        "command=FINALIZE&media_id=123"
-    );
+    // 3. finalize: empty body, `{id}` in the path.
+    assert_eq!(sent[2].url, "https://api.test/2/media/upload/123/finalize");
+    assert!(sent[2].body.is_empty(), "finalize carries no body");
+
+    // 4. the post.
     assert_eq!(sent[3].url, "https://api.test/2/tweets");
     assert_eq!(sent[3].header("content-type"), Some("application/json"));
+    let post: serde_json::Value =
+        serde_json::from_slice(&sent[3].body).expect("post body is JSON");
+    assert_eq!(post["media"]["media_ids"][0], "123");
 }
 
 #[test]
 fn every_request_in_the_sequence_is_signed_with_its_own_nonce() {
     let adapter = RecordingAdapter::scripted(vec![
-        Ok(reply(202, br#"{"media_id_string":"9"}"#.to_vec())),
+        Ok(reply(202, br#"{"data":{"id":"9"}}"#.to_vec())),
         Ok(PreparedResponse::new(204)),
         Ok(reply(
             200,
-            br#"{"processing_info":{"state":"succeeded"}}"#.to_vec(),
+            br#"{"data":{"id":"9","processing_info":{"state":"succeeded"}}}"#.to_vec(),
         )),
         Ok(reply(201, br#"{"data":{"id":"1"}}"#.to_vec())),
     ]);

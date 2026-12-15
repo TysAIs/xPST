@@ -201,21 +201,68 @@ impl Response {
 }
 
 /// Why the transport itself failed, before any X status existed.
+///
+/// The variant is the fact that decides whether a retry can duplicate a post:
+///
+/// * [`Self::PreSend`] — the connection was never established (DNS, refused,
+///   TLS, a redirect the client refused). Zero bytes reached X, so a retry is
+///   safe.
+/// * [`Self::Timeout`] — the request was written and no complete answer arrived
+///   inside the deadline. It may have been processed.
+/// * [`Self::PostSendIo`] — the exchange broke after the request was written (a
+///   reset mid-body, a framing error, a truncated response). It may have been
+///   processed.
+/// * [`Self::Blocked`] — a blocking layer (bot wall, proxy) answered instead of
+///   X. Nothing was published, but the request did reach *something*.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportError {
-    /// The connection failed, or the OS refused the write.
-    Io(String),
+    /// The connection was never established: nothing was delivered.
+    PreSend(String),
     /// No response arrived inside the client's deadline.
     Timeout,
-    /// A blocking layer (bot wall, proxy) answered instead of X.
+    /// The exchange broke after the request was written.
+    PostSendIo(String),
+    /// A blocking layer answered instead of X.
     Blocked(String),
+}
+
+impl TransportError {
+    /// Whether this failure proves the request never reached X.
+    ///
+    /// `Blocked` counts as pre-send for the purpose that matters: a bot wall
+    /// answers instead of X, so nothing was published. It is *not* retryable
+    /// without a human, which is a separate question the caller asks.
+    #[must_use]
+    pub const fn is_pre_send(&self) -> bool {
+        matches!(self, Self::PreSend(_) | Self::Blocked(_))
+    }
+
+    /// Whether sending the identical request again could succeed.
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
+        matches!(self, Self::PreSend(_) | Self::Timeout | Self::PostSendIo(_))
+    }
+
+    /// The detail, when there is one.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::PreSend(detail) | Self::PostSendIo(detail) | Self::Blocked(detail) => Some(detail),
+            Self::Timeout => None,
+        }
+    }
 }
 
 impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(detail) => write!(f, "transport I/O failure: {detail}"),
+            Self::PreSend(detail) => {
+                write!(f, "transport failure before the request was sent: {detail}")
+            }
             Self::Timeout => f.write_str("transport timed out before any response"),
+            Self::PostSendIo(detail) => {
+                write!(f, "transport failure after the request was written: {detail}")
+            }
             Self::Blocked(detail) => write!(f, "transport blocked: {detail}"),
         }
     }
@@ -226,7 +273,46 @@ impl std::error::Error for TransportError {}
 /// The seam every request crosses.
 ///
 /// `&mut self` because a real implementation owns a connection pool and a fake
-/// records the requests it saw; neither is meaningfully shareable.
+/// records the requests it saw; neither is meaningfully shareable. The X path is
+/// driven from `spawn_blocking` (its requests are fast and there is no
+/// five-minute poll), so the seam stays synchronous.
 pub trait Transport {
     fn send(&mut self, request: &Request) -> Result<Response, TransportError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pre_send_failure_proves_nothing_was_delivered() {
+        assert!(TransportError::PreSend("dns".to_string()).is_pre_send());
+        assert!(TransportError::Blocked("bot wall".to_string()).is_pre_send());
+        assert!(!TransportError::Timeout.is_pre_send());
+        assert!(!TransportError::PostSendIo("reset".to_string()).is_pre_send());
+    }
+
+    #[test]
+    fn a_post_send_failure_is_retryable_in_principle_but_not_safe() {
+        let error = TransportError::PostSendIo("reset".to_string());
+        assert!(error.is_retryable());
+        assert!(!error.is_pre_send());
+        assert!(error.to_string().contains("after the request was written"));
+    }
+
+    #[test]
+    fn a_status_command_is_read_from_the_query_string() {
+        let request = Request::new(
+            Method::Get,
+            "https://api.x.com/2/media/upload?command=STATUS&media_id=1",
+        );
+        assert_eq!(request.command(), Some("STATUS"));
+    }
+
+    #[test]
+    fn a_bodyless_success_is_recognised() {
+        assert!(Response::new(204, Vec::new()).body_is_empty());
+        assert!(Response::new(204, b"\n".to_vec()).body_is_empty());
+        assert!(!Response::new(200, b"{}".to_vec()).body_is_empty());
+    }
 }
