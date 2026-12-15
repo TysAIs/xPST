@@ -5,3 +5,6 @@ chunk 1, test: cargo test -p xpst-provider-youtube --test readback = 3 passed; f
 chunk 2, commit: see git log (this commit), test: cargo test -p xpst-provider-youtube = 73 passed (3 delete, 5 upload_c04, 40 upload_protocol, 3 readback, 13 mode_and_capability, 4 live_transport, 5 unit); cargo test -p xpst-publish = all passed (28 tranche6_providers)
 state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
 state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+chunk 3, commit: see git log (this commit), test: cargo test -p xpst-provider-youtube = 78 passed (5 retry_c3 new, 40 upload_protocol, 5 upload_c04, 3 delete, 3 readback, 13 mode_and_capability, 4 live_transport, 5 unit); cargo test -p xpst-publish = all passed; H-10 rg empty
+state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d

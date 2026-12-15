@@ -579,9 +579,14 @@ impl VideoMetadata {
         };
         let description = lines.next().unwrap_or(caption).to_owned();
 
+        // H-10: no fabricated base tags. The adapter used to inject
+        // assorted invented tags into every upload regardless of the caption,
+        // publishing tags the user never wrote. Only the Shorts
+        // classification tag is added, and only in Shorts mode; every other
+        // tag comes from the caption's own hashtags.
         let base: &[&str] = match mode {
-            VideoMode::Shorts => &["Shorts", "AI", "tech", "video"],
-            VideoMode::Long => &["AI", "tech", "video"],
+            VideoMode::Shorts => &["Shorts"],
+            VideoMode::Long => &[],
         };
         let mut tags: Vec<String> = Vec::new();
         for tag in hashtags(caption)
@@ -857,7 +862,15 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Exponential backoff with a cap.
+    /// Exponential backoff with a cap and full-range upward jitter
+    /// (C3 / H-02 family): the returned delay lies in
+    /// `[exponential, exponential + exponential/2]`, capped at
+    /// `max_delay`. Deterministic backoff makes every client that was
+    /// throttled at the same moment retry in lockstep; jitter spreads
+    /// them. Entropy is the wall clock mixed with a process-wide counter
+    /// through splitmix64, so consecutive calls differ even within one
+    /// nanosecond tick. At the cap the delay is exactly `max_delay`:
+    /// jitter never extends past the policy ceiling.
     #[must_use]
     pub fn backoff(&self, failed_attempts: u32) -> Duration {
         let exponent = failed_attempts.saturating_sub(1).min(16);
@@ -865,7 +878,25 @@ impl RetryPolicy {
             .base_delay
             .checked_mul(1u32 << exponent)
             .unwrap_or(self.max_delay);
-        scaled.min(self.max_delay)
+        let capped = scaled.min(self.max_delay);
+        if capped >= self.max_delay || capped.is_zero() {
+            return capped;
+        }
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tick = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let mut z = nanos ^ tick.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(failed_attempts);
+        // splitmix64
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let headroom = capped / 2;
+        let extra =
+            Duration::from_nanos((u128::from(z % 1024) * headroom.as_nanos() / 1024) as u64);
+        capped + extra
     }
 }
 
@@ -1420,6 +1451,24 @@ where
                     } else if next < offset {
                         // The server reports holding less than we thought: it is
                         // the authority on what landed, so follow it back.
+                        // C3: a rewind is bounded like any other lack of
+                        // progress — a session that keeps rewinding to an
+                        // earlier offset would otherwise loop here forever,
+                        // re-sending the same bytes without ever failing.
+                        failures += 1;
+                        if failures >= self.policy.max_attempts {
+                            return Err(UploadFailure::retryable_failure(
+                                CODE_PROTOCOL_ERROR,
+                                format!(
+                                    "the upload session rewound to byte {next} across \
+                                     {} consecutive requests without progress",
+                                    self.policy.max_attempts
+                                ),
+                                None,
+                                None,
+                                requests,
+                            ));
+                        }
                         offset = next;
                     } else {
                         // Nothing moved. Count it, so a session that answers 308
@@ -1774,6 +1823,18 @@ where
         requests: u32,
     ) -> Result<(), UploadFailure> {
         *failures += 1;
+        // C3: a `Retry-After: 0` (or an HTTP date already past) is floored
+        // to the policy backoff — sleeping zero would spin straight back
+        // into the throttle. The effective delay is computed before the
+        // budget check so the final failure can preserve it (below).
+        let effective_hint = hint.map(|value| {
+            let delay = value.delay(SystemTime::now());
+            if delay.is_zero() {
+                self.policy.backoff(*failures)
+            } else {
+                delay
+            }
+        });
         if *failures >= self.policy.max_attempts {
             return Err(UploadFailure::retryable_failure(
                 code,
@@ -1782,13 +1843,16 @@ where
                     self.policy.max_attempts
                 ),
                 None,
-                None,
+                // C3: preserve the final Retry-After. Dropping it here
+                // threw away the server's wait exactly when the caller
+                // most needs it to schedule the next attempt.
+                effective_hint,
                 requests,
             ));
         }
         let delay = match hint {
             Some(value) => {
-                let delay = value.delay(SystemTime::now());
+                let delay = effective_hint.unwrap_or_default();
                 if delay > self.policy.max_retry_after {
                     return Err(UploadFailure::retryable_failure(
                         code,

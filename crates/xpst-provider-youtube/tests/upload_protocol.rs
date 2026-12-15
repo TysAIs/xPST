@@ -693,7 +693,15 @@ fn a_5xx_is_retried_with_backoff() {
 
     let outcome = block_on(uploader.upload(&media, &plan)).expect("server error retried");
     assert_eq!(outcome.video_id, "eventual01");
-    assert_eq!(sleeper.slept(), vec![Duration::from_millis(1)]);
+    // Chunk 3 added jitter to backoff: the first delay is the 1 ms base
+    // plus up to half again, never less than the base.
+    let slept = sleeper.slept();
+    assert_eq!(slept.len(), 1);
+    assert!(
+        slept[0] >= Duration::from_millis(1) && slept[0] <= Duration::from_micros(1500),
+        "jittered backoff in [1ms, 1.5ms], got {:?}",
+        slept[0]
+    );
     assert_eq!(transport.requests().len(), 3);
 }
 
@@ -991,7 +999,9 @@ fn caption_metadata_matches_the_adapters_shape() {
     assert_eq!(metadata.category_id, "28");
     assert_eq!(metadata.privacy, Privacy::Public);
     assert_eq!(metadata.tags[0], "tech");
-    assert_eq!(metadata.tags.len(), 4, "tags: {:?}", metadata.tags);
+    // H-10 (M1.3 chunk 3): no fabricated base tags — only the caption's
+    // own hashtags plus the Shorts classification tag remain.
+    assert_eq!(metadata.tags.len(), 3, "tags: {:?}", metadata.tags);
 
     let already_tagged =
         VideoMetadata::from_caption("hi #shorts", VideoMode::Shorts).expect("caption fits");
@@ -1077,12 +1087,12 @@ fn too_many_tags_are_refused_rather_than_dropped_at_the_limit() {
 
     assert_eq!(refusal.code(), CODE_TOO_MANY_TAGS);
     assert_eq!(refusal.field(), "snippet.tags");
-    assert_eq!(refusal.measured(), 23, "20 hashtags plus the 3 base tags");
+    assert_eq!(refusal.measured(), 20, "20 hashtags, no fabricated base tags (H-10)");
     assert_eq!(refusal.limit(), MAX_TAGS);
-    assert!(refusal.message().contains("23"), "{}", refusal.message());
+    assert!(refusal.message().contains("20"), "{}", refusal.message());
     assert!(refusal.message().contains("15"), "{}", refusal.message());
     assert!(
-        refusal.message().contains("remove 8"),
+        refusal.message().contains("remove 5"),
         "the refusal says exactly how many to drop: {}",
         refusal.message()
     );
