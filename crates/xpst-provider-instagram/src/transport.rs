@@ -10,8 +10,29 @@
 //! Requests carry their parameters as structured pairs, not as a pre-built
 //! string. An implementation is responsible for percent-encoding them: the
 //! logic layer must never guess whether a caption containing `&` was escaped.
+//!
+//! # Why the seam is async
+//!
+//! The publish sequence waits for Meta to transcode a container, and Meta's own
+//! guidance is "check once a minute, for no more than five minutes". A blocking
+//! sleep for that long cannot be cancelled: `SIGINT`, a graceful `xpst serve`
+//! shutdown and a `tokio::time::timeout` all have to wait it out, and a
+//! `spawn_blocking` thread is pinned for the duration. So [`Transport::send`]
+//! and [`crate::Clock::sleep_ms`] are both async, and the live transport is
+//! `reqwest`'s async client. Nothing in this crate spawns a blocking task.
+//!
+//! # Why a transport failure has a kind
+//!
+//! "No answer came back" is two different facts. A DNS or TLS failure means the
+//! request never left the process, so retrying is safe. A timeout or a broken
+//! connection *after* the bytes were written means the request may have landed,
+//! and for `media_publish` — which has no idempotency key — retrying that is how
+//! a lost answer becomes two posts. [`TransportErrorKind`] is that distinction,
+//! carried from the client that knows it to the publisher that must act on it.
 
 use std::fmt;
+
+use xpst_provider::http::{redact_url, HttpFailureKind};
 
 /// How a request body is carried.
 ///
@@ -30,8 +51,26 @@ pub enum Method {
     PostBytes,
 }
 
+impl Method {
+    /// The wire spelling, for a message or a log line.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::PostForm => "POST",
+            Self::PostBytes => "POST",
+        }
+    }
+}
+
 /// One outgoing request, as data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` is hand-written rather than derived (`H-07`): the Graph API takes the
+/// access token as a *query parameter*, so a derived `Debug` prints the
+/// operator's token into any log line, panic message or test failure that
+/// formats a request. The body is described by length for the same reason — a
+/// resumable upload's body is the operator's video.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: Method,
     pub url: String,
@@ -42,6 +81,56 @@ pub struct HttpRequest {
     pub form: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &redact_url(&self.url))
+            .field("query", &RedactedPairs(&self.query))
+            .field("form", &RedactedPairs(&self.form))
+            .field("headers", &RedactedPairs(&self.headers))
+            .field("body_bytes", &self.body.len())
+            .finish()
+    }
+}
+
+/// A parameter list rendered with credential values replaced.
+struct RedactedPairs<'a>(&'a [(String, String)]);
+
+impl fmt::Debug for RedactedPairs<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = formatter.debug_list();
+        for (name, value) in self.0 {
+            if is_sensitive(name) {
+                list.entry(&format_args!("{name}=<redacted>"));
+            } else {
+                list.entry(&format_args!("{name}={value}"));
+            }
+        }
+        list.finish()
+    }
+}
+
+/// Whether a parameter or header name carries a credential.
+///
+/// `access_token` is the Graph API's own spelling; `Authorization` is the
+/// resumable upload's. `offset`/`file_size` are deliberately *not* here — they
+/// are the facts a failed upload is debugged with.
+fn is_sensitive(name: &str) -> bool {
+    const SENSITIVE: [&str; 6] = [
+        "access_token",
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "x-api-key",
+        "x-auth-token",
+    ];
+    SENSITIVE
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 impl HttpRequest {
@@ -103,6 +192,15 @@ impl HttpRequest {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     }
+
+    /// Case-insensitive query lookup.
+    #[must_use]
+    pub fn query_value(&self, name: &str) -> Option<&str> {
+        self.query
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
 }
 
 /// A provider answer, body already decoded as text.
@@ -140,21 +238,89 @@ impl HttpResponse {
     }
 }
 
+/// Where in the exchange a transport failure happened.
+///
+/// The distinction is the whole point of the type: a [`Self::PreSend`] failure
+/// proves nothing was delivered, so a retry cannot duplicate anything. A
+/// [`Self::Timeout`] or [`Self::PostSendIo`] failure proves nothing of the kind,
+/// and for a non-idempotent call the only honest answer is "unconfirmed".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportErrorKind {
+    /// The connection was never established: DNS, refused, TLS, a redirect the
+    /// client refused to follow. Zero bytes reached the server.
+    PreSend,
+    /// The request was written and no complete answer arrived inside the
+    /// deadline. It may have been processed.
+    Timeout,
+    /// The exchange broke after the request was written: a reset mid-body, a
+    /// framing error, a truncated response. It may have been processed.
+    PostSendIo,
+}
+
+impl TransportErrorKind {
+    /// Whether this failure proves the request never reached the server.
+    #[must_use]
+    pub const fn is_pre_send(self) -> bool {
+        matches!(self, Self::PreSend)
+    }
+
+    /// The kind implied by a shared HTTP failure, so the live transport does not
+    /// invent its own mapping.
+    #[must_use]
+    pub const fn from_http_failure(kind: HttpFailureKind) -> Self {
+        match kind {
+            HttpFailureKind::Connect | HttpFailureKind::Tls | HttpFailureKind::Redirect => {
+                Self::PreSend
+            }
+            HttpFailureKind::Timeout => Self::Timeout,
+            HttpFailureKind::Protocol | HttpFailureKind::Other => Self::PostSendIo,
+        }
+    }
+
+    /// A short description for a message.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PreSend => "never sent",
+            Self::Timeout => "no answer inside the deadline",
+            Self::PostSendIo => "connection lost after the request was written",
+        }
+    }
+}
+
 /// A transport that could not complete the request at all.
 ///
 /// Distinct from a provider error: nothing was classified because nothing came
 /// back. It is retryable in principle, but the retry policy belongs to the
-/// caller, not to this crate.
+/// caller, not to this crate — and whether a retry is *safe* is
+/// [`TransportErrorKind`]'s answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportError {
+    pub kind: TransportErrorKind,
     pub message: String,
 }
 
 impl TransportError {
-    pub fn new(message: impl Into<String>) -> Self {
+    /// A failure whose kind is known.
+    pub fn new(kind: TransportErrorKind, message: impl Into<String>) -> Self {
         Self {
+            kind,
             message: message.into(),
         }
+    }
+
+    /// A failure that may have been delivered — the conservative default.
+    ///
+    /// A caller that does not know where the exchange broke must not claim the
+    /// request was never sent, so this is the kind a hand-built error gets.
+    pub fn post_send(message: impl Into<String>) -> Self {
+        Self::new(TransportErrorKind::PostSendIo, message)
+    }
+
+    /// Whether this failure proves the request never reached the server.
+    #[must_use]
+    pub const fn is_pre_send(&self) -> bool {
+        self.kind.is_pre_send()
     }
 }
 
@@ -168,8 +334,89 @@ impl std::error::Error for TransportError {}
 
 /// The one thing this crate needs from the outside world.
 ///
-/// `&mut self` because a real client may hold a connection pool, and because a
-/// fake transport records the requests it saw.
-pub trait Transport {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError>;
+/// `&self` and async, so one transport can be shared by concurrent publishes and
+/// so a wait inside the sequence is cancellable. `Send + Sync` because the
+/// publisher is awaited on a multi-threaded runtime.
+pub trait Transport: Send + Sync {
+    /// Send one request and return the answer.
+    fn send(
+        &self,
+        request: &HttpRequest,
+    ) -> impl std::future::Future<Output = Result<HttpResponse, TransportError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_never_renders_its_token_or_its_body() {
+        let request = HttpRequest::post_form(
+            "https://graph.facebook.com/v26.0/1/media",
+            vec![
+                ("caption".to_owned(), "hello".to_owned()),
+                ("access_token".to_owned(), "SECRET-TOKEN".to_owned()),
+            ],
+        );
+        let rendered = format!("{request:?}");
+        assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
+        assert!(rendered.contains("access_token=<redacted>"), "{rendered}");
+        assert!(rendered.contains("caption=hello"), "{rendered}");
+    }
+
+    #[test]
+    fn a_request_never_renders_its_authorization_header() {
+        let request = HttpRequest::post_bytes(
+            "https://rupload.facebook.com/ig-api-upload/v26.0/1",
+            vec![
+                ("Authorization".to_owned(), "OAuth SECRET-TOKEN".to_owned()),
+                ("offset".to_owned(), "0".to_owned()),
+            ],
+            vec![0xde, 0xad, 0xbe],
+        );
+        let rendered = format!("{request:?}");
+        assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
+        assert!(rendered.contains("Authorization=<redacted>"), "{rendered}");
+        assert!(rendered.contains("offset=0"), "{rendered}");
+        assert!(rendered.contains("body_bytes: 3"), "{rendered}");
+    }
+
+    #[test]
+    fn a_request_never_renders_a_token_in_its_url() {
+        let request = HttpRequest::get(
+            "https://graph.facebook.com/v26.0/1?access_token=SECRET-TOKEN",
+            Vec::new(),
+        );
+        let rendered = format!("{request:?}");
+        assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
+        assert!(rendered.contains("access_token=REDACTED"), "{rendered}");
+    }
+
+    #[test]
+    fn a_failure_kind_says_whether_a_retry_can_duplicate() {
+        assert!(TransportErrorKind::PreSend.is_pre_send());
+        assert!(!TransportErrorKind::Timeout.is_pre_send());
+        assert!(!TransportErrorKind::PostSendIo.is_pre_send());
+        assert!(!TransportError::post_send("reset").is_pre_send());
+    }
+
+    #[test]
+    fn the_shared_failure_kinds_map_onto_the_three_that_matter() {
+        assert_eq!(
+            TransportErrorKind::from_http_failure(HttpFailureKind::Connect),
+            TransportErrorKind::PreSend
+        );
+        assert_eq!(
+            TransportErrorKind::from_http_failure(HttpFailureKind::Tls),
+            TransportErrorKind::PreSend
+        );
+        assert_eq!(
+            TransportErrorKind::from_http_failure(HttpFailureKind::Timeout),
+            TransportErrorKind::Timeout
+        );
+        assert_eq!(
+            TransportErrorKind::from_http_failure(HttpFailureKind::Protocol),
+            TransportErrorKind::PostSendIo
+        );
+    }
 }

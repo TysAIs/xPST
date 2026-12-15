@@ -7,13 +7,20 @@
 //! tests run the whole publishing path through this code with a recording
 //! adapter and no socket.
 //!
-//! Four decisions belong to the transport rather than to the publisher:
+//! Five decisions belong to the transport rather than to the publisher:
 //!
 //! * **The multipart boundary.** [`Multipart`] states the intent
 //!   (`multipart/form-data`, one binary part) and the transport is the only
 //!   layer that can serialise it, so it is also the layer that appends
 //!   `boundary=` to the `Content-Type`. A publisher that guessed a boundary
 //!   would have to guess it identically in two places.
+//! * **The boundary is CSPRNG, not a clock** (`L-03`). A nanosecond stamp plus a
+//!   counter is guessable and, worse, can repeat across two processes that start
+//!   in the same nanosecond. Sixteen bytes from the OS CSPRNG, and a regenerate
+//!   if the boundary happens to occur in the segment.
+//! * **The part's `Content-Type` is sanitised** (`L-03`). It is written straight
+//!   into the header block, so a `\r\n` in it is header injection. The value is
+//!   validated as `type/subtype` and refused otherwise.
 //! * **Form encoding.** X signs the form parameters as they are *sent*, so the
 //!   encoding must be the exact RFC 3986 form encoding, not something a client
 //!   library chose. [`xpst_provider::http::form_encode`] owns it.
@@ -21,15 +28,13 @@
 //!   may already have created media, and `reqwest` retries protocol NACKs by
 //!   default. Both are disabled in the shared client policy, which is why this
 //!   transport constructs its client through it rather than directly.
-//! * **Nothing secret in a failure.** The `Authorization` header on these
-//!   requests is an OAuth 1.0a signature over the request. It never reaches a
-//!   [`TransportError`], and the URL is redacted before it does.
+//!
+//! Nothing secret reaches a failure: the `Authorization` header on these
+//! requests is an OAuth 1.0a signature over the request, it never reaches a
+//! [`TransportError`], and the URL is redacted before it does.
 //!
 //! [`Transport`]: crate::transport::Transport
 //! [`TransportError`]: crate::transport::TransportError
-
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use xpst_provider::http::{
     form_encode, BlockingHttpAdapter, ClientConfig, HttpFailure, HttpFailureKind, HttpMethod,
@@ -67,8 +72,8 @@ impl HttpTransport<ReqwestBlockingAdapter> {
     /// The production transport with an adjusted policy.
     ///
     /// The redirect policy is the one knob not to change casually: X reads
-    /// `Location` after `INIT`, and a media `POST` that is followed after a
-    /// redirect may arrive twice.
+    /// `Location` after `initialize`, and a media `POST` that is followed after
+    /// a redirect may arrive twice.
     pub fn live_with(config: &ClientConfig) -> Result<Self, TransportError> {
         let adapter = ReqwestBlockingAdapter::new(config).map_err(transport_error)?;
         Ok(Self::new(adapter))
@@ -118,7 +123,7 @@ pub fn prepare(request: &Request) -> PreparedRequest {
             prepared = ensure_content_type(prepared, "application/x-www-form-urlencoded");
         }
         Body::Multipart(part) => {
-            let boundary = boundary();
+            let boundary = boundary_for(&part.bytes);
             prepared.body = encode_multipart(part, &boundary);
             prepared = set_multipart_content_type(prepared, &boundary);
         }
@@ -162,13 +167,33 @@ fn set_multipart_content_type(request: PreparedRequest, boundary: &str) -> Prepa
     PreparedRequest { headers, ..request }
 }
 
-/// A boundary unique to this request.
+/// A boundary unique to this request and absent from its bytes.
 ///
-/// It has to be absent from the segment bytes, which no fixed string can
-/// guarantee for arbitrary media; a nanosecond stamp plus a counter makes an
-/// accidental match the same order of improbability as a UUID collision, without
-/// adding a dependency.
-fn boundary() -> String {
+/// Sixteen bytes from the OS CSPRNG (`L-03`). The previous version used a
+/// nanosecond stamp plus a process-local counter, which is guessable and can
+/// repeat across two processes that start in the same nanosecond. If the
+/// generated boundary happens to occur in the segment — astronomically unlikely,
+/// but a truncated body is not a failure worth risking — it is regenerated.
+fn boundary_for(bytes: &[u8]) -> String {
+    for _ in 0..8 {
+        let mut raw = [0u8; 16];
+        if getrandom::fill(&mut raw).is_err() {
+            // The OS CSPRNG is unavailable. Fall back to a value that is still
+            // unique per call rather than panicking mid-upload.
+            return fallback_boundary();
+        }
+        let candidate = format!("xpst-{}", hex(&raw));
+        if !contains(bytes, candidate.as_bytes()) {
+            return candidate;
+        }
+    }
+    fallback_boundary()
+}
+
+/// A boundary from the clock and a counter, for the CSPRNG-unavailable path.
+fn fallback_boundary() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -178,10 +203,28 @@ fn boundary() -> String {
     format!("xpst-{nanos:032x}-{sequence:08x}")
 }
 
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Whether `haystack` contains `needle`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 /// Serialise one [`Multipart`] body (RFC 7578).
 ///
 /// The fields come first, then the binary part, then the closing delimiter —
-/// which is the order X's `APPEND` command expects.
+/// which is the order X's `append` step expects.
 fn encode_multipart(part: &Multipart, boundary: &str) -> Vec<u8> {
     let mut body = Vec::with_capacity(part.bytes.len() + 512);
     for (name, value) in &part.fields {
@@ -205,11 +248,60 @@ fn encode_multipart(part: &Multipart, boundary: &str) -> Vec<u8> {
         )
         .as_bytes(),
     );
-    body.extend_from_slice(format!("Content-Type: {}\r\n\r\n", part.content_type).as_bytes());
+    body.extend_from_slice(
+        format!(
+            "Content-Type: {}\r\n\r\n",
+            sanitised_content_type(&part.content_type)
+        )
+        .as_bytes(),
+    );
     body.extend_from_slice(&part.bytes);
     body.extend_from_slice(b"\r\n");
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     body
+}
+
+/// A part `Content-Type` that cannot break out of the header block (`L-03`).
+///
+/// The value is written straight into `Content-Type: {}\r\n\r\n`, so a `\r\n`
+/// in it injects a header — or a whole second part. It is validated as
+/// `type/subtype` with the RFC 7231 token alphabet, and anything else becomes
+/// `application/octet-stream` rather than being passed through.
+fn sanitised_content_type(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let Some((kind, subtype)) = trimmed.split_once('/') else {
+        return "application/octet-stream".to_string();
+    };
+    if is_token(kind) && is_token(subtype) {
+        trimmed.to_string()
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+/// Whether a string is an RFC 7231 token (no separators, no controls).
+fn is_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(
+                    character,
+                    '!' | '#'
+                        | '$'
+                        | '%'
+                        | '&'
+                        | '\''
+                        | '*'
+                        | '+'
+                        | '-'
+                        | '.'
+                        | '^'
+                        | '_'
+                        | '`'
+                        | '|'
+                        | '~'
+                )
+        })
 }
 
 /// Quote a header parameter value, dropping the characters that could break out
@@ -223,7 +315,7 @@ fn quote(value: &str) -> String {
                 quoted.push('\\');
                 quoted.push(character);
             }
-            '\r' | '\n' => quoted.push(' '),
+            '\r' | '\n' | '\0' => quoted.push(' '),
             other => quoted.push(other),
         }
     }
@@ -231,13 +323,22 @@ fn quote(value: &str) -> String {
 }
 
 /// Translate the shared failure into this crate's vocabulary.
+///
+/// The kind is preserved (`H-03`): a `Connect`/`Tls`/`Redirect` failure proves
+/// nothing was delivered, so a retry cannot duplicate a post; a `Timeout` or a
+/// `Protocol`/`Other` failure may have been processed.
 fn transport_error(failure: HttpFailure) -> TransportError {
     match failure.kind {
+        HttpFailureKind::Connect | HttpFailureKind::Tls => {
+            TransportError::PreSend(failure.to_string())
+        }
         HttpFailureKind::Timeout => TransportError::Timeout,
         // `Redirect` cannot arrive while the client follows no redirects; if it
         // ever does, something in front of X answered instead of X.
         HttpFailureKind::Redirect => TransportError::Blocked(failure.to_string()),
-        _ => TransportError::Io(failure.to_string()),
+        HttpFailureKind::Protocol | HttpFailureKind::Other => {
+            TransportError::PostSendIo(failure.to_string())
+        }
     }
 }
 
@@ -304,14 +405,10 @@ mod tests {
     fn a_multipart_append_states_a_boundary_its_body_actually_uses() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(204, Vec::new()))]);
         let mut transport = transport(adapter);
-        let request = Request::new(Method::Post, "https://api.x.com/2/media/upload")
+        let request = Request::new(Method::Post, "https://api.x.com/2/media/upload/123/append")
             .header("Content-Type", "multipart/form-data")
             .body(Body::Multipart(Multipart {
-                fields: vec![
-                    ("command".to_owned(), "APPEND".to_owned()),
-                    ("media_id".to_owned(), "123".to_owned()),
-                    ("segment_index".to_owned(), "0".to_owned()),
-                ],
+                fields: vec![("segment_index".to_owned(), "0".to_owned())],
                 file_field: "media".to_owned(),
                 file_name: "clip \"one\".mp4".to_owned(),
                 content_type: "video/mp4".to_owned(),
@@ -319,7 +416,7 @@ mod tests {
             }));
 
         let response = transport.send(&request).expect("the script answered");
-        // 204 with no body is success for APPEND and must not be reinterpreted.
+        // 204 with no body is success for append and must not be reinterpreted.
         assert_eq!(response.status, 204);
         assert!(response.body_is_empty());
 
@@ -336,11 +433,6 @@ mod tests {
 
         let body = String::from_utf8_lossy(&sent[0].body);
         assert!(body.starts_with(&format!("--{boundary}\r\n")), "{body}");
-        assert!(
-            body.contains("name=\"command\"\r\n\r\nAPPEND\r\n"),
-            "{body}"
-        );
-        assert!(body.contains("name=\"media_id\"\r\n\r\n123\r\n"), "{body}");
         assert!(
             body.contains("name=\"segment_index\"\r\n\r\n0\r\n"),
             "{body}"
@@ -363,31 +455,78 @@ mod tests {
     #[test]
     fn two_appends_do_not_share_a_boundary() {
         let first = prepare(
-            &Request::new(Method::Post, "https://api.x.com/2/media/upload").body(Body::Multipart(
-                Multipart {
+            &Request::new(Method::Post, "https://api.x.com/2/media/upload/1/append").body(
+                Body::Multipart(Multipart {
                     fields: Vec::new(),
                     file_field: "media".to_owned(),
                     file_name: "a.mp4".to_owned(),
                     content_type: "video/mp4".to_owned(),
                     bytes: vec![1],
-                },
-            )),
+                }),
+            ),
         );
         let second = prepare(
-            &Request::new(Method::Post, "https://api.x.com/2/media/upload").body(Body::Multipart(
-                Multipart {
+            &Request::new(Method::Post, "https://api.x.com/2/media/upload/1/append").body(
+                Body::Multipart(Multipart {
                     fields: Vec::new(),
                     file_field: "media".to_owned(),
                     file_name: "a.mp4".to_owned(),
                     content_type: "video/mp4".to_owned(),
                     bytes: vec![1],
-                },
-            )),
+                }),
+            ),
         );
         assert_ne!(
             first.header("content-type"),
             second.header("content-type"),
             "a reused boundary is a body the server may truncate"
+        );
+    }
+
+    /// `L-03`: the boundary is CSPRNG hex, not a clock stamp.
+    #[test]
+    fn the_boundary_is_sixteen_random_bytes() {
+        let boundary = boundary_for(&[]);
+        let hex = boundary
+            .strip_prefix("xpst-")
+            .expect("the boundary names the application");
+        assert_eq!(hex.len(), 32, "16 bytes is 32 hex characters: {boundary}");
+        assert!(hex.chars().all(|character| character.is_ascii_hexdigit()));
+    }
+
+    /// `L-03`: a boundary that occurs in the segment is regenerated.
+    #[test]
+    fn a_boundary_that_occurs_in_the_segment_is_regenerated() {
+        // Force the collision by asking for a boundary over bytes that contain
+        // the first candidate: the function must return a different one.
+        let first = boundary_for(&[]);
+        let bytes = first.as_bytes().to_vec();
+        let second = boundary_for(&bytes);
+        assert_ne!(first, second, "a colliding boundary must be regenerated");
+        assert!(!contains(&bytes, second.as_bytes()));
+    }
+
+    /// `L-03`: a part `Content-Type` with a CRLF cannot inject a header.
+    #[test]
+    fn a_part_content_type_with_a_crlf_is_sanitised() {
+        assert_eq!(
+            sanitised_content_type("video/mp4\r\nX-Injected: 1"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            sanitised_content_type("video/mp4\n"),
+            "video/mp4",
+            "a trailing newline is trimmed, not injected"
+        );
+        assert_eq!(sanitised_content_type("image/gif"), "image/gif");
+        assert_eq!(
+            sanitised_content_type("nonsense"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            sanitised_content_type("video/mp4; boundary=x"),
+            "application/octet-stream",
+            "a parameterised value is not a bare type/subtype"
         );
     }
 
@@ -428,9 +567,14 @@ mod tests {
         assert!(!second.body_is_empty());
     }
 
+    /// `H-03`: the failure kind survives the mapping.
     #[test]
-    fn a_timeout_and_a_blocked_request_are_told_apart() {
+    fn a_connect_failure_is_pre_send_and_a_timeout_is_not() {
         let adapter = RecordingAdapter::scripted(vec![
+            Err(HttpFailure::new(
+                HttpFailureKind::Connect,
+                "dns error: no such host",
+            )),
             Err(HttpFailure::new(
                 HttpFailureKind::Timeout,
                 "no answer in 300 s",
@@ -439,18 +583,34 @@ mod tests {
                 HttpFailureKind::Redirect,
                 "a proxy answered 302 for https://api.x.com/2/tweets",
             )),
+            Err(HttpFailure::new(
+                HttpFailureKind::Protocol,
+                "connection reset mid-body",
+            )),
         ]);
         let mut transport = transport(adapter);
 
+        let connect = transport
+            .send(&Request::new(Method::Post, "https://api.x.com/2/tweets"))
+            .expect_err("scripted failure");
         let timeout = transport
             .send(&Request::new(Method::Post, "https://api.x.com/2/tweets"))
             .expect_err("scripted failure");
         let blocked = transport
             .send(&Request::new(Method::Post, "https://api.x.com/2/tweets"))
             .expect_err("scripted failure");
+        let reset = transport
+            .send(&Request::new(Method::Post, "https://api.x.com/2/tweets"))
+            .expect_err("scripted failure");
 
+        assert!(matches!(connect, TransportError::PreSend(_)), "{connect:?}");
+        assert!(connect.is_pre_send());
         assert!(matches!(timeout, TransportError::Timeout), "{timeout:?}");
+        assert!(!timeout.is_pre_send());
         assert!(matches!(blocked, TransportError::Blocked(_)), "{blocked:?}");
+        assert!(blocked.is_pre_send(), "a bot wall published nothing");
+        assert!(matches!(reset, TransportError::PostSendIo(_)), "{reset:?}");
+        assert!(!reset.is_pre_send(), "a reset may have been processed");
     }
 
     #[test]

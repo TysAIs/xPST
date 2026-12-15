@@ -511,10 +511,7 @@ fn x_publisher(
         factory,
         Credentials::new("ck-test", "cs-test", "at-test", "as-test"),
     )
-    .with_endpoints(Endpoints::new(
-        "https://api.example",
-        "https://upload.example",
-    ))
+    .with_endpoints(Endpoints::new("https://api.example"))
 }
 
 fn x_context<'a>(
@@ -638,7 +635,7 @@ async fn x_lost_answer_is_unconfirmed_and_reconcile_is_unknown() {
     let env = |_: &str| None;
     let host = Host::new(&config, &dir, &env);
     // The request was written and the answer was lost: the post may exist.
-    let publisher = x_publisher(vec![Err(TransportError::Io(
+    let publisher = x_publisher(vec![Err(TransportError::PostSendIo(
         "connection reset after the request was written".to_owned(),
     ))]);
     let publisher = std::sync::Arc::new(std::sync::Mutex::new(Some(publisher)));
@@ -829,7 +826,7 @@ fn the_x_append_shape_is_bodyless_and_a_json_ack_is_a_violation() {
     // makes that a test failure rather than a live one.
     let shape = xpst_provider::shape_for(
         xpst_provider_x::shapes::ENDPOINT_SHAPES,
-        "media/upload?command=APPEND",
+        "2/media/upload/{id}/append",
     )
     .expect("APPEND is documented");
     assert_eq!(shape.body, xpst_provider::BodyShape::Empty);
@@ -846,10 +843,10 @@ fn the_x_shape_registry_is_keyed_on_the_path_not_the_full_url() {
     // keyed on the whole URL would miss every request that has one.
     let request = xpst_provider_x::Request::new(
         xpst_provider_x::Method::Get,
-        "https://upload.example/1.1/media/upload.json?command=STATUS&media_id=1",
+        "https://api.example/2/media/upload?command=STATUS&media_id=1",
     );
     let shape = xpst_provider_x::shapes::shape_for(&request).expect("STATUS is documented");
-    assert_eq!(shape.endpoint, "media/upload?command=STATUS");
+    assert_eq!(shape.endpoint, "2/media/upload?command=STATUS");
 }
 
 #[test]

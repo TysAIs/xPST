@@ -44,6 +44,7 @@ pub mod defer;
 pub mod dry_run;
 pub mod gate;
 pub mod guard;
+pub mod instagram;
 pub mod live;
 pub mod report;
 pub mod request;
@@ -63,6 +64,7 @@ pub use guard::{
     live_guard_with, pause_reason, LiveGuard, LiveOperation, ALLOW_LIVE_PUBLISH_ENV,
     LIVE_PUBLISH_DISABLED, POSTING_PAUSED,
 };
+pub use instagram::InstagramPublisherAdapter;
 pub use live::{publish_live, LiveContext, LiveOutcome, PUBLISHABLE};
 pub use report::{live_cli, live_exit_code, live_mcp};
 pub use request::{CliArguments, PostRequest, UsageError};

@@ -43,6 +43,15 @@ pub enum Refusal {
         conflict: DuplicateConflict,
     },
     AssetKeyRequired,
+    /// The media combination is one X cannot take (too many images, a video
+    /// mixed with images, an unsupported MIME type, an over-size file).
+    ///
+    /// Carries the publish-time error's own code so a caller branches on one
+    /// vocabulary.
+    MediaInvalid {
+        code: &'static str,
+        detail: String,
+    },
 }
 
 impl Refusal {
@@ -56,6 +65,7 @@ impl Refusal {
             Self::CostCapExceeded { .. } => "X_COST_CAP_EXCEEDED",
             Self::DuplicateAcrossAccounts { .. } => crate::duplicate::CROSS_ACCOUNT_CODE,
             Self::AssetKeyRequired => "X_ASSET_KEY_REQUIRED",
+            Self::MediaInvalid { code, .. } => code,
         }
     }
 
@@ -83,6 +93,11 @@ impl Refusal {
                 window_seconds: conflict.window_seconds,
             },
             Self::AssetKeyRequired => XError::AssetKeyRequired,
+            Self::MediaInvalid { code, detail } => XError::Api {
+                status: 0,
+                code: None,
+                detail: format!("{code}: {detail}"),
+            },
         }
     }
 }
@@ -179,7 +194,7 @@ pub(crate) fn report(
                 measured: text_length,
                 limit,
             })
-        } else if request.media.is_some()
+        } else if !request.media.is_empty()
             && request
                 .asset_key
                 .as_deref()
@@ -187,6 +202,11 @@ pub(crate) fn report(
                 .is_none_or(str::is_empty)
         {
             Some(Refusal::AssetKeyRequired)
+        } else if let Some(violation) = request.media_violation() {
+            Some(Refusal::MediaInvalid {
+                code: violation.code(),
+                detail: violation.to_string(),
+            })
         } else if let Some(conflict) = duplicate(request) {
             Some(Refusal::DuplicateAcrossAccounts { conflict })
         } else if let Some(cap) = cap {

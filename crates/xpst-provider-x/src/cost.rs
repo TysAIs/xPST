@@ -85,10 +85,13 @@ impl CostCap {
     }
 
     /// A cap in whole dollars.
+    ///
+    /// `saturating_mul`, not `*`: a caller passing `u64::MAX` dollars would
+    /// otherwise wrap to a tiny cap and refuse every post (`H-09`).
     #[must_use]
     pub const fn from_dollars(dollars: u64) -> Self {
         Self {
-            max_micros: dollars * 1_000_000,
+            max_micros: dollars.saturating_mul(1_000_000),
         }
     }
 
@@ -120,7 +123,24 @@ pub fn contains_url(text: &str) -> bool {
     text.split_whitespace().any(token_is_url)
 }
 
-fn token_is_url(raw: &str) -> bool {
+/// Whether one whitespace-delimited token is a URL X will linkify.
+///
+/// Public because [`crate::text`] shares the scanner: the price and the weighted
+/// length must agree about what a URL is, or a post is priced at one tier and
+/// measured at another.
+///
+/// # The two shapes the first version missed (`H-09`)
+///
+/// * **`https://youtube.com/@channel`** was rejected by a blanket
+///   `token.contains('@')` check, which exists to exclude email addresses. The
+///   `@` there is a *path segment*, not userinfo, so the check now applies only
+///   to the authority (the part before the first `/`, `?` or `#`).
+/// * **`http://x.co`** (11 characters) was rejected by
+///   `len > "https://".len() + 3`, which is 11 — so a valid short URL was
+///   charged at the cheap tier. The test is now "the host is plausible", which
+///   is the same rule the bare-host branch uses.
+#[must_use]
+pub fn token_is_url(raw: &str) -> bool {
     let token = raw
         .trim_matches(|c: char| {
             matches!(
@@ -131,16 +151,33 @@ fn token_is_url(raw: &str) -> bool {
         .trim_end_matches(['.', '!', '?', ':', ';', ',', ')', ']', '\''])
         .trim_start_matches(['.', ':']);
 
-    if token.is_empty() || token.contains('@') {
+    if token.is_empty() {
         return false;
     }
 
     let lower = token.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        return lower.contains('.') && lower.len() > "https://".len() + 3;
+    if let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    {
+        // The authority ends at the first `/`, `?` or `#`. Only the authority
+        // can carry userinfo, so `@` after it is a path segment.
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if authority.is_empty() || authority.contains('@') {
+            return false;
+        }
+        // Strip a port before judging the host.
+        let host = authority.split(':').next().unwrap_or_default();
+        return host_is_plausible(host);
     }
     if let Some(rest) = lower.strip_prefix("www.") {
         return !rest.is_empty();
+    }
+
+    // No scheme: an `@` anywhere means an email address, not a link.
+    if token.contains('@') {
+        return false;
     }
 
     // No scheme: only the part before a path can be a host. That keeps
@@ -215,5 +252,45 @@ mod tests {
     fn cost_formats_as_usd() {
         assert_eq!(Cost::for_text("plain").usd(), "$0.015");
         assert_eq!(Cost::for_text("https://example.com").usd(), "$0.200");
+    }
+
+    /// `H-09`: an `@` in the *path* is not userinfo, so the link is charged.
+    #[test]
+    fn an_at_path_url_is_charged_at_the_url_price() {
+        for text in [
+            "https://youtube.com/@channel",
+            "https://x.com/@someone/status/1",
+            "watch https://www.youtube.com/@channel/videos",
+        ] {
+            assert!(contains_url(text), "missed a URL in {text:?}");
+            assert_eq!(Cost::for_text(text).micros, MICROS_PER_POST_WITH_URL);
+        }
+    }
+
+    /// `H-09`: `http://x.co` is 11 characters — exactly the old length test's
+    /// boundary — and it is a real URL.
+    #[test]
+    fn an_eleven_character_url_is_charged_at_the_url_price() {
+        assert_eq!("http://x.co".len(), 11);
+        assert!(contains_url("http://x.co"));
+        assert_eq!(
+            Cost::for_text("http://x.co").micros,
+            MICROS_PER_POST_WITH_URL
+        );
+    }
+
+    /// A userinfo URL is still a URL X will linkify, but it is not a *plausible*
+    /// one, so it is not charged. The conservative direction here is the cheap
+    /// tier, because the alternative is refusing a post over a shape X accepts.
+    #[test]
+    fn a_userinfo_url_is_not_charged() {
+        assert!(!contains_url("https://user:pass@example.com/x"));
+    }
+
+    /// `H-09`: a cap in dollars saturates instead of wrapping.
+    #[test]
+    fn a_dollar_cap_saturates() {
+        assert_eq!(CostCap::from_dollars(1).max_micros, 1_000_000);
+        assert_eq!(CostCap::from_dollars(u64::MAX).max_micros, u64::MAX);
     }
 }

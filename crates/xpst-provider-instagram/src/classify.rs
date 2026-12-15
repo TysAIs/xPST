@@ -26,21 +26,73 @@
 //!    Distinct from a 429 with a `Retry-After`: there is no declared window.
 //! 5. **Feedback required.** The account must resolve something in the app
 //!    (a policy notice, a checkpoint) before it can publish again.
-//! 6. **Rate limit.** HTTP 429, a `Retry-After` header, or one of Meta's
-//!    throttle codes (`4`, `17`, `32`, `613`) — the last is the only signal on
-//!    some Graph publishing throttles, where no wording says "rate limit".
-//! 7. Everything else, each with its own name rather than a generic failure.
+//! 6. **Rate limit.** HTTP 429, a `Retry-After` header, one of Meta's throttle
+//!    codes, or a Business-Use-Case usage header that says the account is over
+//!    its allowance — the numeric signals are the only ones on some Graph
+//!    publishing throttles, where no wording says "rate limit".
+//! 7. **Auth.** `190` (with its subcodes telling *why*), `10`/`200..=299`
+//!    (a permission the app does not hold), or a 401.
+//! 8. Everything else, each with its own name rather than a generic failure.
+//!
+//! # The codes that were missing (`H-02`, `H-06`)
+//!
+//! The first version knew four throttle codes (`4`, `17`, `32`, `613`) and
+//! treated every `190` as one undifferentiated "re-authenticate". Both were
+//! wrong in ways that cost the operator real time:
+//!
+//! * Meta's **Business-Use-Case (BUC)** throttles arrive as `80000`–`80008` and
+//!   `80014`, and the 24-hour publishing cap arrives as `9` with subcode
+//!   `2207042`. None of those matched, so a throttled account was reported as a
+//!   generic API error and the caller retried into a longer throttle.
+//! * `368` (temporarily blocked for policy) and subcode `2207051` (action
+//!   blocked as spam) are *hard stops*: retrying deepens them. They were
+//!   reported as generic errors too.
+//! * A `190` with subcode `463` means the token expired, `460` the password
+//!   changed, `458` the app was uninstalled, `459` the user is checkpointed.
+//!   Only the last is a challenge; the others are re-auth. Collapsing them sent
+//!   people to the wrong fix.
+//! * `10` and `200..=299` mean the app is missing a permission
+//!   (`instagram_content_publish`, `pages_show_list`). That is not "your token
+//!   is bad" — re-authenticating with the same app reproduces it exactly.
 
 use serde_json::Value;
+
+use xpst_provider::http::RetryAfter;
 
 use crate::transport::HttpResponse;
 
 /// Meta error codes that mean "you are asking too often".
 ///
-/// Taken from the Python engine's `_META_THROTTLE_CODES`: on the Graph
-/// publishing path these arrive as HTTP 429 with no rate-limit wording at all,
-/// so the numeric code is the only reliable signal.
-pub const META_THROTTLE_CODES: [i64; 4] = [4, 17, 32, 613];
+/// `4`, `17`, `32` and `613` are the classic Graph throttles. `80000`–`80008`
+/// and `80014` are the Business-Use-Case family, which is what a professional
+/// account actually hits when it publishes too fast. `9` is the 24-hour
+/// publishing cap (with subcode `2207042` naming it explicitly).
+pub const META_THROTTLE_CODES: [i64; 14] = [
+    4, 17, 32, 613, 9, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80007, 80008,
+];
+
+/// The BUC codes above `80008` that are still throttles.
+pub const META_THROTTLE_EXTRA_CODES: [i64; 1] = [80014];
+
+/// Subcodes that name a throttle in words.
+pub const META_THROTTLE_SUBCODES: [i64; 1] = [2_207_042];
+
+/// Codes that mean "temporarily blocked for policy" — a hard stop, not a retry.
+pub const META_POLICY_BLOCK_CODES: [i64; 1] = [368];
+
+/// Subcodes that mean "blocked as spam/abusive" — also a hard stop.
+pub const META_POLICY_BLOCK_SUBCODES: [i64; 1] = [2_207_051];
+
+/// `190` subcodes, each with its own remediation.
+///
+/// `459` is the only one that is a *challenge* (a human must clear a checkpoint
+/// in the app); the rest are re-authentication. `467` is "invalid token", which
+/// is what a revoked or malformed token answers.
+pub const AUTH_SUBCODE_EXPIRED: i64 = 463;
+pub const AUTH_SUBCODE_PASSWORD_CHANGED: i64 = 460;
+pub const AUTH_SUBCODE_APP_UNINSTALLED: i64 = 458;
+pub const AUTH_SUBCODE_CHECKPOINT: i64 = 459;
+pub const AUTH_SUBCODE_INVALID: i64 = 467;
 
 /// How much of a provider body is kept in a message.
 const DETAIL_LIMIT: usize = 400;
@@ -66,12 +118,27 @@ pub enum ResponseOutcome {
     /// An error payload that does not describe this request (provider constant
     /// drift, e.g. a rejected GraphQL `doc_id`).
     StaleErrorBody { detail: String },
-    /// The token or session was refused.
-    AuthRejected { detail: String },
+    /// The token or session was refused, with the reason when Meta named one.
+    AuthRejected {
+        detail: String,
+        /// The `190` subcode, when there was one (`463` expired, `460` password
+        /// changed, `458` app uninstalled, `467` invalid).
+        subcode: Option<i64>,
+        /// The permission Meta says is missing (`10` / `200..=299`).
+        missing_permission: Option<String>,
+    },
     /// The container/media does not exist (or is not visible to this token).
     NotFound { detail: String },
     /// Meta answered 5xx.
     ServerError { status: u16, detail: String },
+    /// Meta answered 2xx with `error.is_transient == true`: the same request may
+    /// succeed shortly. Retryable on a read; **unconfirmed** on `media_publish`,
+    /// because a transient failure there may still have committed.
+    TransientError {
+        code: Option<i64>,
+        subcode: Option<i64>,
+        detail: String,
+    },
     /// A 2xx with a body that is neither JSON nor HTML.
     MalformedBody { detail: String },
     /// A well-formed Meta error that no rule above claimed.
@@ -91,6 +158,34 @@ impl ResponseOutcome {
         matches!(self, Self::Success)
     }
 
+    /// Whether sending the identical request again could succeed.
+    ///
+    /// `RateLimited`, `PleaseWaitFewMinutes`, `ServerError` and
+    /// `TransientError` are the retryable set. A challenge, a policy block, an
+    /// auth refusal and a permission gap are not: retrying reproduces them.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::RateLimited { .. }
+                | Self::PleaseWaitFewMinutes { .. }
+                | Self::ServerError { .. }
+                | Self::TransientError { .. }
+        )
+    }
+
+    /// Whether a human must act before any retry can succeed.
+    #[must_use]
+    pub fn needs_human(&self) -> bool {
+        matches!(
+            self,
+            Self::ChallengeRequired { .. }
+                | Self::FeedbackRequired { .. }
+                | Self::LoginWall { .. }
+                | Self::AuthRejected { .. }
+        )
+    }
+
     /// Stable machine label, used in logs and in [`crate::PublishError`]'s text.
     #[must_use]
     pub const fn label(&self) -> &'static str {
@@ -105,6 +200,7 @@ impl ResponseOutcome {
             Self::AuthRejected { .. } => "auth_rejected",
             Self::NotFound { .. } => "not_found",
             Self::ServerError { .. } => "server_error",
+            Self::TransientError { .. } => "transient_error",
             Self::MalformedBody { .. } => "malformed_body",
             Self::ApiError { .. } => "api_error",
             Self::UnexpectedStatus { .. } => "unexpected_status",
@@ -122,9 +218,10 @@ impl ResponseOutcome {
             | Self::ChallengeRequired { detail }
             | Self::LoginWall { detail }
             | Self::StaleErrorBody { detail }
-            | Self::AuthRejected { detail }
+            | Self::AuthRejected { detail, .. }
             | Self::NotFound { detail }
             | Self::MalformedBody { detail }
+            | Self::TransientError { detail, .. }
             | Self::ApiError { detail, .. } => Some(detail),
             Self::ServerError { detail, .. } | Self::UnexpectedStatus { detail, .. } => {
                 Some(detail)
@@ -170,15 +267,46 @@ impl ResponseOutcome {
                 from a provider constant that has since changed. Update the client; retrying \
                 the same request cannot succeed."
                 .to_string(),
-            Self::AuthRejected { .. } => "Instagram refused the access token. Re-authenticate \
-                and retry."
-                .to_string(),
+            Self::AuthRejected {
+                subcode,
+                missing_permission,
+                ..
+            } => {
+                if let Some(permission) = missing_permission {
+                    return format!(
+                        "The Meta app is missing the `{permission}` permission, so this token \
+                         cannot publish. Add it to the app in the Meta developer console, then \
+                         re-authenticate — re-authenticating with the same app reproduces this."
+                    );
+                }
+                match *subcode {
+                    Some(AUTH_SUBCODE_EXPIRED) => "The Instagram access token expired. \
+                        Re-authenticate and retry."
+                        .to_string(),
+                    Some(AUTH_SUBCODE_PASSWORD_CHANGED) => "The Instagram account's password \
+                        changed, which invalidated every session. Re-authenticate and retry."
+                        .to_string(),
+                    Some(AUTH_SUBCODE_APP_UNINSTALLED) => "The Meta app was uninstalled from the \
+                        account, so its token no longer works. Reinstall the app and \
+                        re-authenticate."
+                        .to_string(),
+                    Some(AUTH_SUBCODE_INVALID) => "The Instagram access token is not valid. \
+                        Re-authenticate and retry."
+                        .to_string(),
+                    _ => {
+                        "Instagram refused the access token. Re-authenticate and retry.".to_string()
+                    }
+                }
+            }
             Self::NotFound { .. } => "Instagram does not know that container or media id for \
                 this account."
                 .to_string(),
             Self::ServerError { status, .. } => {
                 format!("Instagram returned HTTP {status}. That is Meta's side; retry later.")
             }
+            Self::TransientError { .. } => "Instagram reported a transient failure, so the same \
+                request may succeed shortly. Retry after a short pause."
+                .to_string(),
             Self::MalformedBody { .. } => "Instagram returned a 2xx response that is not JSON. \
                 The request reached something that is not the publishing API."
                 .to_string(),
@@ -239,8 +367,21 @@ pub fn classify(response: &HttpResponse) -> ResponseOutcome {
                 detail: head(&message),
             };
         }
+
+        // A policy block is a hard stop and outranks the throttle rules: `368`
+        // and `2207051` are what an account gets for posting too fast *and*
+        // being flagged, and retrying either one deepens it.
+        if code.is_some_and(|code| META_POLICY_BLOCK_CODES.contains(&code))
+            || subcode.is_some_and(|subcode| META_POLICY_BLOCK_SUBCODES.contains(&subcode))
+        {
+            return ResponseOutcome::FeedbackRequired {
+                detail: head(&message),
+            };
+        }
+
         if response.status == 429
-            || code.is_some_and(|code| META_THROTTLE_CODES.contains(&code))
+            || code.is_some_and(is_throttle_code)
+            || subcode.is_some_and(|subcode| META_THROTTLE_SUBCODES.contains(&subcode))
             || contains_any(&haystack, &RATE_LIMIT_MARKERS)
         {
             return ResponseOutcome::RateLimited {
@@ -248,13 +389,48 @@ pub fn classify(response: &HttpResponse) -> ResponseOutcome {
                 detail: head(&message),
             };
         }
-        if response.status == 401 || code == Some(190) || contains_any(&haystack, &AUTH_MARKERS) {
+
+        // `190` is the OAuth family: the token is refused, and the subcode says
+        // why. `459` is a checkpoint, which is a challenge rather than a
+        // re-authentication.
+        if code == Some(190) {
+            if subcode == Some(AUTH_SUBCODE_CHECKPOINT) {
+                return ResponseOutcome::ChallengeRequired {
+                    detail: head(&message),
+                };
+            }
             return ResponseOutcome::AuthRejected {
+                detail: head(&message),
+                subcode,
+                missing_permission: None,
+            };
+        }
+        // `10` and `200..=299` are permission errors: the app does not hold the
+        // scope this call needs.
+        if code == Some(10) || code.is_some_and(|code| (200..=299).contains(&code)) {
+            return ResponseOutcome::AuthRejected {
+                detail: head(&message),
+                subcode,
+                missing_permission: missing_permission(error, &haystack),
+            };
+        }
+        if response.status == 401 || contains_any(&haystack, &AUTH_MARKERS) {
+            return ResponseOutcome::AuthRejected {
+                detail: head(&message),
+                subcode,
+                missing_permission: None,
+            };
+        }
+        if response.status == 404 || code == Some(803) || (code == Some(100) && subcode == Some(33))
+        {
+            return ResponseOutcome::NotFound {
                 detail: head(&message),
             };
         }
-        if response.status == 404 || code == Some(803) {
-            return ResponseOutcome::NotFound {
+        if bool_field(error, "is_transient") == Some(true) {
+            return ResponseOutcome::TransientError {
+                code,
+                subcode,
                 detail: head(&message),
             };
         }
@@ -277,7 +453,11 @@ pub fn classify(response: &HttpResponse) -> ResponseOutcome {
             retry_after_seconds: retry_after(response, ""),
             detail: head(body),
         },
-        401 | 403 => ResponseOutcome::AuthRejected { detail: head(body) },
+        401 | 403 => ResponseOutcome::AuthRejected {
+            detail: head(body),
+            subcode: None,
+            missing_permission: None,
+        },
         404 => ResponseOutcome::NotFound { detail: head(body) },
         status if (500..600).contains(&status) => ResponseOutcome::ServerError {
             status,
@@ -288,6 +468,12 @@ pub fn classify(response: &HttpResponse) -> ResponseOutcome {
             detail: head(body),
         },
     }
+}
+
+/// Whether a code is one of Meta's throttle codes.
+#[must_use]
+pub fn is_throttle_code(code: i64) -> bool {
+    META_THROTTLE_CODES.contains(&code) || META_THROTTLE_EXTRA_CODES.contains(&code)
 }
 
 /// Whether a body is an HTML document rather than an API payload.
@@ -378,8 +564,44 @@ fn i64_field(error: &Value, field: &str) -> Option<i64> {
     error.get(field).and_then(Value::as_i64)
 }
 
+fn bool_field(error: &Value, field: &str) -> Option<bool> {
+    error.get(field).and_then(Value::as_bool)
+}
+
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
+}
+
+/// The permission a `10`/`2xx` error names, when Meta said which one.
+///
+/// Meta's own sentence is `(#10) Application does not have permission for this
+/// action` and, for a scope gap, `… requires the instagram_content_publish
+/// permission`. The scope name is the actionable half, so it is extracted when
+/// present rather than paraphrased.
+fn missing_permission(error: &Value, haystack: &str) -> Option<String> {
+    const KNOWN: [&str; 6] = [
+        "instagram_content_publish",
+        "instagram_basic",
+        "pages_show_list",
+        "pages_read_engagement",
+        "business_management",
+        "instagram_manage_comments",
+    ];
+    if let Some(found) = KNOWN.iter().find(|scope| haystack.contains(**scope)) {
+        return Some((*found).to_string());
+    }
+    // `error_data.details` sometimes carries the scope in prose.
+    error
+        .get("error_data")
+        .and_then(|data| data.get("details"))
+        .and_then(Value::as_str)
+        .and_then(|details| {
+            let lowered = details.to_ascii_lowercase();
+            KNOWN
+                .iter()
+                .find(|scope| lowered.contains(**scope))
+                .map(|scope| (*scope).to_string())
+        })
 }
 
 /// A rejected hard-coded GraphQL `doc_id`: an error body describing a query the
@@ -390,16 +612,30 @@ fn is_stale_query(haystack: &str) -> bool {
 }
 
 /// The declared pause, from the header first and the body second.
+///
+/// Both RFC 9110 forms are accepted: delta-seconds, which Meta sends, and an
+/// HTTP date, which an intermediary in front of it may substitute. The previous
+/// version dropped the date form entirely, so a `Retry-After: Wed, 21 Oct 2026
+/// 07:28:00 GMT` was reported as "no window at all" (`H-02`).
 fn retry_after(response: &HttpResponse, haystack: &str) -> Option<u64> {
-    if let Some(header) = response.header("retry-after") {
-        if let Ok(seconds) = header.trim().parse::<u64>() {
-            return Some(seconds);
-        }
-        // Meta sometimes sends an HTTP date; an unparseable hint is better
-        // reported as absent than guessed at.
-        return None;
+    let now = std::time::SystemTime::now();
+    let from_header = response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
+        .filter_map(|(_, value)| RetryAfter::parse(value))
+        .map(|parsed| parsed.delay(now).as_secs())
+        .max();
+    if from_header.is_some() {
+        return from_header;
     }
-    parse_retry_after_text(haystack)
+    if let Some(seconds) = parse_retry_after_text(haystack) {
+        return Some(seconds);
+    }
+    // Meta's Business-Use-Case usage headers carry the wait in minutes when no
+    // `Retry-After` is present. `estimated_time_to_regain_access` is the field
+    // that names it.
+    usage_header_wait_seconds(response)
 }
 
 /// `Retry-After: 900` / `retry after 900` inside a body or message.
@@ -415,6 +651,55 @@ fn parse_retry_after_text(text: &str) -> Option<u64> {
         .take_while(char::is_ascii_digit)
         .collect();
     digits.parse().ok()
+}
+
+/// The wait Meta's usage headers declare, in seconds.
+///
+/// `X-Business-Use-Case-Usage` and `X-App-Usage` are JSON objects keyed by
+/// business-use-case id (or `call_count`/`total_time`/`total_cputime` for the
+/// app header). Each entry may carry `estimated_time_to_regain_access` in
+/// **minutes**; the longest one wins, because under-waiting is what earns a
+/// second strike.
+#[must_use]
+pub fn usage_header_wait_seconds(response: &HttpResponse) -> Option<u64> {
+    let mut longest: Option<u64> = None;
+    for name in [
+        "x-business-use-case-usage",
+        "x-app-usage",
+        "x-ad-account-usage",
+    ] {
+        let Some(raw) = response.header(name) else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        collect_regain_access(&parsed, &mut longest);
+    }
+    longest
+}
+
+fn collect_regain_access(value: &Value, longest: &mut Option<u64>) {
+    match value {
+        Value::Object(map) => {
+            for (key, entry) in map {
+                if key == "estimated_time_to_regain_access" {
+                    if let Some(minutes) = entry.as_u64() {
+                        let seconds = minutes.saturating_mul(60);
+                        *longest = Some(longest.map_or(seconds, |current| current.max(seconds)));
+                    }
+                    continue;
+                }
+                collect_regain_access(entry, longest);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_regain_access(item, longest);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Bounded, single-line excerpt of a provider body.
@@ -475,6 +760,54 @@ mod tests {
         ));
     }
 
+    /// `H-02`: the Business-Use-Case family is a throttle even though no wording
+    /// says so and the status is 400.
+    #[test]
+    fn business_use_case_codes_are_throttles() {
+        for code in [
+            80000, 80001, 80002, 80003, 80004, 80005, 80006, 80007, 80008, 80014,
+        ] {
+            let body = format!(
+                r#"{{"error":{{"message":"(#{} ) Application request limit reached","code":{code}}}}}"#,
+                code
+            );
+            let outcome = classify(&response(400, Vec::new(), &body));
+            assert!(
+                matches!(outcome, ResponseOutcome::RateLimited { .. }),
+                "code {code} must classify as a throttle, got {outcome:?}"
+            );
+            assert!(outcome.is_transient());
+        }
+    }
+
+    /// `H-02`: the 24-hour publishing cap is `9` with subcode `2207042`.
+    #[test]
+    fn the_daily_publishing_cap_is_a_throttle() {
+        let outcome = classify(&response(
+            400,
+            Vec::new(),
+            r#"{"error":{"message":"(#9) quota exceeded","code":9,"error_subcode":2207042}}"#,
+        ));
+        assert!(matches!(outcome, ResponseOutcome::RateLimited { .. }));
+    }
+
+    /// `H-02`: `368` and `2207051` are hard stops, not throttles.
+    #[test]
+    fn a_policy_block_is_a_hard_stop_not_a_throttle() {
+        for body in [
+            r#"{"error":{"message":"(#368) temporarily blocked","code":368}}"#,
+            r#"{"error":{"message":"action blocked","code":4,"error_subcode":2207051}}"#,
+        ] {
+            let outcome = classify(&response(400, Vec::new(), body));
+            assert!(
+                matches!(outcome, ResponseOutcome::FeedbackRequired { .. }),
+                "{body} must be a hard stop, got {outcome:?}"
+            );
+            assert!(!outcome.is_transient());
+            assert!(outcome.needs_human());
+        }
+    }
+
     #[test]
     fn retry_after_header_is_carried() {
         let outcome = classify(&response(
@@ -487,6 +820,45 @@ mod tests {
                 retry_after_seconds,
                 ..
             } => assert_eq!(retry_after_seconds, Some(900)),
+            other => panic!("expected a rate limit, got {other:?}"),
+        }
+    }
+
+    /// `H-02`: an HTTP-date `Retry-After` used to be dropped entirely.
+    #[test]
+    fn an_http_date_retry_after_is_parsed() {
+        let outcome = classify(&response(
+            429,
+            vec![("Retry-After", "Wed, 21 Oct 2026 07:28:00 GMT")],
+            r#"{"error":{"message":"Application request limit reached","code":4}}"#,
+        ));
+        match outcome {
+            ResponseOutcome::RateLimited {
+                retry_after_seconds,
+                ..
+            } => assert!(
+                retry_after_seconds.is_some(),
+                "an HTTP-date Retry-After must produce a window"
+            ),
+            other => panic!("expected a rate limit, got {other:?}"),
+        }
+    }
+
+    /// `H-02`: the BUC usage header carries the wait in minutes when no
+    /// `Retry-After` is present.
+    #[test]
+    fn the_usage_header_supplies_the_wait_when_retry_after_is_absent() {
+        let usage = r#"{"17841400000000000":[{"type":"instagram","call_count":100,"total_cputime":100,"total_time":100,"estimated_time_to_regain_access":7}]}"#;
+        let outcome = classify(&response(
+            400,
+            vec![("X-Business-Use-Case-Usage", usage)],
+            r#"{"error":{"message":"(#80004) too many calls","code":80004}}"#,
+        ));
+        match outcome {
+            ResponseOutcome::RateLimited {
+                retry_after_seconds,
+                ..
+            } => assert_eq!(retry_after_seconds, Some(420), "7 minutes is 420 s"),
             other => panic!("expected a rate limit, got {other:?}"),
         }
     }
@@ -538,6 +910,96 @@ mod tests {
         assert!(matches!(outcome, ResponseOutcome::AuthRejected { .. }));
     }
 
+    /// `H-06`: each `190` subcode names its own fix.
+    #[test]
+    fn the_190_subcodes_are_distinguished() {
+        let cases = [
+            (463, "expired"),
+            (460, "password"),
+            (458, "uninstalled"),
+            (467, "not valid"),
+        ];
+        for (subcode, expected) in cases {
+            let body = format!(
+                r#"{{"error":{{"message":"Error validating access token","code":190,"error_subcode":{subcode}}}}}"#
+            );
+            let outcome = classify(&response(400, Vec::new(), &body));
+            let ResponseOutcome::AuthRejected {
+                subcode: parsed, ..
+            } = &outcome
+            else {
+                panic!("subcode {subcode} must be an auth refusal, got {outcome:?}");
+            };
+            assert_eq!(*parsed, Some(subcode));
+            assert!(
+                outcome.user_message().contains(expected),
+                "subcode {subcode} must name its fix ({expected}): {}",
+                outcome.user_message()
+            );
+        }
+    }
+
+    /// `H-06`: `459` is a checkpoint, so it is a challenge rather than a
+    /// re-authentication.
+    #[test]
+    fn the_checkpoint_subcode_is_a_challenge() {
+        let outcome = classify(&response(
+            400,
+            Vec::new(),
+            r#"{"error":{"message":"User has been checkpointed","code":190,"error_subcode":459}}"#,
+        ));
+        assert!(matches!(outcome, ResponseOutcome::ChallengeRequired { .. }));
+    }
+
+    /// `H-06`: a missing permission is not a bad token.
+    #[test]
+    fn a_missing_permission_names_the_scope() {
+        for code in [10, 200, 299] {
+            let body = format!(
+                r#"{{"error":{{"message":"(#10) Application does not have permission for this action; requires the instagram_content_publish permission","code":{code}}}}}"#
+            );
+            let outcome = classify(&response(403, Vec::new(), &body));
+            let ResponseOutcome::AuthRejected {
+                missing_permission, ..
+            } = &outcome
+            else {
+                panic!("code {code} must be an auth refusal, got {outcome:?}");
+            };
+            assert_eq!(
+                missing_permission.as_deref(),
+                Some("instagram_content_publish")
+            );
+            assert!(
+                outcome.user_message().contains("instagram_content_publish"),
+                "{}",
+                outcome.user_message()
+            );
+        }
+    }
+
+    /// `H-02`: `is_transient` is its own outcome, and it is retryable.
+    #[test]
+    fn a_transient_error_is_its_own_outcome() {
+        let outcome = classify(&response(
+            500,
+            Vec::new(),
+            r#"{"error":{"message":"Please retry","code":2,"is_transient":true}}"#,
+        ));
+        assert!(matches!(outcome, ResponseOutcome::TransientError { .. }));
+        assert!(outcome.is_transient());
+    }
+
+    /// The object-missing shape M1.3's readback needs.
+    #[test]
+    fn a_missing_object_is_not_found() {
+        let outcome = classify(&response(
+            400,
+            Vec::new(),
+            r#"{"error":{"message":"Object does not exist","code":100,"error_subcode":33}}"#,
+        ));
+        assert!(matches!(outcome, ResponseOutcome::NotFound { .. }));
+    }
+
     #[test]
     fn a_2xx_that_is_not_json_is_malformed_not_success() {
         let outcome = classify(&response(200, Vec::new(), "<xml>nope</xml>"));
@@ -567,5 +1029,24 @@ mod tests {
     fn retry_after_can_come_from_the_body() {
         assert_eq!(parse_retry_after_text("retry-after: 15"), Some(15));
         assert_eq!(parse_retry_after_text("no hint here"), None);
+    }
+
+    #[test]
+    fn the_retryable_set_is_exactly_the_transient_one() {
+        assert!(ResponseOutcome::ServerError {
+            status: 503,
+            detail: String::new()
+        }
+        .is_transient());
+        assert!(!ResponseOutcome::NotFound {
+            detail: String::new()
+        }
+        .is_transient());
+        assert!(!ResponseOutcome::AuthRejected {
+            detail: String::new(),
+            subcode: None,
+            missing_permission: None
+        }
+        .is_transient());
     }
 }

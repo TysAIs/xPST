@@ -54,6 +54,10 @@ xpst-pipeline = { version = "1.3.0", path = "../xpst-pipeline" }
 # request mapping is exercised either way.
 xpst-provider = { version = "1.3.0", path = "../xpst-provider", features = ["live-http"] }
 xpst-provider-bluesky = { version = "1.3.0", path = "../xpst-provider-bluesky" }
+# M1.2: Instagram's Graph publishing path, wired through its own
+# `DestinationPublisher` adapter (`instagram.rs`). The crate is native async, so
+# the adapter awaits it directly with no `spawn_blocking`.
+xpst-provider-instagram = { version = "1.3.0", path = "../xpst-provider-instagram" }
 # Tranche 6: the two providers whose clients are the most mature in the tree.
 # Both are wired to the pipeline through their own `DestinationPublisher`
 # adapter (`youtube.rs`, `x.rs`); neither re-implements the publish loop.

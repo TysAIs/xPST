@@ -1759,22 +1759,43 @@ fn issue_from_check(check: &Check, media_path: &str) -> Option<PreflightIssue> {
 ///
 /// Returns `None` when the destination uploads the bytes itself, when there is no
 /// media, or when every media item is already a public URL.
+///
+/// # Per modality (`C-12`)
+///
+/// The answer is not one flag per destination: Instagram takes a local **video**
+/// (its resumable upload endpoint) and refuses a local **image** (Meta fetches
+/// feed images from a public URL). A single `media_transport` scalar cannot say
+/// that, so the modality is read from the path's extension and
+/// [`crate::content::media_transport_for`] answers per modality. A destination
+/// whose scalar is `LocalUpload` but whose image modality is `PublicUrlOnly`
+/// therefore still refuses a local image, and still accepts a local video.
 #[must_use]
 pub fn media_transport_blocker(platform: &str, media_path: &str) -> Option<(&'static str, String)> {
     let profile = content_profile(platform)?;
-    if profile.media_transport == MediaTransport::LocalUpload {
-        return None;
-    }
     if media_path.trim().is_empty() || is_url(media_path) {
         return None;
     }
-    let message = media_transport_requirement(profile).unwrap_or_else(|| {
-        format!(
-            "{} cannot take a local file: it fetches media from a URL you host, and xPST has no \
-             server to provide one.",
-            profile.display_name
-        )
-    });
+    let kind = crate::content::media_kind(media_path);
+    let rule = crate::content::media_transport_for(platform, None, Some(kind));
+    if rule != crate::content::MediaTransportRule::PublicUrlOnly {
+        return None;
+    }
+    // The scalar is the fallback for a destination whose whole media path is
+    // URL-only (Threads); the per-modality rule is what decides for the rest.
+    let message = media_transport_requirement(profile)
+        .or_else(|| match (platform, kind) {
+            ("instagram", crate::content::MediaKind::Image) => {
+                Some(crate::content::INSTAGRAM_IMAGE_PUBLIC_URL_REQUIREMENT.to_owned())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "{} cannot take a local file: it fetches media from a URL you host, and xPST has no \
+                 server to provide one.",
+                profile.display_name
+            )
+        });
     Some((
         media_transport_error_code(platform).unwrap_or("MEDIA_TRANSPORT"),
         message,

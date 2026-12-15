@@ -4005,6 +4005,7 @@ name = "xpst-provider-instagram"
 version = "1.3.0"
 dependencies = [
  "serde_json",
+ "tokio",
  "xpst-core",
  "xpst-provider",
 ]
@@ -4022,10 +4023,12 @@ name = "xpst-provider-x"
 version = "1.3.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.4.3",
  "hmac",
  "serde_json",
  "sha1",
  "thiserror 2.0.21",
+ "unicode-normalization",
  "xpst-core",
  "xpst-provider",
 ]
@@ -4067,6 +4070,7 @@ dependencies = [
  "xpst-pipeline",
  "xpst-provider",
  "xpst-provider-bluesky",
+ "xpst-provider-instagram",
  "xpst-provider-x",
  "xpst-provider-youtube",
  "xpst-source",
