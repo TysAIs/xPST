@@ -33,6 +33,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use base64::Engine as _;
@@ -59,6 +60,23 @@ type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
 const SECRET_BYTES: usize = 32;
 /// Bytes of the per-install salt (`_SALT_BYTES`).
 const SALT_BYTES: usize = 16;
+
+/// Short backoff schedule when a key-material read observes fewer than the
+/// expected number of bytes (a transient torn read while a non-atomic peer
+/// finishes writing). Normal complete reads and `NotFound` misses never sleep.
+const MATERIAL_READ_RETRY_DELAYS: &[Duration] = &[
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(5),
+    Duration::from_millis(10),
+    Duration::from_millis(20),
+    Duration::from_millis(40),
+    Duration::from_millis(80),
+];
+
+/// Bounded retries when a peer that won exclusive creation removes its file
+/// before this caller can read it back.
+const LOAD_OR_CREATE_MAX_ATTEMPTS: usize = 4;
 
 /// The per-install secret file, beside the entries (`_secret_file`).
 pub const SECRET_FILE: &str = ".fallback_secret";
@@ -157,16 +175,33 @@ impl CredentialStore {
         let Some(path) = self.path_for(key) else {
             return Ok(None);
         };
-        if !path.exists() {
-            return Ok(None);
-        }
-        let token = std::fs::read(&path).map_err(|error| ReadError::Unreadable {
-            path: path.clone(),
-            detail: error.to_string(),
-        })?;
-        let (secret, salt) = match self.key_material() {
-            Some(material) => material,
-            None => return Err(ReadError::MissingKeyMaterial { path }),
+        let token = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(ReadError::Unreadable {
+                    path,
+                    detail: error.to_string(),
+                })
+            }
+        };
+        let secret = match read_existing_material(
+            &self.dir.join(SECRET_FILE),
+            SECRET_BYTES,
+            MATERIAL_READ_RETRY_DELAYS,
+        ) {
+            Ok(ReadMaterial::Complete(bytes)) => bytes,
+            Ok(ReadMaterial::Absent) => return Err(ReadError::MissingKeyMaterial { path }),
+            Err(detail) => return Err(ReadError::Unreadable { path, detail }),
+        };
+        let salt = match read_existing_material(
+            &self.dir.join(SALT_FILE),
+            SALT_BYTES,
+            MATERIAL_READ_RETRY_DELAYS,
+        ) {
+            Ok(ReadMaterial::Complete(bytes)) => bytes,
+            Ok(ReadMaterial::Absent) => return Err(ReadError::MissingKeyMaterial { path }),
+            Err(detail) => return Err(ReadError::Unreadable { path, detail }),
         };
         let derived = derive_key(&secret, &salt).map_err(|detail| ReadError::Unreadable {
             path: path.clone(),
@@ -284,30 +319,84 @@ impl CredentialStore {
 
     /// Read `name` from the credentials directory, creating it with `len` random
     /// bytes when absent (`_load_or_create_secret_material`).
+    ///
+    /// Creation is strictly non-clobbering and validates the material length:
+    ///
+    /// * Only `ErrorKind::NotFound` triggers creation. Any other read error
+    ///   (such as `PermissionDenied` or `IsADirectory`) is returned immediately
+    ///   so a transient or permission failure can never overwrite existing key
+    ///   material and brick stored `.enc` entries.
+    /// * A file with fewer than `len` bytes is retried briefly in case a
+    ///   concurrent non-atomic writer is mid-write; if it remains truncated or
+    ///   has an unexpected length, an error is returned rather than deriving a
+    ///   key from torn bytes or overwriting the file.
+    /// * Publishing uses an atomic temp-file + `fsync` + `hard_link` so peers
+    ///   never see a torn file and the loser of a race yields without
+    ///   overwriting. When the filesystem does not support hard links, the
+    ///   fallback uses `OpenOptions::create_new(true)` (mode `0600`) rather
+    ///   than a clobbering `rename`, so a create landing between a load miss
+    ///   and a write still yields to the winner and never clobbers its key.
     fn load_or_create(&self, name: &str, len: usize) -> Result<Vec<u8>, String> {
+        self.load_or_create_with(
+            name,
+            len,
+            publish_exclusive,
+            MATERIAL_READ_RETRY_DELAYS,
+            || {},
+        )
+    }
+
+    /// [`Self::load_or_create`] with injectable publisher, retry schedule, and
+    /// pre-publish hook so races (create landing between load miss and publish,
+    /// hard-link-unsupported fallback, transient torn reads) can be driven
+    /// deterministically in tests.
+    fn load_or_create_with(
+        &self,
+        name: &str,
+        len: usize,
+        mut publish: impl FnMut(&Path, &[u8]) -> Result<PublishOutcome, PublishError>,
+        retry_delays: &[Duration],
+        mut before_publish: impl FnMut(),
+    ) -> Result<Vec<u8>, String> {
         let path = self.dir.join(name);
-        if let Ok(existing) = std::fs::read(&path) {
-            return Ok(existing);
-        }
-        let mut material = vec![0u8; len];
-        getrandom::fill(&mut material).map_err(|error| format!("no OS entropy: {error}"))?;
-        // Publish EXCLUSIVELY, not by rename. Two processes starting at once
-        // (the dashboard and `xpst ui`, or two `serve` invocations) each derive
-        // the Fernet key from this file; with a plain rename both would win in
-        // turn, the loser would keep material the file no longer holds, and
-        // every credential it wrote would be unreadable to the other process.
-        // `hard_link` is atomic and fails with `AlreadyExists` for the loser, so
-        // exactly one material is ever published and both processes read it.
-        match publish_exclusive(&path, &material) {
-            Ok(true) => Ok(material),
-            Ok(false) => std::fs::read(&path).map_err(|error| error.to_string()),
-            // A filesystem without hard links: fall back to the rename, then
-            // read back whatever landed so both processes still agree.
-            Err(_) => {
-                write_secret(&path, &material)?;
-                std::fs::read(&path).map_err(|error| error.to_string())
+        for _ in 0..LOAD_OR_CREATE_MAX_ATTEMPTS {
+            match read_existing_material(&path, len, retry_delays)? {
+                ReadMaterial::Complete(existing) => return Ok(existing),
+                ReadMaterial::Absent => {}
+            }
+
+            let mut material = vec![0u8; len];
+            getrandom::fill(&mut material).map_err(|error| format!("no OS entropy: {error}"))?;
+
+            before_publish();
+
+            let outcome = match publish(&path, &material) {
+                Ok(outcome) => outcome,
+                Err(PublishError::HardLinkUnsupported) => {
+                    publish_exclusive_create_new(&path, &material)?
+                }
+                Err(PublishError::Io(error)) => return Err(error),
+            };
+
+            match outcome {
+                PublishOutcome::Created => return Ok(material),
+                PublishOutcome::AlreadyExists => {
+                    match read_existing_material(&path, len, retry_delays)? {
+                        ReadMaterial::Complete(existing) => return Ok(existing),
+                        ReadMaterial::Absent => {
+                            // The peer that won the race removed its file
+                            // before we could read it (for instance, cleanup
+                            // after a failed write); retry creation.
+                            continue;
+                        }
+                    }
+                }
             }
         }
+        Err(format!(
+            "could not load or create {} after {LOAD_OR_CREATE_MAX_ATTEMPTS} attempts",
+            path.display()
+        ))
     }
 
     /// `<dir>/<key>.enc`, or `None` for a key that could never have been
@@ -497,6 +586,7 @@ fn write_secret_with_names(
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, path)?;
+        sync_dir(dir);
         Ok(())
     })();
 
@@ -538,11 +628,93 @@ fn unique_suffix() -> u128 {
         .unwrap_or_default()
 }
 
+/// Outcome of reading a key-material file (`.fallback_secret` / `.fallback_salt`).
+enum ReadMaterial {
+    /// The file does not exist (`ErrorKind::NotFound`).
+    Absent,
+    /// The file exists and has the exact expected byte length.
+    Complete(Vec<u8>),
+}
+
+/// Read an existing key-material file, distinguishing missing (`Absent`) from
+/// unreadable or truncated/corrupt (`Err`).
+///
+/// If the file exists with fewer than `expected_len` bytes, it may be an
+/// in-flight write from a non-atomic peer (or the `create_new` fallback on a
+/// filesystem without hard links). Retry briefly according to `retry_delays`
+/// before reporting truncation; complete files and `NotFound` misses never
+/// sleep.
+fn read_existing_material(
+    path: &Path,
+    expected_len: usize,
+    retry_delays: &[Duration],
+) -> Result<ReadMaterial, String> {
+    for attempt in 0..=retry_delays.len() {
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.len() == expected_len => return Ok(ReadMaterial::Complete(bytes)),
+            Ok(bytes) if bytes.len() < expected_len => {
+                if attempt < retry_delays.len() {
+                    std::thread::sleep(retry_delays[attempt]);
+                    continue;
+                }
+                return Err(format!(
+                    "{} is truncated or partially written (expected {expected_len} bytes, found {})",
+                    path.display(),
+                    bytes.len()
+                ));
+            }
+            Ok(bytes) => {
+                return Err(format!(
+                    "{} has unexpected length (expected {expected_len} bytes, found {})",
+                    path.display(),
+                    bytes.len()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ReadMaterial::Absent);
+            }
+            Err(error) => {
+                return Err(format!("could not read {}: {error}", path.display()));
+            }
+        }
+    }
+    unreachable!("retry loop always returns on its final iteration")
+}
+
+/// Outcome of an exclusive publish attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PublishOutcome {
+    /// This call created `path` with complete synced bytes.
+    Created,
+    /// Another writer published `path` first; this call yielded without overwriting.
+    AlreadyExists,
+}
+
+/// Why [`publish_exclusive`] failed.
+#[derive(Debug)]
+enum PublishError {
+    /// The filesystem refused `hard_link` because hard links are unsupported.
+    HardLinkUnsupported,
+    /// Any other I/O error (directory creation, temp file open/write/sync, etc.).
+    Io(String),
+}
+
+/// True when a `hard_link` error means the filesystem does not support hard
+/// links (e.g. FAT/exFAT/FUSE returning `EOPNOTSUPP`, `ENOSYS`, or `EPERM`
+/// even in a writable directory where temp-file creation already succeeded).
+fn is_hard_link_unsupported(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+    )
+}
+
 /// Publish `data` at `path` only if nothing is there yet.
 ///
-/// Returns `Ok(true)` when this call created the file and `Ok(false)` when
-/// another writer got there first. The content is fully written and synced
-/// before the link, so a reader that sees `path` always sees complete bytes.
+/// Returns `Ok(PublishOutcome::Created)` when this call created the file and
+/// `Ok(PublishOutcome::AlreadyExists)` when another writer got there first. The
+/// content is fully written and synced before the link, so a reader that sees
+/// `path` always sees complete bytes.
 ///
 /// The temp name comes from `temp_path`, the same per-call unique generator
 /// `write_secret` uses, and an occupied name is retried with a fresh one. Both
@@ -551,7 +723,7 @@ fn unique_suffix() -> u128 {
 /// `AlreadyExists`; without the retry that failure is fatal to the write. Only
 /// `AlreadyExists` from the *link* means a peer published first — that is the
 /// one case where this call must yield, and it must yield without overwriting.
-fn publish_exclusive(path: &Path, data: &[u8]) -> Result<bool, String> {
+fn publish_exclusive(path: &Path, data: &[u8]) -> Result<PublishOutcome, PublishError> {
     publish_exclusive_with_names(path, data, temp_path)
 }
 
@@ -561,13 +733,13 @@ fn publish_exclusive_with_names(
     path: &Path,
     data: &[u8],
     mut next_name: impl FnMut(&Path, &str) -> PathBuf,
-) -> Result<bool, String> {
+) -> Result<PublishOutcome, PublishError> {
     use std::io::Write as _;
 
     let dir = path
         .parent()
-        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
-    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        .ok_or_else(|| PublishError::Io(format!("{} has no parent directory", path.display())))?;
+    std::fs::create_dir_all(dir).map_err(|error| PublishError::Io(error.to_string()))?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -585,7 +757,7 @@ fn publish_exclusive_with_names(
         match options.open(&candidate) {
             Ok(file) => break (candidate, file),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(PublishError::Io(error.to_string())),
         }
     };
     let written = file
@@ -595,15 +767,75 @@ fn publish_exclusive_with_names(
     drop(file);
     if let Err(error) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(error);
+        return Err(PublishError::Io(error));
     }
 
     let linked = std::fs::hard_link(&tmp, path);
     let _ = std::fs::remove_file(&tmp);
     match linked {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        Err(error) => Err(error.to_string()),
+        Ok(()) => {
+            sync_dir(dir);
+            Ok(PublishOutcome::Created)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(PublishOutcome::AlreadyExists)
+        }
+        Err(error) if is_hard_link_unsupported(&error) => Err(PublishError::HardLinkUnsupported),
+        Err(error) => Err(PublishError::Io(error.to_string())),
+    }
+}
+
+/// Exclusive-create fallback for filesystems that do not support `hard_link`.
+///
+/// Uses `OpenOptions::create_new(true)` (mode `0600` on Unix) so an existing
+/// file is NEVER overwritten, even if a peer created `path` between our load
+/// miss and this open. On write/sync failure the partially written file this
+/// call created is removed so it does not leave a torn file behind.
+fn publish_exclusive_create_new(path: &Path, data: &[u8]) -> Result<PublishOutcome, String> {
+    use std::io::Write as _;
+
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok(PublishOutcome::AlreadyExists);
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+
+    // Best-effort exclusive lock while writing bytes; some filesystems that
+    // lack hard links also lack advisory locks, so `Unsupported` is non-fatal.
+    let _ = file.lock();
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| error.to_string());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    sync_dir(dir);
+    Ok(PublishOutcome::Created)
+}
+
+/// Best-effort directory fsync so a rename or link is durable across power
+/// loss. Failure is non-fatal: some filesystems refuse to fsync a directory,
+/// and the directory entry is already in place.
+fn sync_dir(dir: &Path) {
+    if let Ok(handle) = std::fs::File::open(dir) {
+        let _ = handle.sync_all();
     }
 }
 
@@ -1325,7 +1557,11 @@ mod tests {
         })
         .expect("an occupied temp name must be retried, not fatal");
 
-        assert!(created, "this call published the file");
+        assert_eq!(
+            created,
+            PublishOutcome::Created,
+            "this call published the file"
+        );
         assert_eq!(
             calls, 2,
             "the first name was occupied, so a second was tried"
@@ -1357,8 +1593,9 @@ mod tests {
         let created =
             publish_exclusive(&target, b"loser").expect("losing the link race is not an error");
 
-        assert!(
-            !created,
+        assert_eq!(
+            created,
+            PublishOutcome::AlreadyExists,
             "the peer got there first, so this call did not create it"
         );
         assert_eq!(
@@ -1378,6 +1615,423 @@ mod tests {
             store.key_material().is_none(),
             "half the material is not material"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Concurrent first-use `CredentialStore::store()` calls across distinct
+    /// keys on a brand-new directory must all succeed and every credential must
+    /// decrypt back under the single published secret and salt.
+    ///
+    /// Unlike `concurrent_store_calls_for_one_key_all_succeed` (which calls
+    /// `ensure_material()` single-threaded first), this exercises the real
+    /// cold-start race where every thread hits `load_or_create` for both
+    /// `.fallback_secret` and `.fallback_salt` simultaneously.
+    #[test]
+    fn concurrent_first_use_store_across_keys_loses_no_credentials() {
+        const WRITERS: usize = 16;
+
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-cold-start-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = std::sync::Arc::new(CredentialStore::new(&dir));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+
+        let mut handles = Vec::new();
+        for writer in 0..WRITERS {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                let key = format!("synthetic_cred_{writer}");
+                let value = format!("synthetic-value-{writer}-{}", "z".repeat(512));
+                barrier.wait();
+                store
+                    .store(&key, &value)
+                    .expect("concurrent cold-start store must succeed");
+                (key, value)
+            }));
+        }
+
+        let mut expected = Vec::new();
+        for handle in handles {
+            expected.push(handle.join().expect("cold-start writer thread panicked"));
+        }
+
+        assert_eq!(
+            std::fs::read(store.dir().join(SECRET_FILE)).unwrap().len(),
+            SECRET_BYTES
+        );
+        assert_eq!(
+            std::fs::read(store.dir().join(SALT_FILE)).unwrap().len(),
+            SALT_BYTES
+        );
+        for (key, value) in &expected {
+            assert_eq!(
+                store
+                    .retrieve_checked(key)
+                    .expect("credential written during cold-start race must decrypt"),
+                Some(value.clone()),
+                "credential `{key}` was lost or bricked during concurrent first-use"
+            );
+        }
+
+        let leftovers: Vec<String> = std::fs::read_dir(store.dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp."))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files were left behind: {leftovers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A create landing between the initial `NotFound` load miss and the
+    /// publish attempt must NEVER be clobbered — on either the primary
+    /// `hard_link` path or the `HardLinkUnsupported` fallback path.
+    ///
+    /// Before this fix, the `Err(_)` fallback called `write_secret` (a plain
+    /// `rename`), which unconditionally overwrote the peer's secret and
+    /// permanently bricked every credential encrypted under it.
+    #[test]
+    fn a_create_landing_between_load_miss_and_write_never_clobbers() {
+        for simulate_no_hardlinks in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "xpst-credentials-interleaved-{simulate_no_hardlinks}-{}-{}",
+                std::process::id(),
+                unique_suffix()
+            ));
+            let store = CredentialStore::new(&dir);
+            std::fs::create_dir_all(store.dir()).unwrap();
+            let secret_path = store.dir().join(SECRET_FILE);
+            let winner = vec![0x42u8; SECRET_BYTES];
+
+            let published = store
+                .load_or_create_with(
+                    SECRET_FILE,
+                    SECRET_BYTES,
+                    |path, data| {
+                        if simulate_no_hardlinks {
+                            Err(PublishError::HardLinkUnsupported)
+                        } else {
+                            publish_exclusive(path, data)
+                        }
+                    },
+                    MATERIAL_READ_RETRY_DELAYS,
+                    || {
+                        // Peer creates the file after our load miss and before
+                        // our publish attempt runs.
+                        write_secret(&secret_path, &winner).unwrap();
+                    },
+                )
+                .expect("yielding to an interleaved creator must succeed");
+
+            assert_eq!(
+                published, winner,
+                "caller must return the winner's material (no_hardlinks={simulate_no_hardlinks})"
+            );
+            assert_eq!(
+                std::fs::read(&secret_path).unwrap(),
+                winner,
+                "the winner's file on disk must not be clobbered \
+                 (no_hardlinks={simulate_no_hardlinks})"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Concurrent first-use when the filesystem does not support hard links
+    /// still publishes exactly ONE key material and never clobbers the winner.
+    #[test]
+    fn concurrent_first_use_without_hard_links_publishes_one_key_material() {
+        const CALLERS: usize = 16;
+        const ROUNDS: usize = 20;
+
+        for round in 0..ROUNDS {
+            let dir = std::env::temp_dir().join(format!(
+                "xpst-credentials-no-hardlinks-{}-{}-{round}",
+                std::process::id(),
+                unique_suffix()
+            ));
+            let store = std::sync::Arc::new(CredentialStore::new(&dir));
+            std::fs::create_dir_all(store.dir()).unwrap();
+
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(CALLERS));
+            let mut handles = Vec::new();
+            for _ in 0..CALLERS {
+                let barrier = std::sync::Arc::clone(&barrier);
+                let store = std::sync::Arc::clone(&store);
+                handles.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    store
+                        .load_or_create_with(
+                            SECRET_FILE,
+                            SECRET_BYTES,
+                            |_, _| Err(PublishError::HardLinkUnsupported),
+                            MATERIAL_READ_RETRY_DELAYS,
+                            || {},
+                        )
+                        .expect("create_new fallback must succeed under concurrency")
+                }));
+            }
+
+            let mut published = Vec::new();
+            for handle in handles {
+                published.push(handle.join().expect("fallback thread panicked"));
+            }
+
+            let on_disk = std::fs::read(store.dir().join(SECRET_FILE)).unwrap();
+            assert_eq!(on_disk.len(), SECRET_BYTES);
+            for (index, material) in published.iter().enumerate() {
+                assert_eq!(
+                    material, &on_disk,
+                    "caller {index} diverged under create_new fallback"
+                );
+            }
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(store.dir().join(SECRET_FILE))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "fallback file must be 0600, got {mode:o}");
+            }
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A non-`NotFound` read error (such as `IsADirectory` or `PermissionDenied`)
+    /// must fail loudly instead of treating the file as absent and clobbering it.
+    #[test]
+    fn a_non_not_found_read_error_never_clobbers_existing_material() {
+        // Cross-platform non-NotFound error: target path is a directory.
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-isdir-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let store = CredentialStore::new(&dir);
+        let secret_dir = store.dir().join(SECRET_FILE);
+        std::fs::create_dir_all(&secret_dir).unwrap();
+
+        let error = store
+            .load_or_create(SECRET_FILE, SECRET_BYTES)
+            .expect_err("reading a directory as secret material must fail");
+        assert!(error.contains("could not read"), "{error}");
+        assert!(
+            secret_dir.is_dir(),
+            "existing directory entry must not be clobbered"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Unix permission-denied check: an unreadable existing secret file must
+        // never be overwritten.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let (store, dir) = store_from_fixture("perm-denied");
+            let secret_path = store.dir().join(SECRET_FILE);
+            let original = std::fs::read(&secret_path).unwrap();
+            std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+            // Skip only if the test runner has CAP_DAC_OVERRIDE (e.g. root) and
+            // can still read a 0000 file.
+            if std::fs::read(&secret_path).is_err() {
+                let error = store
+                    .load_or_create(SECRET_FILE, SECRET_BYTES)
+                    .expect_err("EACCES on existing secret must fail, not overwrite");
+                assert!(error.contains("could not read"), "{error}");
+            }
+
+            std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert_eq!(
+                std::fs::read(&secret_path).unwrap(),
+                original,
+                "existing secret material must survive a read permission failure"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A non-`HardLinkUnsupported` error from `publish_exclusive` must be
+    /// returned as an error and must NOT fall back to a clobbering rename.
+    #[test]
+    fn a_real_publish_io_error_does_not_fall_back_to_clobbering_rename() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-io-err-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let store = CredentialStore::new(&dir);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        let secret_path = store.dir().join(SECRET_FILE);
+        let winner = vec![0x99u8; SECRET_BYTES];
+
+        let error = store
+            .load_or_create_with(
+                SECRET_FILE,
+                SECRET_BYTES,
+                |_, _| Err(PublishError::Io("simulated ENOSPC".to_string())),
+                &[],
+                || {
+                    write_secret(&secret_path, &winner).unwrap();
+                },
+            )
+            .expect_err("a real publish I/O error must propagate");
+        assert!(error.contains("simulated ENOSPC"), "{error}");
+        assert_eq!(
+            std::fs::read(&secret_path).unwrap(),
+            winner,
+            "an I/O error must never fall back to overwriting the peer's file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A permanently torn, empty, or oversized key-material file must be
+    /// rejected — never silently accepted to derive a weak/corrupt key, and
+    /// never silently overwritten.
+    #[test]
+    fn a_torn_or_partial_file_is_rejected_without_bricking_or_clobbering() {
+        for (label, bad_bytes) in [
+            ("empty", Vec::new()),
+            ("partial", vec![0x5Au8; 7]),
+            ("oversized", vec![0x5Au8; SECRET_BYTES + 8]),
+        ] {
+            let (store, dir) = store_from_fixture(&format!("torn-{label}"));
+            let secret_path = store.dir().join(SECRET_FILE);
+            std::fs::write(&secret_path, &bad_bytes).unwrap();
+
+            // `load_or_create` must refuse the torn bytes and leave disk untouched.
+            let error = store
+                .load_or_create_with(
+                    SECRET_FILE,
+                    SECRET_BYTES,
+                    publish_exclusive,
+                    &[Duration::from_millis(1)],
+                    || {},
+                )
+                .expect_err("torn/corrupt key material must be rejected");
+            assert!(
+                error.contains(&format!(
+                    "expected {SECRET_BYTES} bytes, found {}",
+                    bad_bytes.len()
+                )),
+                "{label}: unexpected error: {error}"
+            );
+            assert_eq!(
+                std::fs::read(&secret_path).unwrap(),
+                bad_bytes,
+                "{label}: torn file must not be silently overwritten"
+            );
+
+            // `store()` and `ensure_material()` must refuse rather than seal a
+            // credential under torn material.
+            assert!(store.store("new_cred", "synthetic-value").is_err());
+            assert!(!store.contains("new_cred"));
+            assert!(store.ensure_material().is_err());
+
+            // `retrieve_checked()` reports `Unreadable` naming the truncation,
+            // while `retrieve()` keeps Python's `None` contract.
+            let document = fixture();
+            let existing_key = document["entries"][0]["key"].as_str().unwrap();
+            match store.retrieve_checked(existing_key) {
+                Err(ReadError::Unreadable { detail, .. }) => {
+                    assert!(
+                        detail.contains(&format!(
+                            "expected {SECRET_BYTES} bytes, found {}",
+                            bad_bytes.len()
+                        )),
+                        "{label}: {detail}"
+                    );
+                }
+                other => panic!("{label}: expected Unreadable, got {other:?}"),
+            }
+            assert_eq!(store.retrieve(existing_key), None);
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A transient torn/partial read (where a concurrent non-atomic writer
+    /// finishes writing all expected bytes shortly after creating the file)
+    /// succeeds once the full material lands, both on initial read and after
+    /// yielding to `AlreadyExists`.
+    #[test]
+    fn a_transient_torn_file_that_completes_is_read_cleanly() {
+        // Case 1: initial read sees partial bytes while a peer finishes writing.
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-transient-torn-init-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let store = CredentialStore::new(&dir);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        let secret_path = store.dir().join(SECRET_FILE);
+        std::fs::write(&secret_path, [0xABu8; 10]).unwrap();
+
+        let complete = vec![0xCDu8; SECRET_BYTES];
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let writer_barrier = std::sync::Arc::clone(&barrier);
+        let writer_path = secret_path.clone();
+        let writer_bytes = complete.clone();
+        let writer = std::thread::spawn(move || {
+            writer_barrier.wait();
+            std::thread::sleep(Duration::from_millis(10));
+            write_secret(&writer_path, &writer_bytes).unwrap();
+        });
+
+        barrier.wait();
+        let loaded = store
+            .load_or_create(SECRET_FILE, SECRET_BYTES)
+            .expect("transient partial file that completes must succeed");
+        writer.join().expect("writer thread panicked");
+        assert_eq!(loaded, complete);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Case 2: loser gets `AlreadyExists` while the winner is still writing
+        // bytes (as on the `create_new` fallback when hard links are absent).
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-transient-torn-yield-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let store = CredentialStore::new(&dir);
+        std::fs::create_dir_all(store.dir()).unwrap();
+        let secret_path = store.dir().join(SECRET_FILE);
+        let complete = vec![0xEFu8; SECRET_BYTES];
+        let writer_slot = std::sync::Mutex::new(None::<std::thread::JoinHandle<()>>);
+
+        let loaded = store
+            .load_or_create_with(
+                SECRET_FILE,
+                SECRET_BYTES,
+                |_, _| Ok(PublishOutcome::AlreadyExists),
+                MATERIAL_READ_RETRY_DELAYS,
+                || {
+                    // Simulate a peer that just created the file (0 bytes) and
+                    // finishes writing 10 ms later.
+                    std::fs::write(&secret_path, []).unwrap();
+                    let path = secret_path.clone();
+                    let bytes = complete.clone();
+                    *writer_slot.lock().unwrap() = Some(std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(10));
+                        write_secret(&path, &bytes).unwrap();
+                    }));
+                },
+            )
+            .expect("loser yielding to an in-flight writer must read complete material");
+        if let Some(handle) = writer_slot.lock().unwrap().take() {
+            handle.join().expect("peer writer thread panicked");
+        }
+        assert_eq!(loaded, complete);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
