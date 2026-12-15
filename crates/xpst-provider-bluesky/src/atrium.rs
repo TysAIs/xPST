@@ -537,6 +537,14 @@ where
             if code == 400 && (name == "RecordNotFound" || name == "CouldNotFindRecord") {
                 return TransportError::NotFound { detail };
             }
+            // A bare HTTP 404 is the same fact stated without an error
+            // name (`H-15`): the record is not there. Without this arm a
+            // 404 on `getRecord`/`deleteRecord` fell through to
+            // `Rejected`, and a delete of an already-gone post settled
+            // unconfirmed instead of deleted.
+            if code == 404 {
+                return TransportError::NotFound { detail };
+            }
             if status.is_server_error() {
                 return TransportError::Upstream {
                     status: code,
@@ -672,6 +680,19 @@ mod tests {
         assert!(
             matches!(error, TransportError::Protocol { .. }),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_http_404_classifies_as_not_found() {
+        let error: XrpcErrorType<String> = XrpcErrorType::XrpcResponse(XrpcError {
+            status: http::StatusCode::NOT_FOUND,
+            error: None,
+        });
+        let classified = classify(error, "deleteRecord");
+        assert!(
+            matches!(classified, TransportError::NotFound { .. }),
+            "{classified:?}"
         );
     }
 

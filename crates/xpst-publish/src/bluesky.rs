@@ -39,8 +39,8 @@ use xpst_pipeline::intent::{DeliveryKey, DestinationIntent};
 use xpst_pipeline::outcome::FailureClass;
 use xpst_pipeline::provider::{DestinationPublisher, ProviderOutcome, ReconcileOutcome};
 use xpst_provider_bluesky::{
-    delivery_rkey, AtUri, BlueskyCredentials, BlueskyProvider, BlueskyTransport, FailureCode,
-    PublishOutcome, ReadbackState, TransportError,
+    delivery_rkey, AtUri, BlueskyCredentials, BlueskyProvider, BlueskyTransport, DeleteReport,
+    FailureCode, PublishOutcome, Readback, ReadbackState, TransportError,
 };
 
 /// The platform id this adapter publishes to.
@@ -103,6 +103,57 @@ impl<T: BlueskyTransport> BlueskyPublisher<T> {
         // query the repo is the session's own DID, so the rkey is the part that
         // has to be right here.
         format!("at://{}/{}/{}", "<repo>", "app.bsky.feed.post", rkey)
+    }
+}
+
+/// Known-id readback + delete wiring (M1.3 chunk C7).
+///
+/// The pipeline trait has no delete method yet (surface wiring is chunk
+/// C10), so these inherent methods expose the provider-level operations
+/// on the adapter, mirroring the X (C4) and Instagram (C6) wiring.
+/// Bluesky is native async, so — unlike X — there is no `spawn_blocking`
+/// boundary: the calls are awaited directly.
+impl<T: BlueskyTransport> BlueskyPublisher<T> {
+    /// Read back one known AT-URI in full: the provider's [`Readback`]
+    /// verbatim, carrying the record's `cid`, the session `handle` and
+    /// the `rkey` (`H-03`) alongside the tri-state answer.
+    pub async fn readback_known_id_full(&self, post_id: &str) -> Readback {
+        self.provider.readback(post_id).await
+    }
+
+    /// Read back one known AT-URI: Verified / NotFound / unconfirmed,
+    /// mapped verbatim onto the pipeline's reconcile outcome. The
+    /// `Found` url is built from the readback's own `handle`/`rkey`.
+    /// An unanswerable readback stays `Unknown` — never `Absent`,
+    /// which would invite a duplicate repost.
+    pub async fn readback_known_id(&self, post_id: &str) -> ReconcileOutcome {
+        let readback = self.provider.readback(post_id).await;
+        match readback.state {
+            ReadbackState::Verified => ReconcileOutcome::Found {
+                post_id: readback.post_uri.clone(),
+                url: match (&readback.handle, &readback.rkey) {
+                    (Some(handle), Some(rkey)) => {
+                        Some(format!("https://bsky.app/profile/{handle}/post/{rkey}"))
+                    }
+                    _ => None,
+                },
+            },
+            ReadbackState::NotFound => ReconcileOutcome::Absent,
+            ReadbackState::SubmittedUnconfirmed => ReconcileOutcome::unknown(
+                readback
+                    .detail
+                    .unwrap_or_else(|| "the readback could not answer".to_owned()),
+            ),
+        }
+    }
+
+    /// Delete one known AT-URI. The provider report is returned
+    /// verbatim: `Deleted` (including a PDS 404 / already-absent),
+    /// `Refused` for a non-post collection (the `H-15` guard, decided
+    /// before any network call), or `Pending` — never a fabricated
+    /// success.
+    pub async fn delete_known_id(&self, post_id: &str) -> DeleteReport {
+        self.provider.delete(post_id).await
     }
 }
 

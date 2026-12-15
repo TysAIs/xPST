@@ -281,6 +281,16 @@ pub struct Readback {
     pub state: ReadbackState,
     /// The URI that was asked about.
     pub post_uri: String,
+    /// The record's content identifier, when the PDS returned the record
+    /// (`H-03`): the full readback answer carries it so a caller can pin
+    /// the exact revision it saw, not just the URI it asked about.
+    pub cid: Option<String>,
+    /// The handle of the account the readback authenticated as, when a
+    /// session was established (`H-03`).
+    pub handle: Option<String>,
+    /// The record key of the URI that was asked about, when it parsed
+    /// as an AT-URI (`H-03`).
+    pub rkey: Option<String>,
     /// Why the state is what it is, in the platform's words where possible.
     pub detail: Option<String>,
 }
@@ -297,6 +307,10 @@ impl Readback {
 pub enum DeleteOutcome {
     /// The PDS confirmed the record is gone.
     Deleted,
+    /// The delete was refused before any network call: the target is not
+    /// a deletable post record (the `H-15` collection guard). Nothing was
+    /// sent, so this is not `Pending` — there is nothing to confirm.
+    Refused,
     /// The delete was not confirmed. The post may still be live; a human has to
     /// check.
     Pending,
@@ -518,6 +532,9 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             return Readback {
                 state: ReadbackState::SubmittedUnconfirmed,
                 post_uri: uri.to_owned(),
+                cid: None,
+                handle: None,
+                rkey: None,
                 detail: Some(format!(
                     "not an AT-URI, so it cannot be asked about: {uri:?}"
                 )),
@@ -529,14 +546,22 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 return Readback {
                     state: ReadbackState::SubmittedUnconfirmed,
                     post_uri: parsed.to_uri(),
+                    cid: None,
+                    handle: None,
+                    rkey: Some(parsed.rkey.clone()),
                     detail: Some(format!("the PDS was not asked: {}", failure.detail())),
                 };
             }
         };
+        let handle = Some(session.handle.clone());
+        let rkey = Some(parsed.rkey.clone());
         match self.transport.get_post(&session, &parsed).await {
             Ok(view) => Readback {
                 state: ReadbackState::Verified,
                 post_uri: parsed.to_uri(),
+                cid: view.cid,
+                handle,
+                rkey,
                 detail: Some(match view.record_type {
                     Some(record_type) => format!("the PDS returned the record ({record_type})"),
                     None => "the PDS returned the record".to_owned(),
@@ -545,6 +570,9 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
             Err(TransportError::NotFound { detail }) => Readback {
                 state: ReadbackState::NotFound,
                 post_uri: parsed.to_uri(),
+                cid: None,
+                handle,
+                rkey,
                 detail: Some(detail),
             },
             Err(error) => {
@@ -552,6 +580,9 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 Readback {
                     state: ReadbackState::SubmittedUnconfirmed,
                     post_uri: parsed.to_uri(),
+                    cid: None,
+                    handle,
+                    rkey,
                     detail: Some(format!("the readback failed: {}", error.detail())),
                 }
             }
@@ -571,6 +602,21 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 detail: Some(format!("not an AT-URI, so nothing was deleted: {uri:?}")),
             };
         };
+        // The collection guard (`H-15`): only an `app.bsky.feed.post`
+        // record may be deleted through this path. Any other collection
+        // — a profile, a follow, a like — is refused BEFORE the session
+        // exchange, so a guarded delete makes zero network calls.
+        if parsed.collection != capabilities::POST_COLLECTION {
+            return DeleteReport {
+                outcome: DeleteOutcome::Refused,
+                post_uri: parsed.to_uri(),
+                detail: Some(format!(
+                    "refused: {:?} is not an {} record, so nothing was deleted",
+                    parsed.collection,
+                    capabilities::POST_COLLECTION
+                )),
+            };
+        }
         let session = match self.authenticate().await {
             Ok(session) => session,
             Err(failure) => {
