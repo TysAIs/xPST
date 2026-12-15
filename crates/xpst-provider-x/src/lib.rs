@@ -44,12 +44,14 @@
 
 pub mod client;
 pub mod cost;
+pub mod delete;
 pub mod duplicate;
 pub mod error;
 #[cfg(feature = "live-http")]
 pub mod http;
 pub mod media;
 pub mod preflight;
+pub mod readback;
 pub mod request;
 pub mod shapes;
 pub mod text;
@@ -60,6 +62,7 @@ pub use client::{
     MAX_PROCESSING_POLLS, MAX_SEGMENT_RETRIES, MIN_POLL_WAIT_SECS,
 };
 pub use cost::{Cost, CostCap, MICROS_PER_POST, MICROS_PER_POST_WITH_URL};
+pub use delete::{classify_delete, DeleteOutcome};
 pub use duplicate::{
     DuplicateConflict, DuplicatePolicy, PublicationLedger, PublishedEntry, CROSS_ACCOUNT_CODE,
 };
@@ -70,6 +73,7 @@ pub use media::{
     Media, MediaCategory, MediaReader, MediaSource, MAX_GIF_BYTES, MAX_IMAGES_PER_TWEET,
     MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, MAX_VIDEO_DURATION_SECONDS, MEDIA_CHUNK_BYTES,
 };
+pub use readback::{classify_readback, is_valid_tweet_id, Readback};
 // The OAuth 1.0a signer is `xpst-provider`'s (M0.6): one RFC 5849
 // implementation shared with the read-only identity probe.
 pub use preflight::{x_text_limit, PlanDecision, PostPlan, PreflightReport, Refusal};

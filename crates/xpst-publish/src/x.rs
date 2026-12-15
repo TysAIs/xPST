@@ -328,6 +328,73 @@ fn request_for(intent: &DestinationIntent, account: &str) -> PublishRequest {
     request
 }
 
+/// Known-id readback + delete wiring (M1.3 chunk C4).
+///
+/// The pipeline trait has no delete method yet (surface wiring is chunk
+/// C10), so these inherent methods expose the provider-level operations
+/// on the adapter with the same spawn_blocking boundary as publish:
+/// the blocking client is built inside the blocking task, never on a
+/// runtime thread.
+impl<F, T, E> XPublisherAdapter<F>
+where
+    F: Fn() -> Result<T, E> + Send + Sync + 'static,
+    T: Transport + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    /// Read back one known tweet id: Found / Absent / Unknown.
+    pub async fn readback_known_id(&self, post_id: &str) -> ReconcileOutcome {
+        let credentials = self.credentials.clone();
+        let endpoints = self.endpoints.clone();
+        let build = std::sync::Arc::clone(&self.transport);
+        let id = post_id.to_owned();
+        let result = tokio::task::spawn_blocking(move || {
+            let transport =
+                build().map_err(|error| format!("could not build the HTTP client: {error}"))?;
+            let mut publisher = XPublisher::new(transport, credentials).with_endpoints(endpoints);
+            Ok::<xpst_provider_x::Readback, String>(publisher.readback_tweet(&id))
+        })
+        .await;
+        match result {
+            Ok(Ok(xpst_provider_x::Readback::Found)) => ReconcileOutcome::Found {
+                post_id: post_id.to_owned(),
+                url: Some(format!("https://x.com/i/status/{post_id}")),
+            },
+            Ok(Ok(xpst_provider_x::Readback::Absent)) => ReconcileOutcome::Absent,
+            Ok(Ok(xpst_provider_x::Readback::Unknown { detail })) => {
+                ReconcileOutcome::unknown(detail)
+            }
+            Ok(Err(detail)) => ReconcileOutcome::unknown(detail),
+            Err(error) => ReconcileOutcome::unknown(format!(
+                "the blocking readback task ended without an answer ({error})"
+            )),
+        }
+    }
+
+    /// Delete one known tweet id. The provider outcome is returned
+    /// verbatim: Deleted { already_absent } or Pending -- never a
+    /// fabricated success.
+    pub async fn delete_known_id(&self, post_id: &str) -> xpst_provider_x::DeleteOutcome {
+        let credentials = self.credentials.clone();
+        let endpoints = self.endpoints.clone();
+        let build = std::sync::Arc::clone(&self.transport);
+        let id = post_id.to_owned();
+        let result = tokio::task::spawn_blocking(move || {
+            let transport =
+                build().map_err(|error| format!("could not build the HTTP client: {error}"))?;
+            let mut publisher = XPublisher::new(transport, credentials).with_endpoints(endpoints);
+            Ok::<xpst_provider_x::DeleteOutcome, String>(publisher.delete_tweet(&id))
+        })
+        .await;
+        match result {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(detail)) => xpst_provider_x::DeleteOutcome::Pending { detail },
+            Err(error) => xpst_provider_x::DeleteOutcome::Pending {
+                detail: format!("the blocking delete task ended without an answer ({error})"),
+            },
+        }
+    }
+}
+
 #[async_trait]
 impl<F, T, E> DestinationPublisher for XPublisherAdapter<F>
 where

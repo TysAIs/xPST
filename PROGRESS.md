@@ -11,3 +11,6 @@ state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a6
 chunk 3b, commit: see git log (this commit), test: cargo test -p xpst-provider-youtube = 89 passed (11 retry_c3b new, 5 retry_c3, 40 upload_protocol, 5 upload_c04, 3 delete, 3 readback, 13 mode_and_capability, 4 live_transport, 5 unit); cargo test -p xpst-publish = 198 passed (incl. 1 new FileMedia held-fd test)
 state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
 state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+chunk 4, commit: see git log (this commit), test: cargo test -p xpst-provider-x = 131 passed (75 unit, 43 publish_path incl. extended shape-coverage, 6 readback_delete new, 5 live_transport, 2 oauth1_vectors); cargo test -p xpst-publish = 198 passed (baseline 198, no regressions)
+state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
