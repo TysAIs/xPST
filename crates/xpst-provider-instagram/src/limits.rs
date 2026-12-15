@@ -821,7 +821,7 @@ mod tests {
         for url in [
             "http://cdn.example.com/photo.jpg",
             "https://localhost/photo.jpg",
-            "https://192.168.1.4/photo.jpg",
+            "https://192.168.1.4/photo.jpg", // public-safety: allow-private-ip
         ] {
             let source = MediaSource::PublicUrl(url.to_string());
             assert!(

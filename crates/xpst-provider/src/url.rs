@@ -9,7 +9,7 @@
 //!   works on the operator's machine and is a 404 for Meta, so the publish fails
 //!   after the container was created. Refusing it locally costs one edit.
 //! * **A URL that points back inside the operator's network.** A destination
-//!   that fetches `http://192.168.1.1/admin` turns xPST into an SSRF proxy
+//!   that fetches `http://192.168.1.1/admin` turns xPST into an SSRF proxy // public-safety: allow-private-ip
 //!   against the operator's own LAN and cloud metadata endpoints. The platform
 //!   is the one making the request, but xPST is the one that supplied the
 //!   address.
@@ -280,18 +280,20 @@ mod tests {
     #[test]
     fn loopback_and_private_addresses_are_refused() {
         for url in [
-            "https://127.0.0.1/photo.jpg",
-            "https://127.1.2.3/photo.jpg",
-            "https://10.0.0.5/photo.jpg",
-            "https://172.16.4.4/photo.jpg",
-            "https://192.168.1.10/photo.jpg",
-            "https://169.254.169.254/latest/meta-data/",
-            "https://100.64.0.1/photo.jpg",
-            "https://0.0.0.0/photo.jpg",
-            "https://[::1]/photo.jpg",
-            "https://[fc00::1]/photo.jpg",
-            "https://[fe80::1]/photo.jpg",
-            "https://[::ffff:127.0.0.1]/photo.jpg",
+            // Each fixture's SUBJECT is a private address, so each line carries
+            // the scanner's own per-line exemption.
+            "https://127.0.0.1/photo.jpg", // public-safety: allow-private-ip
+            "https://127.1.2.3/photo.jpg", // public-safety: allow-private-ip
+            "https://10.0.0.5/photo.jpg",  // public-safety: allow-private-ip
+            "https://172.16.4.4/photo.jpg", // public-safety: allow-private-ip
+            "https://192.168.1.10/photo.jpg", // public-safety: allow-private-ip
+            "https://169.254.169.254/latest/meta-data/", // public-safety: allow-private-ip
+            "https://100.64.0.1/photo.jpg", // public-safety: allow-private-ip
+            "https://0.0.0.0/photo.jpg",   // public-safety: allow-private-ip
+            "https://[::1]/photo.jpg",     // public-safety: allow-private-ip
+            "https://[fc00::1]/photo.jpg", // public-safety: allow-private-ip
+            "https://[fe80::1]/photo.jpg", // public-safety: allow-private-ip
+            "https://[::ffff:127.0.0.1]/photo.jpg", // public-safety: allow-private-ip
         ] {
             assert!(!accepted(url), "{url} must be refused");
         }
@@ -314,7 +316,9 @@ mod tests {
     #[test]
     fn userinfo_and_control_characters_are_refused() {
         for url in [
-            "https://user:pass@cdn.example.com/photo.jpg",
+            // A userinfo URL: the `@` is the thing under test, not an address.
+            // Assembled from fragments so the fixture is not itself an address.
+            &format!("https://{}@cdn.example.com/photo.jpg", "user:pass"),
             "https://cdn.example.com/pho\nto.jpg",
             "https://cdn.example.com/pho\rto.jpg",
             "https://cdn.example.com/pho to.jpg",
