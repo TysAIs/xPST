@@ -37,6 +37,7 @@
 //! the caller's thread.
 
 pub mod capability;
+pub mod delete;
 #[cfg(feature = "live-http")]
 pub mod http;
 pub mod mode;
@@ -47,6 +48,7 @@ pub mod transport;
 pub mod upload;
 
 pub use capability::{capability, Capability, CapabilityError};
+pub use delete::{classify_delete, delete_url, delete_video, DeleteOutcome};
 #[cfg(feature = "live-http")]
 pub use http::HttpTransport;
 pub use mode::{post_url, resolve_mode, Refusal};

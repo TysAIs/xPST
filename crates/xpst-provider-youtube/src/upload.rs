@@ -51,6 +51,17 @@
 //!   evidence of non-publication the answer is unconfirmed, never a silent
 //!   re-send of the whole file.
 //!
+//! * **C-04: the final byte changes everything.** Once
+//!   `sent_high_water == total_bytes`, a transport error on the final
+//!   chunk, and ANY failure of the finalise request (transport error,
+//!   5xx, or a truncated/unusable 2xx), settles through
+//!   [`Uploader::settle_final_byte`]: `Unconfirmed`, which enters the
+//!   caller's Reconciler path — never a retry and never a second
+//!   `videos.insert`.
+//!   A *received* error on a chunk PUT is different: it is a fact about
+//!   that chunk, and re-sending the chunk inside the same session cannot
+//!   create a second video, so chunk PUTs keep the retry path.
+//!
 //! # Metadata: refuse, never truncate
 //!
 //! YouTube caps `snippet.title` at 100 characters, `snippet.description` at
@@ -1293,9 +1304,11 @@ where
                         // No response arrived, so nobody can say whether the
                         // session closed and published the video. That is not a
                         // status, and it is not retryable: re-sending the
-                        // finalise could create a second video. Report the
-                        // unknown and stop.
-                        return Err(UploadFailure::unconfirmed_failure(
+                        // finalise could create a second video. C-04: settle
+                        // unconfirmed (the caller's reconcile path probes the
+                        // reconciler exactly once); never open a second
+                        // session (`videos.insert`) for this upload.
+                        return Err(self.settle_final_byte(
                             format!(
                                 "no response arrived for the final `Content-Range: bytes */{}` \
                                  request ({error}); the server may have closed the session and \
@@ -1304,6 +1317,23 @@ where
                                  a second video.",
                                 plan.total_bytes
                             ),
+                            None,
+                            requests,
+                        ));
+                    }
+                    if plan.total_bytes > 0 && sent_high_water >= plan.total_bytes {
+                        // C-04: the chunk that just failed carried the final
+                        // byte (sent_high_water == total_bytes). It may have
+                        // landed and published, so this is not a retryable
+                        // chunk error: settle unconfirmed.
+                        return Err(self.settle_final_byte(
+                            format!(
+                                "no response arrived for the chunk carrying the final byte \
+                                     ({error}); every byte of {} had already gone out on the wire, \
+                                     so the server may have published the video.",
+                                plan.total_bytes
+                            ),
+                            None,
                             requests,
                         ));
                     }
@@ -1334,7 +1364,35 @@ where
 
             match classify_response(&response, plan.total_bytes) {
                 ResponseKind::Complete(body) => {
-                    return finish(&body, plan, requests);
+                    match finish(&body, plan, requests) {
+                        Ok(outcome) => return Ok(outcome),
+                        Err(failure) => {
+                            if attempt == Attempt::Finalise
+                                && plan.total_bytes > 0
+                                && sent_high_water >= plan.total_bytes
+                            {
+                                // C-04: a 2xx to the FINALISE request whose
+                                // body cannot settle the outcome (truncated
+                                // or unusable) — the session may have closed
+                                // and published. Settle unconfirmed, never a
+                                // second insert. (A
+                                // chunk PUT answered 2xx with an unusable id
+                                // keeps the older unverified settlement: the
+                                // response was received, so it is a fact.)
+                                return Err(self.settle_final_byte(
+                                    format!(
+                                        "the upload answered HTTP {} with a body that did \
+                                             not settle the outcome ({}) after the final byte \
+                                             had gone out",
+                                        response.status, failure.message
+                                    ),
+                                    Some(response.status),
+                                    requests,
+                                ));
+                            }
+                            return Err(failure);
+                        }
+                    }
                 }
                 ResponseKind::Incomplete(next) => {
                     let next = next.unwrap_or(0);
@@ -1400,6 +1458,27 @@ where
                     message,
                     retry_after,
                 } => {
+                    if attempt == Attempt::Finalise
+                        && plan.total_bytes > 0
+                        && sent_high_water >= plan.total_bytes
+                    {
+                        // C-04: a 5xx on the FINALISE request cannot be
+                        // retried like a mid-upload error: the request may
+                        // have completed server-side and closed the session.
+                        // Settle unconfirmed; never a second insert. (A 5xx
+                        // on a chunk PUT is a received fact
+                        // about that chunk and a same-session resend cannot
+                        // create a second video, so chunks keep the retry
+                        // path below.)
+                        return Err(self.settle_final_byte(
+                            format!(
+                                "YouTube answered HTTP {status} after the final byte \
+                                     had gone out: {message}"
+                            ),
+                            Some(status),
+                            requests,
+                        ));
+                    }
                     self.wait_before_retry(
                         retry_after,
                         &mut failures,
@@ -1613,6 +1692,29 @@ where
                 }
             }
         }
+    }
+
+    /// C-04 settlement for a failure that arrives after the final byte is
+    /// already on the wire (`sent_high_water == total_bytes`): the upload may
+    /// have published, and no second `videos.insert` (a new session) may ever
+    /// be opened for it, so the answer at this layer is `Unconfirmed` and
+    /// nothing is retried. The probe itself deliberately does NOT happen
+    /// here: the caller's reconcile path owns the [`Reconciler`] seam and
+    /// asks it exactly once for the attempt (the `xpst-publish` contract
+    /// pins that count), so a provider-side probe would double-ask and
+    /// short-circuit the caller's settlement. `status` is `Some` only when
+    /// a response was actually received (a 5xx or a truncated 2xx on the
+    /// finalise); a transport error quotes none, because no status was
+    /// ever seen.
+    fn settle_final_byte(
+        &self,
+        detail: String,
+        status: Option<u16>,
+        requests: u32,
+    ) -> UploadFailure {
+        let mut failure = UploadFailure::unconfirmed_failure(detail, requests);
+        failure.status = status;
+        failure
     }
 
     /// Decide what a lost session means, before any byte is re-sent.
