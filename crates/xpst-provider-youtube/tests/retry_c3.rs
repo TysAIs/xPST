@@ -145,12 +145,12 @@ fn backoff_is_jittered_within_bounds_and_varies() {
     for _ in 0..64 {
         let delay = policy.backoff(2);
         assert!(
-            delay >= Duration::from_millis(200),
-            "jitter never below exponential: {delay:?}"
+            delay >= Duration::from_millis(150),
+            "jitter never below exp - 25%: {delay:?}"
         );
         assert!(
-            delay <= Duration::from_millis(300),
-            "jitter capped at exp + exp/2: {delay:?}"
+            delay <= Duration::from_millis(250),
+            "jitter capped at exp + 25%: {delay:?}"
         );
         seen.insert(delay);
     }
@@ -178,8 +178,10 @@ fn retry_after_zero_is_floored_to_backoff_not_slept_as_zero() {
     assert_eq!(outcome.video_id, "floored001");
     let slept = sleeper.slept();
     assert_eq!(slept.len(), 1);
+    // Chunk 3b: the floor is the jittered backoff, and the +/-25% band
+    // puts the 1 ms base in [0.75 ms, 1.25 ms] -- never zero.
     assert!(
-        slept[0] >= Duration::from_millis(1),
+        slept[0] >= Duration::from_micros(750),
         "Retry-After: 0 floored to backoff, got {:?}",
         slept[0]
     );
@@ -210,12 +212,18 @@ fn the_final_retry_after_is_preserved_when_the_budget_runs_out() {
 #[test]
 fn repeated_308_rewinds_are_bounded_and_give_up() {
     let total = 512 * 1024u64;
+    // Chunk 3b (H-05): rewinds run on their own MAX_REWINDS = 5 budget,
+    // not the shared failures budget (this policy's max_attempts is 3, so
+    // the old shared counter would have given up two rewinds earlier).
     let transport = FakeTransport::scripted(vec![
         initiated(),
         incomplete("bytes=0-262143"),
         incomplete("bytes=0-131071"),
         incomplete("bytes=0-65535"),
         incomplete("bytes=0-32767"),
+        incomplete("bytes=0-16383"),
+        incomplete("bytes=0-8191"),
+        incomplete("bytes=0-4095"),
     ]);
     let sleeper = RecordingSleeper::default();
     let token = valid_token();
@@ -226,8 +234,8 @@ fn repeated_308_rewinds_are_bounded_and_give_up() {
     assert!(failure.message.contains("rewound"), "{}", failure.message);
     assert_eq!(
         transport.requests().len(),
-        5,
-        "initiation + progress + 3 bounded rewinds"
+        8,
+        "initiation + progress + 6 rewinds (the 6th trips MAX_REWINDS = 5)"
     );
 }
 

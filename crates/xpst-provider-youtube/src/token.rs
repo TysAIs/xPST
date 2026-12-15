@@ -119,6 +119,15 @@ impl TokenError {
 pub trait TokenSource {
     /// A currently valid access token, refreshing if necessary.
     fn access_token(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send;
+
+    /// Invalidate any cached access token and perform a fresh OAuth
+    /// refresh grant (H-06). The default falls back to
+    /// [`TokenSource::access_token`], which is all a source with no cache
+    /// (a fixed token, a test double) can honestly do; sources backed by a
+    /// real authenticator override it with a forced grant.
+    fn force_refresh(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send {
+        self.access_token()
+    }
 }
 
 /// Translate the approved crate's error into the three outcomes above.
@@ -204,15 +213,23 @@ impl<C> GoogleTokenSource<C>
 where
     C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
 {
-    async fn fetch(&self) -> Result<AccessToken, TokenError> {
+    async fn fetch(&self, force_refresh: bool) -> Result<AccessToken, TokenError> {
         // `token()` returns the cached token while it is valid and performs the
         // refresh grant when it is not — the refresh is the crate's job, not
         // ours, which is the whole point of the licence decision.
-        let token = self
-            .authenticator
-            .token(&self.scopes)
-            .await
-            .map_err(|error| classify_oauth_error(&error))?;
+        // `force_refreshed_token()` is the same call with the cache bypassed
+        // (yup-oauth2 12 names the forced variant this, not `force_token`).
+        let token = if force_refresh {
+            self.authenticator
+                .force_refreshed_token(&self.scopes)
+                .await
+                .map_err(|error| classify_oauth_error(&error))?
+        } else {
+            self.authenticator
+                .token(&self.scopes)
+                .await
+                .map_err(|error| classify_oauth_error(&error))?
+        };
         let Some(value) = token.token() else {
             return Err(TokenError::NeedsReauth {
                 detail: "the token endpoint returned no access token".to_owned(),
@@ -285,6 +302,10 @@ where
     C: hyper_util::client::legacy::connect::Connect + Clone + Send + Sync + 'static,
 {
     fn access_token(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send {
-        self.fetch()
+        self.fetch(false)
+    }
+
+    fn force_refresh(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send {
+        self.fetch(true)
     }
 }

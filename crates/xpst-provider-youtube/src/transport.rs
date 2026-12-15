@@ -39,7 +39,12 @@ impl Method {
 }
 
 /// One HTTP request, as data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` is hand-written and redacted (H-07): the URL goes through
+/// `xpst_provider::http::redact_url` and any `Authorization` header value
+/// is replaced, because a session URL carries an `upload_id` capability
+/// and a bearer token must never reach a log line.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: Method,
     pub url: String,
@@ -85,7 +90,11 @@ impl fmt::Display for HttpRequest {
 }
 
 /// One HTTP response, as data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` is hand-written and redacted (H-07), same rule as
+/// [`HttpRequest`]: a response can echo a session `Location`, so header
+/// values that carry credentials are never printed.
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -124,6 +133,50 @@ impl HttpResponse {
     #[must_use]
     pub fn body_text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// Header values safe to print: `Authorization` (either direction) and
+/// `Location` (whose query carries the upload-session capability) are
+/// redacted; everything else is shown as-is.
+fn redacted_header_value(name: &str, value: &str) -> String {
+    if name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("location") {
+        "<redacted>".to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&str, String)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), redacted_header_value(name, value)))
+            .collect();
+        formatter
+            .debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &xpst_provider::http::redact_url(&self.url))
+            .field("headers", &headers)
+            .field("body_bytes", &self.body.len())
+            .finish()
+    }
+}
+
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&str, String)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), redacted_header_value(name, value)))
+            .collect();
+        formatter
+            .debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers", &headers)
+            .field("body_bytes", &self.body.len())
+            .finish()
     }
 }
 

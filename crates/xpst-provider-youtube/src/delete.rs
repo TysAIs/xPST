@@ -72,10 +72,26 @@ where
     };
     let request = HttpRequest::new(Method::Delete, delete_url(video_id))
         .with_header("Authorization", token.authorization_value());
-    match transport.send(request).await {
-        Ok(resp) => classify_delete(resp.status, &resp.body),
-        Err(e) => DeleteOutcome::Pending {
-            detail: format!("transport failed: {e}"),
-        },
+    let resp = match transport.send(request).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            return DeleteOutcome::Pending {
+                detail: format!("transport failed: {e}"),
+            }
+        }
+    };
+    // H-06: a single 401 earns one force-refresh and one retry.
+    if resp.status == 401 {
+        if let Ok(fresh) = tokens.force_refresh().await {
+            let retry = HttpRequest::new(Method::Delete, delete_url(video_id))
+                .with_header("Authorization", fresh.authorization_value());
+            return match transport.send(retry).await {
+                Ok(resp) => classify_delete(resp.status, &resp.body),
+                Err(e) => DeleteOutcome::Pending {
+                    detail: format!("transport failed after token refresh: {e}"),
+                },
+            };
+        }
     }
+    classify_delete(resp.status, &resp.body)
 }

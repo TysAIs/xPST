@@ -109,8 +109,18 @@ struct LastAttempt {
 impl Default for LastAttempt {
     fn default() -> Self {
         Self {
-            metadata: VideoMetadata::from_caption("", VideoMode::Shorts)
-                .expect("an empty caption is always a valid title"),
+            // No attempt has happened yet, so there is no metadata to
+            // record; this placeholder is overwritten before any upload
+            // and is never sent. (It used to ride on from_caption's
+            // fabricated "New video" title, which chunk 3b removed.)
+            metadata: VideoMetadata {
+                title: String::new(),
+                description: String::new(),
+                tags: Vec::new(),
+                category_id: String::new(),
+                privacy: Privacy::Public,
+                made_for_kids: false,
+            },
             mode: VideoMode::Shorts,
             bytes_submitted: 0,
         }
@@ -220,15 +230,24 @@ fn mode_for(intent: &DestinationIntent) -> Option<VideoMode> {
 #[derive(Debug, Clone)]
 pub struct FileMedia {
     path: PathBuf,
+    /// The file, opened once at construction and held for the whole
+    /// upload (H-11): the size is measured on this handle, so a file
+    /// swapped mid-upload cannot change the total under the driver.
+    file: std::sync::Arc<std::fs::File>,
     total: u64,
 }
 
 impl FileMedia {
-    /// Open a file for upload, measuring it once.
+    /// Open a file for upload, measuring it once on the open handle.
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let total = std::fs::metadata(&path)?.len();
-        Ok(Self { path, total })
+        let file = std::fs::File::open(&path)?;
+        let total = file.metadata()?.len();
+        Ok(Self {
+            path,
+            file: std::sync::Arc::new(file),
+            total,
+        })
     }
 
     /// The file this source reads.
@@ -236,6 +255,33 @@ impl FileMedia {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Positioned read of exactly `len` bytes at `offset` from a held file.
+///
+/// Retries on `ErrorKind::Interrupted` (EINTR) and verifies the exact byte
+/// count: a short read means the file shrank under the upload, which is an
+/// error, never a shorter chunk.
+#[cfg(unix)]
+fn read_exact_at(file: &std::fs::File, offset: u64, len: u64) -> Result<Vec<u8>, std::io::Error> {
+    use std::os::unix::fs::FileExt;
+    let mut buffer = vec![0u8; usize::try_from(len).unwrap_or(usize::MAX)];
+    let mut filled = 0usize;
+    while filled < buffer.len() {
+        match file.read_at(&mut buffer[filled..], offset + filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    if filled != buffer.len() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!("{len} bytes requested at offset {offset}, {filled} available"),
+        ));
+    }
+    Ok(buffer)
 }
 
 impl MediaSource for FileMedia {
@@ -248,23 +294,40 @@ impl MediaSource for FileMedia {
         offset: u64,
         len: u64,
     ) -> impl std::future::Future<Output = Result<Vec<u8>, std::io::Error>> + Send {
-        use std::io::{Read, Seek, SeekFrom};
-        let path = self.path.clone();
+        let file = std::sync::Arc::clone(&self.file);
         async move {
             tokio::task::spawn_blocking(move || {
-                let mut file = std::fs::File::open(&path)?;
-                file.seek(SeekFrom::Start(offset))?;
-                let mut buffer = vec![0u8; usize::try_from(len).unwrap_or(usize::MAX)];
-                let mut read = 0usize;
-                while read < buffer.len() {
-                    let n = file.read(&mut buffer[read..])?;
-                    if n == 0 {
-                        break;
-                    }
-                    read += n;
+                #[cfg(unix)]
+                {
+                    read_exact_at(&file, offset, len)
                 }
-                buffer.truncate(read);
-                Ok(buffer)
+                #[cfg(not(unix))]
+                {
+                    use std::io::{Read, Seek, SeekFrom};
+                    // Positioned reads are the Unix seam; elsewhere a
+                    // cloned handle with seek+read keeps the same contract.
+                    let mut handle = file.try_clone()?;
+                    handle.seek(SeekFrom::Start(offset))?;
+                    let mut buffer = vec![0u8; usize::try_from(len).unwrap_or(usize::MAX)];
+                    let mut filled = 0usize;
+                    while filled < buffer.len() {
+                        match handle.read(&mut buffer[filled..]) {
+                            Ok(0) => break,
+                            Ok(n) => filled += n,
+                            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                                continue
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    if filled != buffer.len() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!("{len} bytes requested at offset {offset}, {filled} available"),
+                        ));
+                    }
+                    Ok(buffer)
+                }
             })
             .await
             .map_err(|error| std::io::Error::other(format!("media read task failed: {error}")))?
@@ -295,7 +358,26 @@ impl TokenSource for FixedToken {
         &self,
     ) -> impl std::future::Future<Output = Result<AccessToken, TokenError>> + Send {
         let token = self.token.clone();
-        async move { Ok(token) }
+        async move {
+            // H-06: an empty stored token is a missing credential, never a
+            // value to send as `Authorization: Bearer ` — it fails here,
+            // before any request is built.
+            if token.expose_secret().trim().is_empty() {
+                return Err(TokenError::NeedsReauth {
+                    detail: "no YouTube access token is stored; run 'xpst auth youtube'                              to reconnect."
+                        .to_owned(),
+                });
+            }
+            Ok(token)
+        }
+    }
+
+    fn force_refresh(
+        &self,
+    ) -> impl std::future::Future<Output = Result<AccessToken, TokenError>> + Send {
+        // A fixed token has no grant to refresh with; "refreshing" it can
+        // only re-check the same rule as `access_token`.
+        self.access_token()
     }
 }
 
@@ -534,7 +616,9 @@ where
             }
         };
         let sent = metadata.clone();
-        let plan = match UploadPlan::new(mode, metadata, media.total_bytes()) {
+        let plan = match UploadPlan::new(mode, metadata, media.total_bytes())
+            .map(|plan| plan.with_media_name(&path))
+        {
             Ok(plan) => plan,
             Err(error) => return refusal("YOUTUBE_PLAN_REFUSED", error.to_string()),
         };
@@ -878,7 +962,13 @@ pub fn live_publisher_refreshing_with_mode(
         Ok(Some(source)) => Ok(Box::new(
             YouTubePublisher::new(transport, source).with_configured_mode(configured_mode),
         )),
-        // Nothing to refresh with: the stored bearer is the only credential.
+        // Nothing to refresh with: the stored bearer is the only
+        // credential — and if there is no stored bearer either, that is a
+        // missing credential, not a token source that would send
+        // `Authorization: Bearer ` (H-06: the empty-token fallback is gone).
+        Ok(None) if token.trim().is_empty() => {
+            Err(AdapterError::Credential(EXPIRED_OR_INVALID.to_owned()))
+        }
         Ok(None) => Ok(Box::new(
             YouTubePublisher::new(transport, FixedToken::new(token))
                 .with_configured_mode(configured_mode),
@@ -1006,5 +1096,36 @@ pub fn reconcile_outcome(verdict: ReconcileVerdict) -> ReconcileOutcome {
         },
         ReconcileVerdict::NotPublished => ReconcileOutcome::Absent,
         ReconcileVerdict::Unknown { detail } => ReconcileOutcome::unknown(detail),
+    }
+}
+
+#[cfg(test)]
+mod file_media_tests {
+    use super::FileMedia;
+    use xpst_provider_youtube::transport::MediaSource;
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("tokio runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn held_fd_reads_exact_ranges_and_rejects_short_reads() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("xpst-filemedia-test-{}.bin", std::process::id()));
+        let bytes: Vec<u8> = (0u32..10_000).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).expect("write fixture");
+        let media = FileMedia::open(&path).expect("open fixture");
+        assert_eq!(media.total_bytes(), bytes.len() as u64);
+        let middle = block_on(media.read_range(4_000, 2_500)).expect("range read");
+        assert_eq!(middle, bytes[4_000..6_500]);
+        let tail = block_on(media.read_range(9_999, 1)).expect("tail read");
+        assert_eq!(tail, bytes[9_999..]);
+        // Past the end the read must fail, not return a short buffer the
+        // driver would mistake for a chunk.
+        assert!(block_on(media.read_range(9_999, 2)).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 }
