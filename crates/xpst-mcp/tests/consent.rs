@@ -611,15 +611,23 @@ fn a_post_whose_only_destination_failed_is_an_error_result() {
     .expect("seed config");
 
     // The live switch and the posting window are both needed to reach the
-    // adapter; the adapter then fails on the missing credential.
-    let err = with_env(&[("XPST_ALLOW_LIVE_PUBLISH", "1")], || {
-        call(
-            full(),
-            &dir,
-            "xpst_post",
-            json!({"text": "hello world", "platforms": ["bluesky"]}),
-        )
-    })
+    // adapter; the adapter then fails on the missing credential. The clock is
+    // pinned INSIDE the window: outside it the gate defers the post before the
+    // adapter is ever built, which is correct but not what this test is about —
+    // and a runner whose local hour is outside 8..23 (a UTC runner at 00:34)
+    // would otherwise see a deferral instead of the failure.
+    let now = inside_instant().to_string();
+    let err = with_env(
+        &[("XPST_ALLOW_LIVE_PUBLISH", "1"), ("XPST_NOW_MS", &now)],
+        || {
+            call(
+                full(),
+                &dir,
+                "xpst_post",
+                json!({"text": "hello world", "platforms": ["bluesky"]}),
+            )
+        },
+    )
     .expect_err("a post that published nowhere must be an error result");
 
     let message = err.to_string();
