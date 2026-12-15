@@ -6,6 +6,12 @@
 //! the merged query, form body, and the token's location.
 //!
 //! Nothing here opens a socket: a recording adapter performs the exchange.
+//!
+//! The transport is async now, so every test is `#[tokio::test]` and the
+//! publisher is awaited. The assertions are unchanged in substance: the same
+//! URLs, the same form bodies, the same redaction.
+
+use std::sync::Mutex;
 
 use xpst_provider::http::fake::{reply, RecordingAdapter};
 use xpst_provider::http::{HttpFailure, HttpFailureKind, HttpMethod, PreparedResponse};
@@ -16,18 +22,18 @@ use xpst_provider_instagram::{
 
 #[derive(Default)]
 struct FakeClock {
-    now: u64,
-    sleeps: Vec<u64>,
+    now: Mutex<u64>,
+    sleeps: Mutex<Vec<u64>>,
 }
 
 impl Clock for FakeClock {
     fn now_ms(&self) -> u64 {
-        self.now
+        *self.now.lock().expect("now lock")
     }
 
-    fn sleep_ms(&mut self, millis: u64) {
-        self.sleeps.push(millis);
-        self.now += millis;
+    async fn sleep_ms(&self, millis: u64) {
+        self.sleeps.lock().expect("sleeps lock").push(millis);
+        *self.now.lock().expect("now lock") += millis;
     }
 }
 
@@ -55,24 +61,24 @@ fn request_image() -> PublishRequest {
     }
 }
 
-#[test]
-fn the_container_publish_sequence_is_mapped_onto_graph_form_posts() {
+#[tokio::test]
+async fn the_container_publish_sequence_is_mapped_onto_graph_form_posts() {
     let adapter = RecordingAdapter::scripted(vec![
         Ok(reply(200, br#"{"id":"container-1"}"#.to_vec())),
         Ok(reply(200, br#"{"status_code":"FINISHED"}"#.to_vec())),
         Ok(reply(200, br#"{"id":"media-1"}"#.to_vec())),
     ]);
-    let mut transport = xpst_provider_instagram::HttpTransport::new(adapter);
-    let mut clock = FakeClock::default();
+    let transport = xpst_provider_instagram::HttpTransport::new(adapter);
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
     let receipt = publisher
         .publish(request_image())
+        .await
         .expect("the script publishes");
     assert_eq!(receipt.media_id.as_deref(), Some("media-1"));
 
-    drop(publisher);
     let sent = transport.adapter().requests();
     assert_eq!(sent.len(), 3, "create, poll, publish");
 
@@ -106,9 +112,9 @@ fn the_container_publish_sequence_is_mapped_onto_graph_form_posts() {
     assert_eq!(
         poll.url,
         format!(
-            "https://graph.facebook.com/{GRAPH_API_VERSION}/container-1?fields=status_code&access_token=SECRET-ACCESS-TOKEN"
+            "https://graph.facebook.com/{GRAPH_API_VERSION}/container-1?fields=status_code%2Cstatus&access_token=SECRET-ACCESS-TOKEN"
         ),
-        "an existing query is extended, not restarted with a second '?'"
+        "an existing query is extended, not restarted with a second '?', and `fields` appears once"
     );
     assert!(poll.body.is_empty());
 
@@ -124,18 +130,19 @@ fn the_container_publish_sequence_is_mapped_onto_graph_form_posts() {
     );
 }
 
-#[test]
-fn a_429_carries_its_retry_after_through_the_transport_untouched() {
+#[tokio::test]
+async fn a_429_carries_its_retry_after_through_the_transport_untouched() {
     let adapter = RecordingAdapter::scripted(vec![Ok(PreparedResponse::new(429)
         .with_header("Retry-After", "900")
         .with_body(br#"{"error":{"message":"rate limit"}}"#.to_vec()))]);
-    let mut transport = xpst_provider_instagram::HttpTransport::new(adapter);
-    let mut clock = FakeClock::default();
+    let transport = xpst_provider_instagram::HttpTransport::new(adapter);
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
     let error = publisher
         .publish(request_image())
+        .await
         .expect_err("a 429 is not a publish");
 
     match error {
@@ -149,28 +156,28 @@ fn a_429_carries_its_retry_after_through_the_transport_untouched() {
         other => panic!("expected a classified response, got {other:?}"),
     }
 
-    drop(publisher);
     let sent = transport.adapter().requests();
     assert_eq!(sent.len(), 1);
 }
 
-#[test]
-fn a_lost_answer_on_media_publish_never_leaks_the_token() {
+#[tokio::test]
+async fn a_lost_answer_on_media_publish_never_leaks_the_token() {
     let adapter = RecordingAdapter::scripted(vec![
         Ok(reply(200, br#"{"id":"container-9"}"#.to_vec())),
         Ok(reply(200, br#"{"status_code":"FINISHED"}"#.to_vec())),
         Err(HttpFailure::new(
             HttpFailureKind::Timeout,
-            "no answer inside 300 s for https://graph.facebook.com/v23.0/1/media_publish?access_token=SECRET-ACCESS-TOKEN",
+            "no answer inside 300 s for https://graph.facebook.com/v26.0/1/media_publish?access_token=SECRET-ACCESS-TOKEN",
         )),
     ]);
-    let mut transport = xpst_provider_instagram::HttpTransport::new(adapter);
-    let mut clock = FakeClock::default();
+    let transport = xpst_provider_instagram::HttpTransport::new(adapter);
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
     let error = publisher
         .publish(request_image())
+        .await
         .expect_err("a lost answer is not a success");
 
     // The ambiguous outcome has to name the container, because that is what a
@@ -188,4 +195,41 @@ fn a_lost_answer_on_media_publish_never_leaks_the_token() {
     let rendered = format!("{error} {error:?}");
     assert!(!rendered.contains("SECRET-ACCESS-TOKEN"), "{rendered}");
     assert!(rendered.contains("access_token=REDACTED"), "{rendered}");
+}
+
+/// `H-03`: the shared failure kind reaches the publisher, so a DNS failure on
+/// `media_publish` is a plain transport failure rather than an unconfirmed post.
+#[tokio::test]
+async fn a_connect_failure_on_media_publish_is_not_unconfirmed() {
+    let adapter = RecordingAdapter::scripted(vec![
+        Ok(reply(200, br#"{"id":"container-9"}"#.to_vec())),
+        Ok(reply(200, br#"{"status_code":"FINISHED"}"#.to_vec())),
+        Err(HttpFailure::new(
+            HttpFailureKind::Connect,
+            "dns error: no such host",
+        )),
+    ]);
+    let transport = xpst_provider_instagram::HttpTransport::new(adapter);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .publish(request_image())
+        .await
+        .expect_err("a DNS failure is a failure");
+
+    assert!(
+        matches!(error, PublishError::Transport { .. }),
+        "a pre-send failure must not be unconfirmed, got {error:?}"
+    );
+}
+
+/// `H-07`: a `Debug` of the credentials never renders the token.
+#[test]
+fn the_credentials_debug_is_redacted() {
+    let credentials = credentials();
+    let rendered = format!("{credentials:?}");
+    assert!(!rendered.contains("SECRET-ACCESS-TOKEN"), "{rendered}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
 }

@@ -25,6 +25,7 @@ pub mod http;
 pub mod oauth1;
 pub mod response_shape;
 pub mod unconfirmed;
+pub mod url;
 
 pub use contract::{
     AccessClass, ContentKind, DeleteOutcome, DeleteReport, DestinationPublisher, FailureClass,
@@ -41,6 +42,7 @@ pub use http::{
 pub use oauth1::{Credentials, OAuth1Credentials, OAuth1Signer};
 pub use response_shape::{is_empty_body, shape_for, BodyShape, EndpointShape, ShapeViolation};
 pub use unconfirmed::{Candidate, CandidateKind, Operation, Platform, Reconciliation, Unconfirmed};
+pub use url::{validate_public_media_url, PUBLIC_URL_INVALID_CODE};
 
 /// Test doubles for the contract, behind `test-support` (or `cfg(test)`).
 ///

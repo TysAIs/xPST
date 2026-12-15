@@ -9,12 +9,19 @@
 //! These tests pin both halves of the fix: the transport failure is reported as
 //! [`PublishError::Unconfirmed`] carrying the container id, and the way to finish
 //! the job reads the container back *before* publishing again.
+//!
+//! `C-12` adds the other half: `resume_publish` handles **every** documented
+//! `ContainerState`, so a container that is still transcoding is polled rather
+//! than published early, and one that failed or expired is reported as a
+//! terminal failure instead of being published anyway.
 
 use std::collections::VecDeque;
+use std::sync::Mutex;
 
 use xpst_provider_instagram::{
-    Candidate, Clock, Credentials, HttpRequest, HttpResponse, InstagramPost, MediaMeasurements,
-    MediaSource, PublishError, PublishRequest, Publisher, Transport, TransportError, Unconfirmed,
+    Candidate, Clock, ContainerState, Credentials, HttpRequest, HttpResponse, InstagramPost,
+    MediaMeasurements, MediaSource, PublishError, PublishRequest, Publisher, Transport,
+    TransportError, Unconfirmed,
 };
 
 // ── a transport that can lose an answer ────────────────────────────────────
@@ -27,20 +34,24 @@ enum Step {
 }
 
 struct ScriptedTransport {
-    steps: VecDeque<Step>,
-    requests: Vec<HttpRequest>,
+    steps: Mutex<VecDeque<Step>>,
+    requests: Mutex<Vec<HttpRequest>>,
 }
 
 impl ScriptedTransport {
     fn new(steps: Vec<Step>) -> Self {
         Self {
-            steps: steps.into(),
-            requests: Vec::new(),
+            steps: Mutex::new(steps.into()),
+            requests: Mutex::new(Vec::new()),
         }
     }
 
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().expect("requests lock").clone()
+    }
+
     fn requests_to(&self, needle: &str) -> usize {
-        self.requests
+        self.requests()
             .iter()
             .filter(|request| request.url.contains(needle))
             .count()
@@ -48,31 +59,36 @@ impl ScriptedTransport {
 }
 
 impl Transport for ScriptedTransport {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        self.requests.push(request.clone());
+    async fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(request.clone());
         match self
             .steps
+            .lock()
+            .expect("steps lock")
             .pop_front()
-            .ok_or_else(|| TransportError::new("the fake transport had no step scripted"))?
+            .ok_or_else(|| TransportError::post_send("the fake transport had no step scripted"))?
         {
             Step::Reply(response) => Ok(response),
-            Step::NoAnswer(message) => Err(TransportError::new(message)),
+            Step::NoAnswer(message) => Err(TransportError::post_send(message)),
         }
     }
 }
 
 #[derive(Default)]
 struct FakeClock {
-    now: u64,
+    now: Mutex<u64>,
 }
 
 impl Clock for FakeClock {
     fn now_ms(&self) -> u64 {
-        self.now
+        *self.now.lock().expect("now lock")
     }
 
-    fn sleep_ms(&mut self, millis: u64) {
-        self.now += millis;
+    async fn sleep_ms(&self, millis: u64) {
+        *self.now.lock().expect("now lock") += millis;
     }
 }
 
@@ -112,13 +128,14 @@ fn image_request() -> PublishRequest {
 }
 
 /// The unconfirmed outcome of a publish whose `media_publish` was lost.
-fn lost_publish(transport: &mut ScriptedTransport) -> Unconfirmed {
-    let mut clock = FakeClock::default();
+async fn lost_publish(transport: &ScriptedTransport) -> Unconfirmed {
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(transport, &mut clock, &credentials);
+    let publisher = Publisher::new(transport, &clock, &credentials);
 
     let error = publisher
         .publish(image_request())
+        .await
         .expect_err("a lost media_publish answer cannot be a success");
 
     match error {
@@ -129,15 +146,15 @@ fn lost_publish(transport: &mut ScriptedTransport) -> Unconfirmed {
 
 // ── the outcome itself ─────────────────────────────────────────────────────
 
-#[test]
-fn a_lost_media_publish_is_unconfirmed_with_the_container_id() {
-    let mut transport = ScriptedTransport::new(vec![
+#[tokio::test]
+async fn a_lost_media_publish_is_unconfirmed_with_the_container_id() {
+    let transport = ScriptedTransport::new(vec![
         Step::Reply(container("container-1")),
         Step::Reply(status("FINISHED")),
         Step::NoAnswer("connection reset by peer"),
     ]);
 
-    let unconfirmed = lost_publish(&mut transport);
+    let unconfirmed = lost_publish(&transport).await;
 
     assert_eq!(
         unconfirmed.platform,
@@ -176,21 +193,24 @@ fn a_lost_media_publish_is_unconfirmed_with_the_container_id() {
 
     // Nothing was retried behind our back.
     assert_eq!(transport.requests_to("/media_publish"), 1);
-    assert_eq!(transport.requests.len(), 3);
+    assert_eq!(transport.requests().len(), 3);
 }
 
-#[test]
-fn the_unconfirmed_code_is_its_own_surface_code() {
-    let mut transport = ScriptedTransport::new(vec![
+#[tokio::test]
+async fn the_unconfirmed_code_is_its_own_surface_code() {
+    let transport = ScriptedTransport::new(vec![
         Step::Reply(container("container-1")),
         Step::Reply(status("FINISHED")),
         Step::NoAnswer("connection reset by peer"),
     ]);
-    let mut clock = FakeClock::default();
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
-    let error = publisher.publish(image_request()).expect_err("no answer");
+    let error = publisher
+        .publish(image_request())
+        .await
+        .expect_err("no answer");
 
     assert_eq!(error.code(), "instagram.unconfirmed");
     assert_ne!(
@@ -202,9 +222,9 @@ fn the_unconfirmed_code_is_its_own_surface_code() {
 
 // ── settling it ────────────────────────────────────────────────────────────
 
-#[test]
-fn a_readback_that_finds_the_post_resolves_it_without_publishing_again() {
-    let mut transport = ScriptedTransport::new(vec![
+#[tokio::test]
+async fn a_readback_that_finds_the_post_resolves_it_without_publishing_again() {
+    let transport = ScriptedTransport::new(vec![
         Step::Reply(container("container-1")),
         Step::Reply(status("FINISHED")),
         Step::NoAnswer("connection reset by peer"),
@@ -212,13 +232,14 @@ fn a_readback_that_finds_the_post_resolves_it_without_publishing_again() {
         Step::Reply(status("PUBLISHED")),
     ]);
 
-    let unconfirmed = lost_publish(&mut transport);
+    let unconfirmed = lost_publish(&transport).await;
 
-    let mut clock = FakeClock::default();
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
     let receipt = publisher
         .resume_publish(&unconfirmed)
+        .await
         .expect("a PUBLISHED container is a resolved publish");
 
     assert_eq!(receipt.container_id, "container-1");
@@ -233,19 +254,19 @@ fn a_readback_that_finds_the_post_resolves_it_without_publishing_again() {
     );
     assert_eq!(
         transport
-            .requests
+            .requests()
             .iter()
             .filter(|request| request.method == xpst_provider_instagram::Method::Get)
             .count(),
         2,
         "one status check before the publish, one read-back after"
     );
-    assert_eq!(transport.requests.len(), 4);
+    assert_eq!(transport.requests().len(), 4);
 }
 
-#[test]
-fn a_readback_that_finds_no_post_publishes_exactly_once() {
-    let mut transport = ScriptedTransport::new(vec![
+#[tokio::test]
+async fn a_readback_that_finds_no_post_publishes_exactly_once() {
+    let transport = ScriptedTransport::new(vec![
         Step::Reply(container("container-1")),
         Step::Reply(status("FINISHED")),
         Step::NoAnswer("connection reset by peer"),
@@ -254,13 +275,14 @@ fn a_readback_that_finds_no_post_publishes_exactly_once() {
         Step::Reply(published("media-9")),
     ]);
 
-    let unconfirmed = lost_publish(&mut transport);
+    let unconfirmed = lost_publish(&transport).await;
 
-    let mut clock = FakeClock::default();
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
     let receipt = publisher
         .resume_publish(&unconfirmed)
+        .await
         .expect("the retry after a proven non-publish must succeed");
 
     assert_eq!(receipt.media_id.as_deref(), Some("media-9"));
@@ -270,7 +292,7 @@ fn a_readback_that_finds_no_post_publishes_exactly_once() {
         "the read-back came first, then exactly one publish"
     );
     let order: Vec<&str> = transport
-        .requests
+        .requests()
         .iter()
         .map(|request| {
             if request.url.contains("media_publish") {
@@ -287,22 +309,23 @@ fn a_readback_that_finds_no_post_publishes_exactly_once() {
     );
 }
 
-#[test]
-fn a_readback_that_also_fails_leaves_the_outcome_unconfirmed() {
-    let mut transport = ScriptedTransport::new(vec![
+#[tokio::test]
+async fn a_readback_that_also_fails_leaves_the_outcome_unconfirmed() {
+    let transport = ScriptedTransport::new(vec![
         Step::Reply(container("container-1")),
         Step::Reply(status("FINISHED")),
         Step::NoAnswer("connection reset by peer"),
         Step::NoAnswer("still no route to host"),
     ]);
 
-    let unconfirmed = lost_publish(&mut transport);
+    let unconfirmed = lost_publish(&transport).await;
 
-    let mut clock = FakeClock::default();
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
     let error = publisher
         .resume_publish(&unconfirmed)
+        .await
         .expect_err("a failed read-back cannot be read as either answer");
 
     assert!(
@@ -316,8 +339,176 @@ fn a_readback_that_also_fails_leaves_the_outcome_unconfirmed() {
     );
 }
 
-#[test]
-fn an_outcome_from_another_platform_is_not_reconciled_here() {
+/// `C-12`: a container that is still transcoding is polled to readiness, then
+/// published exactly once.
+#[tokio::test]
+async fn a_readback_that_finds_an_in_progress_container_polls_then_publishes() {
+    let transport = ScriptedTransport::new(vec![
+        Step::Reply(container("container-1")),
+        Step::Reply(status("FINISHED")),
+        Step::NoAnswer("connection reset by peer"),
+        // The read-back: still transcoding.
+        Step::Reply(status("IN_PROGRESS")),
+        // The poll: now ready.
+        Step::Reply(status("FINISHED")),
+        Step::Reply(published("media-11")),
+    ]);
+
+    let unconfirmed = lost_publish(&transport).await;
+
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+    let receipt = publisher
+        .resume_publish(&unconfirmed)
+        .await
+        .expect("an IN_PROGRESS container must be polled, not published early");
+
+    assert_eq!(receipt.media_id.as_deref(), Some("media-11"));
+    assert_eq!(
+        transport.requests_to("/media_publish"),
+        2,
+        "exactly one publish after the poll"
+    );
+}
+
+/// `C-12`: a container that failed processing is a terminal failure, and nothing
+/// is published.
+#[tokio::test]
+async fn a_readback_that_finds_an_error_container_is_a_terminal_failure() {
+    let transport = ScriptedTransport::new(vec![
+        Step::Reply(container("container-1")),
+        Step::Reply(status("FINISHED")),
+        Step::NoAnswer("connection reset by peer"),
+        Step::Reply(json(
+            r#"{"status_code":"ERROR","status":"processing failed: unsupported codec"}"#,
+        )),
+    ]);
+
+    let unconfirmed = lost_publish(&transport).await;
+
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+    let error = publisher
+        .resume_publish(&unconfirmed)
+        .await
+        .expect_err("an ERROR container can never be published");
+
+    match error {
+        PublishError::ContainerFailed { detail } => {
+            assert!(detail.contains("unsupported codec"), "{detail}");
+        }
+        other => panic!("expected a container failure, got {other:?}"),
+    }
+    assert_eq!(
+        transport.requests_to("/media_publish"),
+        1,
+        "an ERROR container must never be published"
+    );
+}
+
+/// `C-12`: an expired container is a terminal failure too.
+#[tokio::test]
+async fn a_readback_that_finds_an_expired_container_is_a_terminal_failure() {
+    let transport = ScriptedTransport::new(vec![
+        Step::Reply(container("container-1")),
+        Step::Reply(status("FINISHED")),
+        Step::NoAnswer("connection reset by peer"),
+        Step::Reply(status("EXPIRED")),
+    ]);
+
+    let unconfirmed = lost_publish(&transport).await;
+
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+    let error = publisher
+        .resume_publish(&unconfirmed)
+        .await
+        .expect_err("an EXPIRED container can never be published");
+
+    assert!(
+        matches!(error, PublishError::ContainerExpired { .. }),
+        "got {error:?}"
+    );
+    assert_eq!(transport.requests_to("/media_publish"), 1);
+}
+
+/// `C-12`: an unrecognised state stays unconfirmed rather than being guessed at.
+#[tokio::test]
+async fn a_readback_that_finds_an_unknown_state_stays_unconfirmed() {
+    let transport = ScriptedTransport::new(vec![
+        Step::Reply(container("container-1")),
+        Step::Reply(status("FINISHED")),
+        Step::NoAnswer("connection reset by peer"),
+        Step::Reply(status("SOMETHING_NEW")),
+    ]);
+
+    let unconfirmed = lost_publish(&transport).await;
+
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+    let error = publisher
+        .resume_publish(&unconfirmed)
+        .await
+        .expect_err("an unknown state cannot be resolved");
+
+    assert!(
+        matches!(error, PublishError::Unconfirmed(_)),
+        "an unknown state must stay unconfirmed, got {error:?}"
+    );
+    assert_eq!(transport.requests_to("/media_publish"), 1);
+}
+
+/// `C-12`: the status request carries exactly one `fields` parameter, and it asks
+/// for the detailed `status` as well as `status_code`.
+#[tokio::test]
+async fn the_status_request_carries_one_fields_parameter() {
+    let transport = ScriptedTransport::new(vec![
+        Step::Reply(container("container-1")),
+        Step::Reply(status("FINISHED")),
+        Step::NoAnswer("connection reset by peer"),
+        Step::Reply(status("PUBLISHED")),
+    ]);
+
+    let unconfirmed = lost_publish(&transport).await;
+
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+    publisher
+        .resume_publish(&unconfirmed)
+        .await
+        .expect("a PUBLISHED container resolves");
+
+    for request in transport.requests() {
+        if request.method != xpst_provider_instagram::Method::Get {
+            continue;
+        }
+        let fields: Vec<&str> = request
+            .query
+            .iter()
+            .filter(|(key, _)| key == "fields")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(
+            fields,
+            vec!["status_code,status"],
+            "exactly one `fields` parameter, asking for both fields: {:?}",
+            request.query
+        );
+        assert!(
+            !request.url.contains("fields="),
+            "the query must not be baked into the URL as well: {}",
+            request.url
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_outcome_from_another_platform_is_not_reconciled_here() {
     let foreign = Unconfirmed::new(
         xpst_provider_instagram::Platform::Bluesky,
         xpst_provider_instagram::Operation::CreateRecord,
@@ -330,29 +521,33 @@ fn an_outcome_from_another_platform_is_not_reconciled_here() {
         "the answer was lost",
     );
 
-    let mut transport = ScriptedTransport::new(vec![]);
-    let mut clock = FakeClock::default();
+    let transport = ScriptedTransport::new(vec![]);
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
     let error = publisher
         .resume_publish(&foreign)
+        .await
         .expect_err("a Bluesky outcome has no container to read");
 
     assert_eq!(error.code(), "instagram.cannot_reconcile");
-    assert_eq!(transport.requests.len(), 0);
+    assert_eq!(transport.requests().len(), 0);
 }
 
 // ── the wording of the ordinary transport failure ──────────────────────────
 
-#[test]
-fn a_lost_container_request_does_not_claim_the_request_was_not_sent() {
-    let mut transport = ScriptedTransport::new(vec![Step::NoAnswer("connection reset by peer")]);
-    let mut clock = FakeClock::default();
+#[tokio::test]
+async fn a_lost_container_request_does_not_claim_the_request_was_not_sent() {
+    let transport = ScriptedTransport::new(vec![Step::NoAnswer("connection reset by peer")]);
+    let clock = FakeClock::default();
     let credentials = credentials();
-    let mut publisher = Publisher::new(&mut transport, &mut clock, &credentials);
+    let publisher = Publisher::new(&transport, &clock, &credentials);
 
-    let error = publisher.publish(image_request()).expect_err("no answer");
+    let error = publisher
+        .publish(image_request())
+        .await
+        .expect_err("no answer");
 
     let PublishError::Transport { stage, detail } = &error else {
         panic!("a lost container request is a transport failure, got {error:?}");
@@ -370,4 +565,16 @@ fn a_lost_container_request_does_not_claim_the_request_was_not_sent() {
         "say what is actually known: {message}"
     );
     assert_eq!(error.code(), "instagram.transport");
+}
+
+/// The state enum is public so a caller can reason about a container without
+/// re-parsing Meta's payload.
+#[test]
+fn the_container_state_enum_is_public_and_total() {
+    assert!(ContainerState::Finished.is_terminal());
+    assert!(ContainerState::Published.is_terminal());
+    assert!(!ContainerState::InProgress {
+        raw: "IN_PROGRESS".to_string()
+    }
+    .is_terminal());
 }

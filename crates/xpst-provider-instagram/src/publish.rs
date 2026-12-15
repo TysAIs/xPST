@@ -16,16 +16,53 @@
 //! default policy is five checks across a five-minute wall-clock cap; the loop
 //! stops on whichever bound is hit first and reports the timeout as its own
 //! outcome rather than spinning.
+//!
+//! # Async, and why it matters
+//!
+//! The wait is a `tokio::time::sleep`, so it is cancellable: `SIGINT`, a
+//! graceful `xpst serve` shutdown and a `tokio::time::timeout` all interrupt it
+//! immediately. The previous version slept on a `std::thread` inside
+//! `spawn_blocking`, which pinned a blocking-pool thread for five minutes and
+//! could not be interrupted at all.
+//!
+//! # Streaming, not buffering
+//!
+//! A local video is opened **once**, before the container is created, and read
+//! one chunk at a time from that held descriptor. The previous version called
+//! `std::fs::read` and held the whole file in RAM — a 1 GB Reel was a 1 GB
+//! allocation, and a file replaced mid-upload was silently read from two
+//! different versions.
+//!
+//! # The upload endpoint lies with a 2xx
+//!
+//! `rupload.facebook.com` answers **2xx** for a rejected chunk, with the reason
+//! in `debug_info` and `success` absent or `false`. Treating a 2xx as success
+//! there is how a broken upload becomes a five-minute processing timeout. Every
+//! 2xx is parsed and checked, and a retriable rejection is recovered by asking
+//! the endpoint for its own offset (`GET <rupload_uri>`) rather than resending
+//! from a guess.
+//!
+//! # `media_publish` has no idempotency key
+//!
+//! It is the call that creates the post. A lost answer therefore cannot be
+//! reported as a failure — that invites the retry that duplicates the post — and
+//! it cannot be reported as published, because nobody saw a media id. That is
+//! [`PublishError::Unconfirmed`], carrying the container id, and
+//! [`Publisher::resume_publish`] finishes the job by reading the container back
+//! *before* publishing again.
 
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
+use xpst_provider::http::redact_url;
 use xpst_provider::{Candidate, Operation, Platform, Reconciliation, Unconfirmed};
 
 use crate::capability;
 use crate::classify::{self, head};
 use crate::error::{PublishError, Refusal, Stage};
-use crate::limits;
+use crate::limits::{self, VideoKind};
 use crate::media::{MediaMeasurements, MediaSource};
 use crate::transport::{HttpRequest, Transport};
 
@@ -36,6 +73,17 @@ use crate::transport::{HttpRequest, Transport};
 /// two years after release, so this is one line and one test to bump, never a
 /// literal scattered through the code.
 pub const GRAPH_API_VERSION: &str = "v26.0";
+
+/// How many times one chunk may fail before the upload is abandoned.
+pub const MAX_CHUNK_RETRIES: u32 = 5;
+
+/// How many times the server may report an offset *behind* ours before the
+/// upload is abandoned.
+///
+/// A rewind is legitimate once (a chunk was accepted partially), but a server
+/// that keeps rewinding is either broken or being fed a file that is changing
+/// underneath us. Bounding it turns an infinite loop into a reported failure.
+pub const MAX_RUPLOAD_REWINDS: u32 = 5;
 
 /// Where the two hosts live. Injectable so a test — or a later redirect through
 /// a proxy — never has to rewrite URLs by hand.
@@ -58,10 +106,24 @@ impl Default for Endpoints {
 
 /// What the caller must already have: a token with `instagram_content_publish`
 /// and the Instagram professional account's id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` is hand-written (`H-07`): the token is a bearer credential, and a
+/// derived `Debug` prints it into every log line, panic message and test failure
+/// that formats a `Credentials`.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub access_token: String,
     pub user_id: String,
+}
+
+impl fmt::Debug for Credentials {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Credentials")
+            .field("access_token", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
 }
 
 impl Credentials {
@@ -71,6 +133,12 @@ impl Credentials {
             user_id: user_id.into(),
         }
     }
+
+    /// Whether both halves are present, so a caller can refuse before dialling.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        !self.access_token.trim().is_empty() && !self.user_id.trim().is_empty()
+    }
 }
 
 /// The clock the sequence reads and sleeps on.
@@ -79,11 +147,15 @@ impl Credentials {
 /// bound in milliseconds instead of five real minutes, and it keeps the poll
 /// policy honest about *elapsed* time rather than about how many times a loop
 /// happened to run.
-pub trait Clock {
+///
+/// `sleep_ms` is async and takes `&self`, so the real implementation is a
+/// cancellable `tokio::time::sleep` and a fake can record sleeps behind interior
+/// mutability.
+pub trait Clock: Send + Sync {
     /// Monotonic milliseconds since this clock was created.
     fn now_ms(&self) -> u64;
     /// Sleep, advancing [`Clock::now_ms`] by at least `millis`.
-    fn sleep_ms(&mut self, millis: u64);
+    fn sleep_ms(&self, millis: u64) -> impl std::future::Future<Output = ()> + Send;
 }
 
 /// The real clock, used by the engine.
@@ -112,8 +184,11 @@ impl Clock for SystemClock {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn sleep_ms(&mut self, millis: u64) {
-        std::thread::sleep(Duration::from_millis(millis));
+    async fn sleep_ms(&self, millis: u64) {
+        // Cancellable: dropping the future (a `SIGINT`, a `select!` arm, a
+        // `tokio::time::timeout`) ends the wait immediately instead of pinning a
+        // thread for the rest of the interval.
+        tokio::time::sleep(Duration::from_millis(millis)).await;
     }
 }
 
@@ -240,23 +315,54 @@ struct Container {
 }
 
 /// The state a container reported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ContainerState {
-    Ready,
-    AlreadyPublished,
+///
+/// Every documented value has its own variant (`C-12`). The previous version
+/// knew only `FINISHED` and `PUBLISHED`, so `ERROR` and `EXPIRED` fell through
+/// to "keep polling" and burned the whole five-minute budget on a container that
+/// could never finish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContainerState {
+    /// `FINISHED`: processed and ready to publish.
+    Finished,
+    /// `IN_PROGRESS` (or any state that is neither terminal nor published).
+    InProgress { raw: String },
+    /// `PUBLISHED`: the container already became a post.
+    Published,
+    /// `ERROR`: Meta failed to process it.
+    Error { detail: String },
+    /// `EXPIRED`: Meta dropped it (containers live 24 hours).
+    Expired { detail: String },
+    /// A state this crate does not know. Treated as "not ready yet" so a new
+    /// Meta state cannot be mistaken for success.
+    Unknown { raw: String },
+}
+
+impl ContainerState {
+    /// Whether this state is terminal (no further polling can help).
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::Finished | Self::Published | Self::Error { .. } | Self::Expired { .. }
+        )
+    }
 }
 
 /// The sequence itself.
+///
+/// Holds shared references, so one publisher can be used from several tasks and
+/// every method takes `&self`. The transport and clock are `&'a` rather than
+/// owned because the caller (an adapter) owns them and may reuse them.
 pub struct Publisher<'a, T: Transport, C: Clock> {
-    transport: &'a mut T,
-    clock: &'a mut C,
+    transport: &'a T,
+    clock: &'a C,
     credentials: &'a Credentials,
     endpoints: Endpoints,
     policy: Policy,
 }
 
 impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
-    pub fn new(transport: &'a mut T, clock: &'a mut C, credentials: &'a Credentials) -> Self {
+    pub fn new(transport: &'a T, clock: &'a C, credentials: &'a Credentials) -> Self {
         Self {
             transport,
             clock,
@@ -296,7 +402,12 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 source,
                 measurements,
             } => {
-                if let Some(refusal) = limits::media_check(source, measurements) {
+                if let Some(refusal) = limits::public_url_violation(source) {
+                    return Err(refusal);
+                }
+                if let Some(refusal) =
+                    limits::media_check_for(source, measurements, VideoKind::Reel)
+                {
                     return Err(refusal);
                 }
                 Ok(())
@@ -311,6 +422,9 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 if let Some(refusal) = capability::local_image_refusal(source) {
                     return Err(refusal);
                 }
+                if let Some(refusal) = limits::public_url_violation(source) {
+                    return Err(refusal);
+                }
                 if let Some(refusal) = limits::image_violation(source.local_path(), measurements) {
                     return Err(refusal);
                 }
@@ -320,13 +434,33 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 if let Some(refusal) = limits::carousel_violation(items.len()) {
                     return Err(refusal);
                 }
+                // Every local file is checked BEFORE the first child container is
+                // created: a missing third item would otherwise leave two
+                // orphaned children and a parent that can never be assembled.
                 for item in items {
+                    // The capability question comes first: a local image child
+                    // cannot be published at all, so "host it at a URL" is the
+                    // actionable answer even when the file is also missing.
                     if is_local_image(&item.source) {
                         if let Some(refusal) = capability::local_image_refusal(&item.source) {
                             return Err(refusal);
                         }
                     }
-                    if let Some(refusal) = limits::media_check(&item.source, &item.measurements) {
+                    if let Some(path) = item.source.local_path() {
+                        if let Some(refusal) = limits::local_file_violation(path) {
+                            return Err(refusal);
+                        }
+                    }
+                    if let Some(refusal) = limits::public_url_violation(&item.source) {
+                        return Err(refusal);
+                    }
+                    let kind = if is_local_image(&item.source) {
+                        VideoKind::Reel
+                    } else {
+                        VideoKind::CarouselChild
+                    };
+                    if let Some(refusal) = limits::media_check_for(&item.source, &item.measurements, kind)
+                    {
                         return Err(refusal);
                     }
                 }
@@ -336,21 +470,31 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     }
 
     /// Publish, refusing locally when the request cannot succeed.
-    pub fn publish(&mut self, request: PublishRequest) -> Result<PublishReceipt, PublishError> {
+    pub async fn publish(
+        &self,
+        request: PublishRequest,
+    ) -> Result<PublishReceipt, PublishError> {
         self.preflight(&request)?;
 
         match request.post {
             InstagramPost::Reel {
                 source,
                 measurements,
-            } => self.publish_video(&request.caption, &source, &measurements),
-            InstagramPost::Image { source, .. } => self.publish_image(&request.caption, &source),
-            InstagramPost::Carousel { items } => self.publish_carousel(&request.caption, &items),
+            } => {
+                self.publish_video(&request.caption, &source, &measurements)
+                    .await
+            }
+            InstagramPost::Image { source, .. } => {
+                self.publish_image(&request.caption, &source).await
+            }
+            InstagramPost::Carousel { items } => {
+                self.publish_carousel(&request.caption, &items).await
+            }
         }
     }
 
     /// Read Meta's own count of posts published in the last 24 hours.
-    pub fn publishing_usage(&mut self) -> Result<PublishingUsage, PublishError> {
+    pub async fn publishing_usage(&self) -> Result<PublishingUsage, PublishError> {
         let url = format!(
             "{}/{}/content_publishing_limit",
             self.endpoints.graph, self.credentials.user_id
@@ -363,7 +507,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 ("access_token".to_string(), token),
             ],
         );
-        let value = self.send_json(Stage::ReadQuota, request)?;
+        let value = self.send_json(Stage::ReadQuota, request).await?;
 
         let entry = value
             .get("data")
@@ -405,39 +549,68 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         })
     }
 
-    fn publish_video(
-        &mut self,
+    async fn publish_video(
+        &self,
         caption: &str,
         source: &MediaSource,
         _measurements: &MediaMeasurements,
     ) -> Result<PublishReceipt, PublishError> {
         let (container_id, status_polls) = match source.public_url() {
             Some(url) => {
-                let container = self.create_container(vec![
-                    ("media_type".to_string(), "REELS".to_string()),
-                    ("video_url".to_string(), url.to_string()),
-                    ("caption".to_string(), caption.to_string()),
-                ])?;
-                let polls = self.poll_container(&container.id)?;
+                let container = self
+                    .create_container(vec![
+                        ("media_type".to_string(), "REELS".to_string()),
+                        ("video_url".to_string(), url.to_string()),
+                        ("caption".to_string(), caption.to_string()),
+                    ])
+                    .await?;
+                let polls = self.poll_container(&container.id).await?;
                 (container.id, polls)
             }
             None => {
-                let data = source.read_bytes()?;
-                if data.is_empty() {
+                // Open the file BEFORE the container exists (`H-11`): a missing
+                // or unreadable file must not leave an orphaned container, and
+                // the size comes from the open descriptor so a file replaced
+                // mid-upload cannot make the two disagree.
+                let path = source.local_path().ok_or_else(|| {
+                    PublishError::Refused(Refusal::new(
+                        "instagram.media.not_local",
+                        "The video source is neither a local file nor a public URL.",
+                    ))
+                })?;
+                let mut file = tokio::fs::File::open(path).await.map_err(|error| {
+                    PublishError::Refused(Refusal::new(
+                        "instagram.media.unreadable",
+                        format!("Could not read {}: {error}", path.display()),
+                    ))
+                })?;
+                let total_bytes = file
+                    .metadata()
+                    .await
+                    .map(|metadata| metadata.len())
+                    .map_err(|error| {
+                        PublishError::Refused(Refusal::new(
+                            "instagram.media.unreadable",
+                            format!("Could not size {}: {error}", path.display()),
+                        ))
+                    })?;
+                if total_bytes == 0 {
                     return Err(limits::empty_media_refusal().into());
                 }
-                let container = self.create_container(vec![
-                    ("media_type".to_string(), "REELS".to_string()),
-                    ("upload_type".to_string(), "resumable".to_string()),
-                    ("caption".to_string(), caption.to_string()),
-                ])?;
-                self.upload_bytes(&container, &data)?;
-                let polls = self.poll_container(&container.id)?;
+                let container = self
+                    .create_container(vec![
+                        ("media_type".to_string(), "REELS".to_string()),
+                        ("upload_type".to_string(), "resumable".to_string()),
+                        ("caption".to_string(), caption.to_string()),
+                    ])
+                    .await?;
+                self.upload_file(&container, &mut file, total_bytes).await?;
+                let polls = self.poll_container(&container.id).await?;
                 (container.id, polls)
             }
         };
 
-        let media_id = self.publish_container(&container_id)?;
+        let media_id = self.publish_container(&container_id).await?;
         Ok(PublishReceipt {
             media_id: Some(media_id),
             container_id,
@@ -445,8 +618,8 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         })
     }
 
-    fn publish_image(
-        &mut self,
+    async fn publish_image(
+        &self,
         caption: &str,
         source: &MediaSource,
     ) -> Result<PublishReceipt, PublishError> {
@@ -463,12 +636,14 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 .into());
         };
 
-        let container = self.create_container(vec![
-            ("image_url".to_string(), url.to_string()),
-            ("caption".to_string(), caption.to_string()),
-        ])?;
-        let status_polls = self.poll_container(&container.id)?;
-        let media_id = self.publish_container(&container.id)?;
+        let container = self
+            .create_container(vec![
+                ("image_url".to_string(), url.to_string()),
+                ("caption".to_string(), caption.to_string()),
+            ])
+            .await?;
+        let status_polls = self.poll_container(&container.id).await?;
+        let media_id = self.publish_container(&container.id).await?;
         Ok(PublishReceipt {
             media_id: Some(media_id),
             container_id: container.id,
@@ -476,8 +651,8 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         })
     }
 
-    fn publish_carousel(
-        &mut self,
+    async fn publish_carousel(
+        &self,
         caption: &str,
         items: &[CarouselItem],
     ) -> Result<PublishReceipt, PublishError> {
@@ -485,18 +660,20 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         let mut status_polls = 0;
 
         for item in items {
-            let (child_id, polls) = self.create_carousel_child(item)?;
+            let (child_id, polls) = self.create_carousel_child(item).await?;
             status_polls += polls;
             children.push(child_id);
         }
 
-        let container = self.create_container(vec![
-            ("media_type".to_string(), "CAROUSEL".to_string()),
-            ("children".to_string(), children.join(",")),
-            ("caption".to_string(), caption.to_string()),
-        ])?;
-        status_polls += self.poll_container(&container.id)?;
-        let media_id = self.publish_container(&container.id)?;
+        let container = self
+            .create_container(vec![
+                ("media_type".to_string(), "CAROUSEL".to_string()),
+                ("children".to_string(), children.join(",")),
+                ("caption".to_string(), caption.to_string()),
+            ])
+            .await?;
+        status_polls += self.poll_container(&container.id).await?;
+        let media_id = self.publish_container(&container.id).await?;
 
         Ok(PublishReceipt {
             media_id: Some(media_id),
@@ -505,49 +682,65 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         })
     }
 
-    fn create_carousel_child(
-        &mut self,
+    async fn create_carousel_child(
+        &self,
         item: &CarouselItem,
     ) -> Result<(String, u32), PublishError> {
         match &item.source {
             MediaSource::PublicUrl(url) => {
                 let mut form = vec![("is_carousel_item".to_string(), "true".to_string())];
-                let mut polls = 0;
                 if is_video_url(url) {
                     form.push(("media_type".to_string(), "VIDEO".to_string()));
                     form.push(("video_url".to_string(), url.clone()));
-                    // Only video has a processing stage to wait for; an image
-                    // container is ready as soon as it exists, so asking costs a
-                    // request and tells us nothing.
-                    let container = self.create_container(form)?;
-                    polls = self.poll_container(&container.id)?;
-                    return Ok((container.id, polls));
+                } else {
+                    // Feed images need no `media_type`; the container is an image
+                    // container by virtue of carrying `image_url`.
+                    form.push(("image_url".to_string(), url.clone()));
                 }
-                // Feed images need no `media_type`; the container is an image
-                // container by virtue of carrying `image_url`.
-                form.push(("image_url".to_string(), url.clone()));
-                let container = self.create_container(form)?;
+                let container = self.create_container(form).await?;
+                // Both kinds are polled (`M-03`): Meta fetches an `image_url`
+                // asynchronously too, and creating the parent `CAROUSEL` while a
+                // child is still being fetched fails with `2207032`. An image
+                // child that is already ready completes in one fast check.
+                let polls = self.poll_container(&container.id).await?;
                 Ok((container.id, polls))
             }
-            MediaSource::LocalFile(_) => {
-                let data = item.source.read_bytes()?;
-                if data.is_empty() {
+            MediaSource::LocalFile(path) => {
+                let mut file = tokio::fs::File::open(path).await.map_err(|error| {
+                    PublishError::Refused(Refusal::new(
+                        "instagram.media.unreadable",
+                        format!("Could not read {}: {error}", path.display()),
+                    ))
+                })?;
+                let total_bytes = file
+                    .metadata()
+                    .await
+                    .map(|metadata| metadata.len())
+                    .map_err(|error| {
+                        PublishError::Refused(Refusal::new(
+                            "instagram.media.unreadable",
+                            format!("Could not size {}: {error}", path.display()),
+                        ))
+                    })?;
+                if total_bytes == 0 {
                     return Err(limits::empty_media_refusal().into());
                 }
-                let container = self.create_container(vec![
-                    ("media_type".to_string(), "VIDEO".to_string()),
-                    ("is_carousel_item".to_string(), "true".to_string()),
-                    ("upload_type".to_string(), "resumable".to_string()),
-                ])?;
-                self.upload_bytes(&container, &data)?;
-                let polls = self.poll_container(&container.id)?;
+                let container = self
+                    .create_container(vec![
+                        ("media_type".to_string(), "VIDEO".to_string()),
+                        ("is_carousel_item".to_string(), "true".to_string()),
+                        ("upload_type".to_string(), "resumable".to_string()),
+                    ])
+                    .await?;
+                self.upload_file(&container, &mut file, total_bytes).await?;
+                let polls = self.poll_container(&container.id).await?;
                 Ok((container.id, polls))
             }
         }
     }
 
-    fn create_container(
-        &mut self,
+    async fn create_container(
+        &self,
         params: Vec<(String, String)>,
     ) -> Result<Container, PublishError> {
         let url = format!(
@@ -555,7 +748,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             self.endpoints.graph, self.credentials.user_id
         );
         let request = HttpRequest::post_form(url, self.with_token(params));
-        let value = self.send_json(Stage::CreateContainer, request)?;
+        let value = self.send_json(Stage::CreateContainer, request).await?;
 
         let id = self.required_string(&value, "id", Stage::CreateContainer)?;
         let uri = value
@@ -565,7 +758,14 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         Ok(Container { id, uri })
     }
 
-    fn publish_container(&mut self, container_id: &str) -> Result<String, PublishError> {
+    /// `POST /<ig-id>/media_publish` — the call that creates the post.
+    ///
+    /// Every ambiguity here is [`PublishError::Unconfirmed`] carrying the
+    /// container id (`H-03`), because Meta has no idempotency key: a 5xx, a
+    /// timeout, a truncated 2xx or a 2xx without an `id` may all have committed.
+    /// Only a failure that provably never left the process is a plain
+    /// [`PublishError::Transport`].
+    async fn publish_container(&self, container_id: &str) -> Result<String, PublishError> {
         let url = format!(
             "{}/{}/media_publish",
             self.endpoints.graph, self.credentials.user_id
@@ -574,66 +774,127 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             url,
             self.with_token(vec![("creation_id".to_string(), container_id.to_string())]),
         );
-        // This call is the one that creates the post, and it is not idempotent:
-        // Meta has no idempotency key, so a second `media_publish` for the same
-        // container is a second post attempt. A lost answer therefore cannot be
-        // reported as a failure — it has to name the container so it can be
-        // reconciled.
-        let response = self.transport.send(&request).map_err(|error| {
-            PublishError::Unconfirmed(Unconfirmed::new(
-                Platform::Instagram,
-                Operation::PublishContainer,
-                vec![Candidate::container(container_id)],
-                Reconciliation::ReadContainerStatus {
-                    container_id: container_id.to_string(),
-                    url: self.container_status_url(container_id),
-                },
-                format!(
-                    "media_publish for container {container_id} was sent and no answer came back \
-                     ({error}). Meta may have published it."
-                ),
-            ))
-        })?;
+        let response = match self.transport.send(&request).await {
+            Ok(response) => response,
+            Err(error) if error.kind.is_pre_send() => {
+                return Err(PublishError::Transport {
+                    stage: Stage::Publish,
+                    detail: error.message,
+                })
+            }
+            Err(error) => {
+                return Err(self.unconfirmed_publish(
+                    container_id,
+                    format!(
+                        "media_publish for container {container_id} was written and no answer \
+                         came back ({}: {}). Meta may have published it.",
+                        error.kind.as_str(),
+                        error.message
+                    ),
+                ))
+            }
+        };
+
         let outcome = classify::classify(&response);
         if !outcome.is_success() {
+            // A 5xx is the shape Meta answers *after* committing, so it is
+            // unconfirmed rather than a clean failure. The status is the test,
+            // not the classification: a 5xx carrying a JSON error envelope
+            // classifies as `ApiError`, and one without classifies as
+            // `UnexpectedStatus`, but both may have committed.
+            if (500..600).contains(&response.status) {
+                return Err(self.unconfirmed_publish(
+                    container_id,
+                    format!(
+                        "media_publish for container {container_id} answered HTTP {} ({}); Meta \
+                         may have published it before failing.",
+                        response.status,
+                        outcome.label()
+                    ),
+                ));
+            }
             return Err(PublishError::Response {
                 stage: Stage::Publish,
                 outcome,
             });
         }
-        let value: Value =
-            serde_json::from_str(&response.body).map_err(|_| PublishError::MalformedBody {
-                stage: Stage::Publish,
-                detail: head(&response.body),
-            })?;
-        self.required_string(&value, "id", Stage::Publish)
+
+        let value: Value = match serde_json::from_str(&response.body) {
+            Ok(value) => value,
+            Err(_) => {
+                return Err(self.unconfirmed_publish(
+                    container_id,
+                    format!(
+                        "media_publish for container {container_id} answered {} with a body that \
+                         is not JSON ({}); Meta may have published it.",
+                        response.status,
+                        head(&response.body)
+                    ),
+                ))
+            }
+        };
+        match self.required_string(&value, "id", Stage::Publish) {
+            Ok(media_id) => Ok(media_id),
+            Err(_) => Err(self.unconfirmed_publish(
+                container_id,
+                format!(
+                    "media_publish for container {container_id} answered {} without a media id \
+                     ({}); Meta may have published it.",
+                    response.status,
+                    head(&response.body)
+                ),
+            )),
+        }
     }
 
-    /// The `GET` that answers "did this container become a post?".
-    fn container_status_url(&self, container_id: &str) -> String {
-        format!("{}/{container_id}?fields=status_code", self.endpoints.graph)
+    /// The `Unconfirmed` outcome for a `media_publish` that may have landed.
+    fn unconfirmed_publish(&self, container_id: &str, detail: String) -> PublishError {
+        PublishError::Unconfirmed(Unconfirmed::new(
+            Platform::Instagram,
+            Operation::PublishContainer,
+            vec![Candidate::container(container_id)],
+            Reconciliation::ReadContainerStatus {
+                container_id: container_id.to_string(),
+                url: self.container_status_url(container_id),
+            },
+            detail,
+        ))
     }
 
-    /// Ask Meta whether a container has already been published.
+    /// The bare status endpoint, with no query string.
     ///
-    /// `PUBLISHED` is the only answer that proves it. Anything else — including
-    /// `FINISHED`, which means "ready but not published" — is reported as not
-    /// published, because treating an unknown status as published would report a
-    /// post that does not exist.
-    fn container_published(&mut self, container_id: &str) -> Result<bool, PublishError> {
-        let request = HttpRequest::get(self.container_status_url(container_id), {
-            let mut query = vec![("fields".to_string(), "status_code".to_string())];
+    /// The query is added by the request, so building it into the URL as well
+    /// produced `?fields=status_code&fields=status_code` (`C-12`) — Meta reads
+    /// the first and ignores the second, which is why the duplicate was
+    /// invisible until a wire test looked at the URL.
+    fn container_status_endpoint(&self, container_id: &str) -> String {
+        format!("{}/{container_id}", self.endpoints.graph)
+    }
+
+    /// The read-back URL a reconciliation record names, for a human or an agent
+    /// to open. Display only — never sent as-is.
+    fn container_status_url(&self, container_id: &str) -> String {
+        format!(
+            "{}/{container_id}?fields=status_code,status",
+            self.endpoints.graph
+        )
+    }
+
+    /// The `GET` that answers "what state is this container in?".
+    async fn container_state(&self, container_id: &str) -> Result<ContainerState, PublishError> {
+        let request = HttpRequest::get(self.container_status_endpoint(container_id), {
+            let mut query = vec![(
+                "fields".to_string(),
+                "status_code,status".to_string(),
+            )];
             query.push((
                 "access_token".to_string(),
                 self.credentials.access_token.clone(),
             ));
             query
         });
-        let value = self.send_json(Stage::PollStatus, request)?;
-        Ok(matches!(
-            container_state(&value),
-            Some(ContainerState::AlreadyPublished)
-        ))
+        let value = self.send_json(Stage::PollStatus, request).await?;
+        Ok(read_container_state(&value))
     }
 
     /// Finish a publish that came back [`PublishError::Unconfirmed`].
@@ -643,10 +904,17 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     /// `media_publish` has no idempotency key, so publishing before checking is
     /// exactly how a lost response becomes two posts.
     ///
-    /// A container whose status read also fails stays unconfirmed — the caller
-    /// gets the same [`PublishError::Unconfirmed`] back rather than a guess.
-    pub fn resume_publish(
-        &mut self,
+    /// Every documented state is handled (`C-12`):
+    ///
+    /// * `PUBLISHED` — Meta published it and we never saw the answer. The
+    ///   container id is the handle we have; the media id has to be looked up, so
+    ///   it is reported as unknown rather than invented.
+    /// * `FINISHED` — ready but not published, so publish exactly once.
+    /// * `IN_PROGRESS` — still transcoding; poll to the bound, then publish.
+    /// * `ERROR` / `EXPIRED` — terminal, and provably never published.
+    /// * anything else, or a failed read — the outcome stays unconfirmed.
+    pub async fn resume_publish(
+        &self,
         unresolved: &Unconfirmed,
     ) -> Result<PublishReceipt, PublishError> {
         if unresolved.platform != Platform::Instagram {
@@ -663,120 +931,298 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             });
         };
 
-        if self.container_published(&container_id)? {
-            // Meta published it and we never saw the answer. The container id is
-            // the handle we have; the media id has to be looked up, so it is
-            // reported as unknown rather than invented.
-            return Ok(PublishReceipt {
+        match self.container_state(&container_id).await? {
+            ContainerState::Published => Ok(PublishReceipt {
                 media_id: None,
                 container_id,
                 status_polls: 1,
-            });
+            }),
+            ContainerState::Finished => {
+                let media_id = self.publish_container(&container_id).await?;
+                Ok(PublishReceipt {
+                    media_id: Some(media_id),
+                    container_id,
+                    status_polls: 1,
+                })
+            }
+            ContainerState::InProgress { .. } => {
+                let polls = self.poll_container(&container_id).await?;
+                let media_id = self.publish_container(&container_id).await?;
+                Ok(PublishReceipt {
+                    media_id: Some(media_id),
+                    container_id,
+                    status_polls: polls,
+                })
+            }
+            ContainerState::Error { detail } => Err(PublishError::ContainerFailed { detail }),
+            ContainerState::Expired { detail } => Err(PublishError::ContainerExpired { detail }),
+            ContainerState::Unknown { raw } => Err(PublishError::Unconfirmed(
+                Unconfirmed::new(
+                    Platform::Instagram,
+                    Operation::PublishContainer,
+                    vec![Candidate::container(&container_id)],
+                    Reconciliation::ReadContainerStatus {
+                        container_id: container_id.clone(),
+                        url: self.container_status_url(&container_id),
+                    },
+                    format!(
+                        "container {container_id} reported the unrecognised state {raw:?}, so \
+                         whether it was published cannot be decided here."
+                    ),
+                ),
+            )),
         }
-
-        let media_id = self.publish_container(&container_id)?;
-        Ok(PublishReceipt {
-            media_id: Some(media_id),
-            container_id,
-            status_polls: 1,
-        })
     }
 
-    fn upload_bytes(&mut self, container: &Container, data: &[u8]) -> Result<(), PublishError> {
+    /// Stream a local file to the resumable upload endpoint.
+    ///
+    /// The descriptor is held open for the whole upload and read one chunk at a
+    /// time, so a 1 GB Reel is a 8 MiB buffer rather than a 1 GB allocation
+    /// (`H-11`). A failed chunk is recovered by asking the endpoint for its own
+    /// offset (`GET <rupload_uri>`) instead of resending from a guess (`C-12`,
+    /// `H-05`).
+    async fn upload_file(
+        &self,
+        container: &Container,
+        file: &mut tokio::fs::File,
+        total_bytes: u64,
+    ) -> Result<(), PublishError> {
         let uri = container
             .uri
             .clone()
             .unwrap_or_else(|| format!("{}/{}", self.endpoints.rupload, container.id));
-        let total = data.len();
-        let chunk = self.policy.chunk_bytes.max(1);
+        let chunk = u64::try_from(self.policy.chunk_bytes.max(1)).unwrap_or(u64::MAX);
 
-        let mut offset = 0;
-        while offset < total {
-            let end = (offset + chunk).min(total);
+        let mut offset: u64 = 0;
+        let mut consecutive_failures: u32 = 0;
+        let mut rewinds: u32 = 0;
+
+        while offset < total_bytes {
+            let length = (total_bytes - offset).min(chunk);
+            let buffer = read_exact_at(file, offset, length).await?;
+
             let headers = vec![
                 (
                     "Authorization".to_string(),
                     format!("OAuth {}", self.credentials.access_token),
                 ),
                 ("offset".to_string(), offset.to_string()),
-                ("file_size".to_string(), total.to_string()),
+                ("file_size".to_string(), total_bytes.to_string()),
                 (
                     "Content-Type".to_string(),
                     "application/octet-stream".to_string(),
                 ),
             ];
-            let request = HttpRequest::post_bytes(uri.clone(), headers, data[offset..end].to_vec());
+            let request = HttpRequest::post_bytes(uri.clone(), headers, buffer);
 
-            let response =
-                self.transport
-                    .send(&request)
-                    .map_err(|error| PublishError::Transport {
-                        stage: Stage::UploadMedia,
-                        detail: error.message,
-                    })?;
-            let outcome = classify::classify(&response);
-            if !outcome.is_success() {
-                return Err(PublishError::Response {
-                    stage: Stage::UploadMedia,
-                    outcome,
-                });
-            }
+            let failure = match self.transport.send(&request).await {
+                Ok(response) => match self.upload_answer(&response) {
+                    Ok(()) => {
+                        offset += length;
+                        consecutive_failures = 0;
+                        continue;
+                    }
+                    Err(failure) => failure,
+                },
+                Err(error) => UploadFailure::Retriable {
+                    detail: format!("{}: {}", error.kind.as_str(), error.message),
+                },
+            };
 
-            // The upload endpoint answers `{"success": true}`, and a rejection
-            // arrives as `{"debug_info": {"retriable": …, "message": "…"}}` with
-            // a 2xx status. Treating a 2xx as success here is how a broken
-            // upload turns into a timeout five minutes later.
-            if let Ok(value) = serde_json::from_str::<Value>(&response.body) {
-                if value.get("success").and_then(Value::as_bool) == Some(false) {
-                    return Err(upload_rejection(&value, &response.body));
+            match failure {
+                UploadFailure::Fatal(error) => return Err(error),
+                UploadFailure::Retriable { detail } => {
+                    consecutive_failures += 1;
+                    if consecutive_failures >= MAX_CHUNK_RETRIES {
+                        return Err(PublishError::UploadRejected {
+                            detail: format!(
+                                "the upload of container {} failed {consecutive_failures} times \
+                                 at offset {offset} of {total_bytes}: {detail}",
+                                container.id
+                            ),
+                            retriable: true,
+                        });
+                    }
+                    self.clock
+                        .sleep_ms(backoff_ms(consecutive_failures))
+                        .await;
+                    // Ask the server where it actually is. A chunk that was
+                    // accepted before the connection broke must not be resent,
+                    // and a chunk that was not must not be skipped.
+                    match self.upload_offset(&uri).await {
+                        Ok(server_offset) => {
+                            if server_offset > total_bytes {
+                                return Err(PublishError::UploadRejected {
+                                    detail: format!(
+                                        "the upload endpoint reported offset {server_offset}, \
+                                         past the file's {total_bytes} bytes"
+                                    ),
+                                    retriable: false,
+                                });
+                            }
+                            if server_offset == total_bytes {
+                                // The final byte arrived; the answer was lost.
+                                // The upload is complete, so there is nothing
+                                // left to send.
+                                return Ok(());
+                            }
+                            if server_offset > offset {
+                                consecutive_failures = 0;
+                            } else if server_offset < offset {
+                                rewinds += 1;
+                                if rewinds > MAX_RUPLOAD_REWINDS {
+                                    return Err(PublishError::UploadRejected {
+                                        detail: format!(
+                                            "the upload endpoint rewound {rewinds} times (to \
+                                             offset {server_offset} from {offset}); the file is \
+                                             changing underneath the upload"
+                                        ),
+                                        retriable: false,
+                                    });
+                                }
+                            }
+                            offset = server_offset;
+                        }
+                        Err(error) => {
+                            // The probe itself failed: keep the current offset and
+                            // let the retry budget decide.
+                            if consecutive_failures >= MAX_CHUNK_RETRIES {
+                                return Err(error);
+                            }
+                        }
+                    }
                 }
             }
-
-            offset = end;
         }
         Ok(())
     }
 
-    fn poll_container(&mut self, container_id: &str) -> Result<u32, PublishError> {
+    /// Judge one chunk's answer.
+    ///
+    /// A 2xx is **not** success on this endpoint: Meta answers 2xx with
+    /// `debug_info` (and `success` absent or `false`) for a rejected chunk. A
+    /// non-retriable rejection is fatal; a retriable one goes through the offset
+    /// recovery path.
+    fn upload_answer(&self, response: &crate::transport::HttpResponse) -> Result<(), UploadFailure> {
+        let outcome = classify::classify(response);
+        if !outcome.is_success() {
+            if outcome.is_transient() {
+                return Err(UploadFailure::Retriable {
+                    detail: format!("{}: {}", outcome.label(), outcome.user_message()),
+                });
+            }
+            return Err(UploadFailure::Fatal(PublishError::Response {
+                stage: Stage::UploadMedia,
+                outcome,
+            }));
+        }
+
+        let value: Value = match serde_json::from_str(&response.body) {
+            Ok(value) => value,
+            Err(_) => {
+                return Err(UploadFailure::Fatal(PublishError::UploadRejected {
+                    detail: format!(
+                        "the upload endpoint answered {} with a body that is not JSON ({}), so \
+                         the chunk cannot be confirmed",
+                        response.status,
+                        head(&response.body)
+                    ),
+                    retriable: false,
+                }))
+            }
+        };
+
+        let rejected = value.get("debug_info").is_some()
+            || value.get("success").and_then(Value::as_bool) != Some(true);
+        if !rejected {
+            return Ok(());
+        }
+
+        let retriable = value
+            .pointer("/debug_info/retriable")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let detail = value
+            .pointer("/debug_info/message")
+            .and_then(Value::as_str)
+            .map_or_else(|| head(&response.body), ToString::to_string);
+        if retriable {
+            Err(UploadFailure::Retriable { detail })
+        } else {
+            Err(UploadFailure::Fatal(PublishError::UploadRejected {
+                detail,
+                retriable: false,
+            }))
+        }
+    }
+
+    /// `GET <rupload_uri>` — Meta's documented offset probe.
+    async fn upload_offset(&self, uri: &str) -> Result<u64, PublishError> {
+        let request = HttpRequest::get(
+            uri.to_string(),
+            Vec::new(),
+        );
+        // The probe authenticates with a header, not a query parameter.
+        let request = HttpRequest {
+            headers: vec![(
+                "Authorization".to_string(),
+                format!("OAuth {}", self.credentials.access_token),
+            )],
+            ..request
+        };
+        let response = self
+            .transport
+            .send(&request)
+            .await
+            .map_err(|error| PublishError::Transport {
+                stage: Stage::UploadMedia,
+                detail: format!("offset probe failed: {}", error.message),
+            })?;
+        let outcome = classify::classify(&response);
+        if !outcome.is_success() {
+            return Err(PublishError::Response {
+                stage: Stage::UploadMedia,
+                outcome,
+            });
+        }
+        let value: Value =
+            serde_json::from_str(&response.body).map_err(|_| PublishError::MalformedBody {
+                stage: Stage::UploadMedia,
+                detail: head(&response.body),
+            })?;
+        value
+            .get("offset")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| PublishError::MissingField {
+                stage: Stage::UploadMedia,
+                field: "offset",
+                body: head(&value.to_string()),
+            })
+    }
+
+    /// Poll a container until it is ready, or report why it never will be.
+    async fn poll_container(&self, container_id: &str) -> Result<u32, PublishError> {
         let started = self.clock.now_ms();
         let mut attempts: u32 = 0;
 
         loop {
             attempts += 1;
-            let url = format!("{}/{}", self.endpoints.graph, container_id);
-            let request = HttpRequest::get(url, {
-                let mut query = vec![("fields".to_string(), "status_code".to_string())];
-                query.push((
-                    "access_token".to_string(),
-                    self.credentials.access_token.clone(),
-                ));
-                query
-            });
-            let value = self.send_json(Stage::PollStatus, request)?;
+            let state = self.container_state(container_id).await?;
 
-            match container_state(&value) {
-                Some(ContainerState::Ready) => return Ok(attempts),
-                Some(ContainerState::AlreadyPublished) => {
+            match state {
+                ContainerState::Finished => return Ok(attempts),
+                ContainerState::Published => {
                     return Err(PublishError::AlreadyPublished {
                         container_id: container_id.to_string(),
                     })
                 }
-                None => {}
-            }
-
-            let status = container_status(&value);
-            match status.as_str() {
-                "ERROR" => {
-                    return Err(PublishError::ContainerFailed {
-                        detail: container_detail(&value),
-                    })
+                ContainerState::Error { detail } => {
+                    return Err(PublishError::ContainerFailed { detail })
                 }
-                "EXPIRED" => {
-                    return Err(PublishError::ContainerExpired {
-                        detail: container_detail(&value),
-                    })
+                ContainerState::Expired { detail } => {
+                    return Err(PublishError::ContainerExpired { detail })
                 }
-                _ => {}
+                ContainerState::InProgress { .. } | ContainerState::Unknown { .. } => {}
             }
 
             let elapsed = self.clock.now_ms().saturating_sub(started);
@@ -787,16 +1233,22 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 return Err(PublishError::StatusPollTimeout {
                     attempts,
                     elapsed_ms: elapsed,
+                    container_id: container_id.to_string(),
                 });
             }
-            self.clock.sleep_ms(self.policy.poll.interval_ms);
+            self.clock.sleep_ms(self.policy.poll.interval_ms).await;
         }
     }
 
-    fn send_json(&mut self, stage: Stage, request: HttpRequest) -> Result<Value, PublishError> {
+    async fn send_json(
+        &self,
+        stage: Stage,
+        request: HttpRequest,
+    ) -> Result<Value, PublishError> {
         let response = self
             .transport
             .send(&request)
+            .await
             .map_err(|error| PublishError::Transport {
                 stage,
                 detail: error.message,
@@ -839,6 +1291,79 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     }
 }
 
+/// Why one chunk did not land.
+enum UploadFailure {
+    /// Worth another attempt (after asking the server for its offset).
+    Retriable { detail: String },
+    /// Not worth another attempt.
+    Fatal(PublishError),
+}
+
+/// Read exactly `length` bytes at `offset` from a held descriptor.
+///
+/// A short read is a failure, never a smaller chunk: a 0-byte `APPEND` is
+/// accepted by the endpoint and silently advances nothing, which turns a
+/// truncated file into an infinite loop (`L-04`).
+async fn read_exact_at(
+    file: &mut tokio::fs::File,
+    offset: u64,
+    length: u64,
+) -> Result<Vec<u8>, PublishError> {
+    file.seek(SeekFrom::Start(offset))
+        .await
+        .map_err(|error| PublishError::MediaIo {
+            detail: format!("could not seek to {offset}: {error}"),
+        })?;
+    let capacity = usize::try_from(length).unwrap_or(usize::MAX);
+    let mut buffer = vec![0u8; capacity];
+    let mut filled = 0usize;
+    while filled < capacity {
+        let read = file
+            .read(&mut buffer[filled..])
+            .await
+            .map_err(|error| PublishError::MediaIo {
+                detail: format!("could not read at {offset}: {error}"),
+            })?;
+        if read == 0 {
+            return Err(PublishError::MediaIo {
+                detail: format!(
+                    "the file ended after {} of {length} bytes at offset {offset}; it was \
+                     truncated during the upload",
+                    filled
+                ),
+            });
+        }
+        filled += read;
+    }
+    Ok(buffer)
+}
+
+/// Exponential backoff for a failed chunk, capped so a long upload still moves.
+fn backoff_ms(attempt: u32) -> u64 {
+    let exponent = attempt.saturating_sub(1).min(5);
+    (1_000u64 << exponent).min(30_000)
+}
+
+/// The container's state, from whatever shape the payload used.
+fn read_container_state(value: &Value) -> ContainerState {
+    let raw = container_status(value);
+    match raw.as_str() {
+        "FINISHED" => ContainerState::Finished,
+        "PUBLISHED" => ContainerState::Published,
+        "ERROR" => ContainerState::Error {
+            detail: container_detail(value),
+        },
+        "EXPIRED" => ContainerState::Expired {
+            detail: container_detail(value),
+        },
+        "IN_PROGRESS" => ContainerState::InProgress { raw },
+        "" => ContainerState::Unknown {
+            raw: "absent".to_string(),
+        },
+        _ => ContainerState::Unknown { raw },
+    }
+}
+
 /// The container's `status_code`, whatever shape the payload used.
 fn container_status(value: &Value) -> String {
     value
@@ -856,41 +1381,20 @@ fn container_status(value: &Value) -> String {
         .to_ascii_uppercase()
 }
 
-fn container_state(value: &Value) -> Option<ContainerState> {
-    match container_status(value).as_str() {
-        "FINISHED" => Some(ContainerState::Ready),
-        "PUBLISHED" => Some(ContainerState::AlreadyPublished),
-        _ => None,
-    }
-}
-
 /// Meta's own words for a failed container, if it gave any.
 fn container_detail(value: &Value) -> String {
     value
         .get("status")
+        .and_then(|status| status.get("error_message"))
         .and_then(Value::as_str)
         .map(ToString::to_string)
         .or_else(|| {
             value
                 .get("status")
-                .and_then(|status| status.get("error_message"))
                 .and_then(Value::as_str)
                 .map(ToString::to_string)
         })
         .unwrap_or_else(|| head(&value.to_string()))
-}
-
-fn upload_rejection(value: &Value, body: &str) -> PublishError {
-    let debug = value.get("debug_info");
-    let detail = debug
-        .and_then(|debug| debug.get("message"))
-        .and_then(Value::as_str)
-        .map_or_else(|| head(body), ToString::to_string);
-    let retriable = debug
-        .and_then(|debug| debug.get("retriable"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    PublishError::UploadRejected { detail, retriable }
 }
 
 /// Whether a source is a local file that names a still image.
@@ -913,4 +1417,94 @@ fn is_video_url(url: &str) -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     matches!(suffix.as_str(), "mp4" | "mov" | "m4v")
+}
+
+/// The redacted rendering of a status URL, for a message that names it.
+///
+/// Exposed because a reconciliation record carries the URL and a surface may
+/// print it; the token is a query parameter on the Graph API, so it must never
+/// survive.
+#[must_use]
+pub fn redacted_status_url(url: &str) -> String {
+    redact_url(url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_never_render_their_token() {
+        let credentials = Credentials::new("SECRET-TOKEN", "17841400000000000");
+        let rendered = format!("{credentials:?}");
+        assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(rendered.contains("17841400000000000"), "{rendered}");
+    }
+
+    #[test]
+    fn a_container_state_covers_every_documented_value() {
+        let state = |body: &str| read_container_state(&serde_json::from_str(body).unwrap());
+        assert_eq!(state(r#"{"status_code":"FINISHED"}"#), ContainerState::Finished);
+        assert_eq!(state(r#"{"status_code":"PUBLISHED"}"#), ContainerState::Published);
+        assert!(matches!(
+            state(r#"{"status_code":"IN_PROGRESS"}"#),
+            ContainerState::InProgress { .. }
+        ));
+        assert!(matches!(
+            state(r#"{"status_code":"ERROR","status":"processing failed"}"#),
+            ContainerState::Error { .. }
+        ));
+        assert!(matches!(
+            state(r#"{"status_code":"EXPIRED"}"#),
+            ContainerState::Expired { .. }
+        ));
+        assert!(matches!(
+            state(r#"{"status_code":"SOMETHING_NEW"}"#),
+            ContainerState::Unknown { .. }
+        ));
+        assert!(matches!(
+            state(r#"{"id":"1"}"#),
+            ContainerState::Unknown { .. }
+        ));
+    }
+
+    #[test]
+    fn a_terminal_state_is_recognised() {
+        assert!(ContainerState::Finished.is_terminal());
+        assert!(ContainerState::Published.is_terminal());
+        assert!(ContainerState::Error {
+            detail: String::new()
+        }
+        .is_terminal());
+        assert!(ContainerState::Expired {
+            detail: String::new()
+        }
+        .is_terminal());
+        assert!(!ContainerState::InProgress {
+            raw: "IN_PROGRESS".to_string()
+        }
+        .is_terminal());
+        assert!(!ContainerState::Unknown {
+            raw: "?".to_string()
+        }
+        .is_terminal());
+    }
+
+    #[test]
+    fn backoff_grows_and_is_capped() {
+        assert_eq!(backoff_ms(1), 1_000);
+        assert_eq!(backoff_ms(2), 2_000);
+        assert_eq!(backoff_ms(3), 4_000);
+        assert_eq!(backoff_ms(6), 30_000);
+        assert_eq!(backoff_ms(60), 30_000);
+    }
+
+    #[test]
+    fn a_video_url_is_recognised_by_its_extension() {
+        assert!(is_video_url("https://cdn.example.com/a.mp4"));
+        assert!(is_video_url("https://cdn.example.com/a.MOV?x=1"));
+        assert!(!is_video_url("https://cdn.example.com/a.jpg"));
+        assert!(!is_video_url("https://cdn.example.com/a"));
+    }
 }

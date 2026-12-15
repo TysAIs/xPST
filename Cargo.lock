@@ -4005,6 +4005,7 @@ name = "xpst-provider-instagram"
 version = "1.3.0"
 dependencies = [
  "serde_json",
+ "tokio",
  "xpst-core",
  "xpst-provider",
 ]

@@ -1,8 +1,7 @@
 //! The live HTTP transport: the crate's [`Transport`] seam over `reqwest`.
 //!
-//! Instagram's publishing path is blocking, so the exchange is performed by a
-//! [`BlockingHttpAdapter`] and this module does only the mapping: query
-//! parameters onto the URL, form parameters into an
+//! The exchange is performed by an async [`HttpAdapter`] and this module does
+//! only the mapping: query parameters onto the URL, form parameters into an
 //! `application/x-www-form-urlencoded` body, raw bytes onto the resumable upload
 //! endpoint, and the answer back into an [`HttpResponse`].
 //!
@@ -12,24 +11,30 @@
 //! * **Percent-encoding.** [`HttpRequest`] carries parameters as pairs
 //!   precisely so that this layer — not the publisher — decides how a caption
 //!   containing `&` is escaped. A pre-encoded string could be encoded twice.
-//! * **Query merging.** [`Publisher::container_status_url`] already returns a
-//!   URL with `?fields=status_code`, and the request adds `access_token` to it.
-//!   Appending blindly would produce a second `?`, which Meta reads as part of
-//!   the first parameter's value.
+//! * **Query merging.** The status endpoint is a bare `…/{container_id}` and the
+//!   request adds `fields` and `access_token` to it. Appending blindly would
+//!   produce a second `?`, which Meta reads as part of the first parameter's
+//!   value.
 //! * **No redirects, no retries, no credentials in a message.** Inherited from
 //!   [`ClientConfig::for_destination`]. `access_token` is a query parameter on
 //!   the Graph API, so every error path has one in its URL and the redaction in
 //!   [`xpst_provider::http::redact_text`] is what keeps it out of the report.
 //!
-//! [`Publisher::container_status_url`]: crate::publish::Publisher
-//! [`Transport`]: crate::transport::Transport
+//! The failure *kind* survives the mapping: a DNS or TLS failure is
+//! [`TransportErrorKind::PreSend`] (nothing was delivered), a timeout is
+//! [`TransportErrorKind::Timeout`], and a broken exchange is
+//! [`TransportErrorKind::PostSendIo`]. The publisher needs that distinction to
+//! decide whether a lost `media_publish` answer is a safe retry or an
+//! unconfirmed post.
 
 use xpst_provider::http::{
-    form_encode, query_encode, BlockingHttpAdapter, ClientConfig, HttpMethod, PreparedRequest,
-    ReqwestBlockingAdapter,
+    form_encode, query_encode, ClientConfig, HttpAdapter, HttpMethod, PreparedRequest,
+    ReqwestAdapter,
 };
 
-use crate::transport::{HttpRequest, HttpResponse, Method, Transport, TransportError};
+use crate::transport::{
+    HttpRequest, HttpResponse, Method, Transport, TransportError, TransportErrorKind,
+};
 
 /// The Graph API and resumable upload endpoints over a real HTTP client.
 pub struct HttpTransport<A> {
@@ -48,33 +53,40 @@ impl<A> HttpTransport<A> {
     }
 }
 
-impl HttpTransport<ReqwestBlockingAdapter> {
+impl HttpTransport<ReqwestAdapter> {
     /// The production transport.
     ///
-    /// Blocking, because the publishing trait is blocking. It must be called
-    /// from a blocking context — never from inside an async executor.
+    /// Async, because the publishing sequence is: the container poll is a
+    /// cancellable `tokio::time::sleep`, so the exchange that precedes it must
+    /// not block the runtime.
     pub fn live() -> Result<Self, TransportError> {
         Self::live_with(&ClientConfig::for_destination())
     }
 
     /// The production transport with an adjusted policy.
     pub fn live_with(config: &ClientConfig) -> Result<Self, TransportError> {
-        let adapter = ReqwestBlockingAdapter::new(config)
-            .map_err(|failure| TransportError::new(failure.to_string()))?;
+        let adapter = ReqwestAdapter::new(config).map_err(|failure| {
+            TransportError::new(
+                TransportErrorKind::from_http_failure(failure.kind),
+                failure.to_string(),
+            )
+        })?;
         Ok(Self::new(adapter))
     }
 }
 
-impl<A: BlockingHttpAdapter> Transport for HttpTransport<A> {
-    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+impl<A: HttpAdapter + Send + Sync> Transport for HttpTransport<A> {
+    async fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         // One call, one request. `media_publish` is not idempotent and has no
         // idempotency key, so a retry is a decision that needs the reconciliation
         // step — never something this layer does on its own.
         let prepared = prepare(request);
-        let response = self
-            .adapter
-            .execute(prepared)
-            .map_err(|failure| TransportError::new(failure.to_string()))?;
+        let response = self.adapter.execute(prepared).await.map_err(|failure| {
+            TransportError::new(
+                TransportErrorKind::from_http_failure(failure.kind),
+                failure.to_string(),
+            )
+        })?;
         let body = response.body_text();
         Ok(HttpResponse {
             status: response.status,
@@ -112,8 +124,8 @@ pub fn prepare(request: &HttpRequest) -> PreparedRequest {
 
 /// Append `query` to `url`, keeping any query the URL already carries.
 ///
-/// `container_status_url` returns `…?fields=status_code`; the token is added on
-/// top of it. Joining with the wrong separator would make Meta read
+/// The status endpoint is a bare `…/{container_id}`; `fields` and `access_token`
+/// are added on top of it. Joining with the wrong separator would make Meta read
 /// `status_code?access_token` as one value.
 fn with_query(url: &str, query: &[(String, String)]) -> String {
     if query.is_empty() {
@@ -141,36 +153,37 @@ mod tests {
         HttpTransport::new(adapter)
     }
 
-    #[test]
-    fn a_get_merges_its_parameters_into_an_existing_query() {
+    #[tokio::test]
+    async fn a_get_merges_its_parameters_into_an_existing_query() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(200, b"{\"id\":\"1\"}".to_vec()))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         let request = HttpRequest::get(
-            "https://graph.facebook.com/v23.0/17841400/media?fields=status_code".to_owned(),
+            "https://graph.facebook.com/v26.0/17841400/media?fields=status_code".to_owned(),
             vec![("access_token".to_owned(), "TOKEN/1".to_owned())],
         );
 
-        transport.send(&request).expect("the script answered");
+        transport.send(&request).await.expect("the script answered");
 
         let sent = transport.adapter().requests();
         assert_eq!(sent[0].method, HttpMethod::Get);
         assert_eq!(
             sent[0].url,
-            "https://graph.facebook.com/v23.0/17841400/media?fields=status_code&access_token=TOKEN%2F1"
+            "https://graph.facebook.com/v26.0/17841400/media?fields=status_code&access_token=TOKEN%2F1"
         );
         assert!(sent[0].body.is_empty());
         assert_eq!(sent[0].header("content-type"), None);
     }
 
-    #[test]
-    fn a_get_without_parameters_leaves_the_url_alone() {
+    #[tokio::test]
+    async fn a_get_without_parameters_leaves_the_url_alone() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(200, b"{}".to_vec()))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         transport
             .send(&HttpRequest::get(
                 "https://graph.example/1".to_owned(),
                 Vec::new(),
             ))
+            .await
             .expect("the script answered");
         assert_eq!(
             transport.adapter().requests()[0].url,
@@ -178,19 +191,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_form_post_encodes_every_parameter_and_states_its_type() {
+    #[tokio::test]
+    async fn a_form_post_encodes_every_parameter_and_states_its_type() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(200, b"{}".to_vec()))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         let request = HttpRequest::post_form(
-            "https://graph.facebook.com/v23.0/17841400/media".to_owned(),
+            "https://graph.facebook.com/v26.0/17841400/media".to_owned(),
             vec![
                 ("caption".to_owned(), "a & b".to_owned()),
                 ("access_token".to_owned(), "TOKEN".to_owned()),
             ],
         );
 
-        transport.send(&request).expect("the script answered");
+        transport.send(&request).await.expect("the script answered");
 
         let sent = transport.adapter().requests();
         assert_eq!(sent[0].method, HttpMethod::Post);
@@ -205,16 +218,16 @@ mod tests {
         // The URL is not the carrier for a form post.
         assert_eq!(
             sent[0].url,
-            "https://graph.facebook.com/v23.0/17841400/media"
+            "https://graph.facebook.com/v26.0/17841400/media"
         );
     }
 
-    #[test]
-    fn a_binary_upload_keeps_its_headers_and_its_bytes() {
+    #[tokio::test]
+    async fn a_binary_upload_keeps_its_headers_and_its_bytes() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(200, b"{}".to_vec()))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         let request = HttpRequest::post_bytes(
-            "https://rupload.facebook.com/video-upload/v23.0/1".to_owned(),
+            "https://rupload.facebook.com/ig-api-upload/v26.0/1".to_owned(),
             vec![
                 ("Authorization".to_owned(), "OAuth SECRET-TOKEN".to_owned()),
                 ("offset".to_owned(), "0".to_owned()),
@@ -223,7 +236,7 @@ mod tests {
             vec![0xde, 0xad, 0xbe],
         );
 
-        transport.send(&request).expect("the script answered");
+        transport.send(&request).await.expect("the script answered");
 
         let sent = transport.adapter().requests();
         assert_eq!(sent[0].method, HttpMethod::Post);
@@ -232,20 +245,21 @@ mod tests {
         assert_eq!(sent[0].body, vec![0xde, 0xad, 0xbe]);
     }
 
-    #[test]
-    fn the_response_body_is_decoded_as_text() {
+    #[tokio::test]
+    async fn the_response_body_is_decoded_as_text() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(
             400,
             br#"{"error":{"message":"Invalid parameter"}}"#.to_vec(),
         )
         .with_header("Content-Type", "application/json"))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
 
         let response = transport
             .send(&HttpRequest::get(
                 "https://graph.example/1".to_owned(),
                 Vec::new(),
             ))
+            .await
             .expect("a 400 is still a response");
 
         assert_eq!(response.status, 400);
@@ -257,40 +271,67 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_access_token_in_the_url_never_reaches_the_error() {
+    #[tokio::test]
+    async fn an_access_token_in_the_url_never_reaches_the_error() {
         let adapter = RecordingAdapter::scripted(vec![Err(HttpFailure::new(
             HttpFailureKind::Connect,
-            "connection refused sending https://graph.facebook.com/v23.0/1/media?access_token=SECRET-TOKEN",
+            "connection refused sending https://graph.facebook.com/v26.0/1/media?access_token=SECRET-TOKEN",
         ))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         let request = HttpRequest::get(
             "https://graph.example/1".to_owned(),
             vec![("access_token".to_owned(), "SECRET-TOKEN".to_owned())],
         );
 
-        let error = transport.send(&request).expect_err("scripted failure");
+        let error = transport.send(&request).await.expect_err("scripted failure");
         let rendered = error.to_string();
 
         assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
         assert!(rendered.contains("access_token=REDACTED"), "{rendered}");
     }
 
-    #[test]
-    fn an_authorization_header_is_not_rendered_by_an_error_either() {
+    #[tokio::test]
+    async fn an_authorization_header_is_not_rendered_by_an_error_either() {
         let adapter = RecordingAdapter::scripted(vec![Err(HttpFailure::new(
             HttpFailureKind::Timeout,
             "no answer inside 300 s",
         ))]);
-        let mut transport = transport(adapter);
+        let transport = transport(adapter);
         let request = HttpRequest::post_bytes(
-            "https://rupload.facebook.com/video-upload/v23.0/1".to_owned(),
+            "https://rupload.facebook.com/ig-api-upload/v26.0/1".to_owned(),
             vec![("Authorization".to_owned(), "OAuth SECRET-TOKEN".to_owned())],
             vec![1, 2, 3],
         );
 
-        let error = transport.send(&request).expect_err("scripted failure");
+        let error = transport.send(&request).await.expect_err("scripted failure");
         assert!(!error.to_string().contains("SECRET-TOKEN"), "{error}");
         assert!(!format!("{error:?}").contains("SECRET-TOKEN"));
+    }
+
+    /// The kind survives the mapping, which is what lets the publisher tell a
+    /// safe retry from an unconfirmed post.
+    #[tokio::test]
+    async fn a_connect_failure_is_pre_send_and_a_timeout_is_not() {
+        let connect = HttpTransport::new(RecordingAdapter::scripted(vec![Err(HttpFailure::new(
+            HttpFailureKind::Connect,
+            "dns failure",
+        ))]));
+        let error = connect
+            .send(&HttpRequest::get("https://graph.example/1", Vec::new()))
+            .await
+            .expect_err("scripted failure");
+        assert_eq!(error.kind, TransportErrorKind::PreSend);
+        assert!(error.is_pre_send());
+
+        let timeout = HttpTransport::new(RecordingAdapter::scripted(vec![Err(HttpFailure::new(
+            HttpFailureKind::Timeout,
+            "no answer",
+        ))]));
+        let error = timeout
+            .send(&HttpRequest::get("https://graph.example/1", Vec::new()))
+            .await
+            .expect_err("scripted failure");
+        assert_eq!(error.kind, TransportErrorKind::Timeout);
+        assert!(!error.is_pre_send());
     }
 }
