@@ -12,9 +12,19 @@ authoritative publisher:
 
 - **`.github/workflows/publish-pypi.yml` — the publisher.** It builds the sdist
   and wheel, validates both with `twine check`, and uploads them to PyPI. The
-  upload job runs only on a `v*.*.*` tag push or a published GitHub release. A
+  upload job runs only on a version tag push or a published GitHub release. A
   `workflow_dispatch` run is build-and-validate only: the publish job is gated to
   tag/release events, so a dispatch can never prove publishing.
+
+  "Version tag" means `v*.*.*` **minus the Python archive tag**: the trigger is
+  `tags: ["v*.*.*", "!v*-python-archive"]`. The negative pattern is not
+  cosmetic. `v*.*.*` is a glob, not a SemVer shape, so it also matches
+  `v1.3.0-python-archive` (the trailing `*` swallows `0-python-archive`), and a
+  PyPI upload under that name is unrecoverable because PyPI filenames are
+  immutable. `release.yml` and `tauri-release.yml` carry the same exclusion.
+  `tags` and `tags-ignore` cannot both be set on one event — GitHub rejects the
+  file as invalid — so the exclusion is a negative pattern in the `tags` list
+  and must follow the positive pattern it qualifies.
 - **`.github/workflows/release.yml` — the release lane.** It has its own PyPI
   upload step on tag pushes, marked `continue-on-error: true` so the GitHub
   release is never held hostage by the registry. It authenticates with the same

@@ -38,7 +38,13 @@ def test_pypi_workflow_publishes_with_token_and_only_on_release_or_tag():
 
     assert set(triggers) == {"release", "push", "workflow_dispatch"}
     assert triggers["release"] == {"types": ["published"]}
-    assert triggers["push"] == {"tags": ["v*.*.*"]}
+    # The archive tag is excluded by a negative pattern, not by `tags-ignore`:
+    # GitHub rejects a file that sets both filters on one event. `v*.*.*` alone
+    # matches `v1.3.0-python-archive` (the trailing `*` swallows
+    # `0-python-archive`), so without the exclusion a push of that tag would
+    # attempt a PyPI upload under the archive name, which is unrecoverable.
+    assert triggers["push"] == {"tags": ["v*.*.*", "!v*-python-archive"]}
+    assert "tags-ignore" not in triggers["push"]
     # Token auth: the run needs no GitHub OIDC identity token.
     assert "id-token" not in workflow["permissions"]
 

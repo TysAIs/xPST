@@ -1563,7 +1563,9 @@ def test_ci_workflow_appimage_leg_installs_the_portable_runtime():
     step = _step("AppImage runtime")
     script = str(step["run"])
 
-    assert step["if"] == "matrix.leg == 'linux-appimage'"
+    # The leg gate, plus the tag gate: when the archive-tag guard refuses the
+    # ref there is no release to install, so the runtime install must skip too.
+    assert step["if"] == "matrix.leg == 'linux-appimage' && steps.tag.outputs.tag != ''"
     for package in (
         "libfuse2t64",
         "libfuse2",

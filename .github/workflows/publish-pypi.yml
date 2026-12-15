@@ -5,7 +5,13 @@ on:
     types: [published]
   push:
     tags:
+      # Version tags only. The negative pattern keeps the Python archive tag
+      # (`v1.3.0-python-archive`) away from the publisher: `v*.*.*` matches it
+      # on its own, and a PyPI upload under that name is unrecoverable because
+      # PyPI filenames are immutable. `tags` and `tags-ignore` cannot both be
+      # set on one event, so the exclusion is a negative pattern in this list.
       - "v*.*.*"
+      - "!v*-python-archive"
   workflow_dispatch:
 
 permissions:
