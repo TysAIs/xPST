@@ -758,7 +758,7 @@ def test_no_refresh_path_warns_a_week_out_not_a_day():
     """The watchdog horizon: replacing this needs a browser, so warn early.
 
     24h is right for a token xPST refreshes itself; a human-only renewal must
-    warn while there is still time to act (Alex's "why do I only find out when
+    warn while there is still time to act (the "why do I only find out when
     the post fails").
     """
     meta = TokenMetadata(

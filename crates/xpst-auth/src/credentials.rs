@@ -291,8 +291,23 @@ impl CredentialStore {
         }
         let mut material = vec![0u8; len];
         getrandom::fill(&mut material).map_err(|error| format!("no OS entropy: {error}"))?;
-        write_secret(&path, &material)?;
-        Ok(material)
+        // Publish EXCLUSIVELY, not by rename. Two processes starting at once
+        // (the dashboard and `xpst ui`, or two `serve` invocations) each derive
+        // the Fernet key from this file; with a plain rename both would win in
+        // turn, the loser would keep material the file no longer holds, and
+        // every credential it wrote would be unreadable to the other process.
+        // `hard_link` is atomic and fails with `AlreadyExists` for the loser, so
+        // exactly one material is ever published and both processes read it.
+        match publish_exclusive(&path, &material) {
+            Ok(true) => Ok(material),
+            Ok(false) => std::fs::read(&path).map_err(|error| error.to_string()),
+            // A filesystem without hard links: fall back to the rename, then
+            // read back whatever landed so both processes still agree.
+            Err(_) => {
+                write_secret(&path, &material)?;
+                std::fs::read(&path).map_err(|error| error.to_string())
+            }
+        }
     }
 
     /// `<dir>/<key>.enc`, or `None` for a key that could never have been
@@ -521,6 +536,75 @@ fn unique_suffix() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default()
+}
+
+/// Publish `data` at `path` only if nothing is there yet.
+///
+/// Returns `Ok(true)` when this call created the file and `Ok(false)` when
+/// another writer got there first. The content is fully written and synced
+/// before the link, so a reader that sees `path` always sees complete bytes.
+///
+/// The temp name comes from `temp_path`, the same per-call unique generator
+/// `write_secret` uses, and an occupied name is retried with a fresh one. Both
+/// halves are load-bearing: a pid+nanos name collides between threads of one
+/// process, so without the counter the loser's `create_new` fails
+/// `AlreadyExists`; without the retry that failure is fatal to the write. Only
+/// `AlreadyExists` from the *link* means a peer published first — that is the
+/// one case where this call must yield, and it must yield without overwriting.
+fn publish_exclusive(path: &Path, data: &[u8]) -> Result<bool, String> {
+    publish_exclusive_with_names(path, data, temp_path)
+}
+
+/// `publish_exclusive` with an injectable name generator, so the retry and the
+/// yield are both driven deterministically instead of by thread timing.
+fn publish_exclusive_with_names(
+    path: &Path,
+    data: &[u8],
+    mut next_name: impl FnMut(&Path, &str) -> PathBuf,
+) -> Result<bool, String> {
+    use std::io::Write as _;
+
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "credential".to_string());
+
+    let (tmp, mut file) = loop {
+        let candidate = next_name(dir, &name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| error.to_string());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Keep the credentials directory owner-only (`0700`).
@@ -1151,6 +1235,137 @@ mod tests {
         assert!(write_secret(&doomed, b"replacement").is_err());
 
         assert_eq!(std::fs::read(&target).unwrap(), b"original".to_vec());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Concurrent first-use of one store publishes exactly ONE key material.
+    ///
+    /// This is the contract the exclusive publish exists for: two processes
+    /// (the dashboard and `xpst ui`, or two `serve` runs) that start at once
+    /// must derive the same Fernet key, or every credential one writes is
+    /// unreadable to the other. `load_or_create` returns the material it
+    /// published, so every caller must come back with the bytes the file holds.
+    ///
+    /// The publish writes its temp file under a name of its own, so it must use
+    /// the same per-call unique generator as `write_secret` — a pid+nanos name
+    /// collides between threads of one process, the loser's `create_new` fails
+    /// `AlreadyExists`, and the fallback then renames over the winner.
+    #[test]
+    fn concurrent_first_use_publishes_one_key_material() {
+        const CALLERS: usize = 16;
+        const ROUNDS: usize = 40;
+
+        for round in 0..ROUNDS {
+            let dir = std::env::temp_dir().join(format!(
+                "xpst-credentials-exclusive-{}-{}-{round}",
+                std::process::id(),
+                unique_suffix()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let store = std::sync::Arc::new(CredentialStore::new(&dir));
+
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(CALLERS));
+            let mut handles = Vec::new();
+            for _ in 0..CALLERS {
+                let barrier = std::sync::Arc::clone(&barrier);
+                let store = std::sync::Arc::clone(&store);
+                handles.push(std::thread::spawn(move || {
+                    barrier.wait();
+                    store
+                        .load_or_create(SECRET_FILE, SECRET_BYTES)
+                        .expect("first-use material must be published, not lost")
+                }));
+            }
+
+            let mut published = Vec::new();
+            for handle in handles {
+                published.push(handle.join().expect("material thread panicked"));
+            }
+
+            let on_disk = std::fs::read(store.dir().join(SECRET_FILE)).unwrap();
+            for (index, material) in published.iter().enumerate() {
+                assert_eq!(
+                    material, &on_disk,
+                    "caller {index} kept material the file no longer holds: \
+                     concurrent first use published more than one key"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// An occupied temp name is retried, not fatal, and the retry publishes.
+    ///
+    /// Driven deterministically: the name generator hands back an occupied name
+    /// first and a free one afterwards. Without the retry the write fails
+    /// outright, which is exactly what a same-process collision used to do.
+    #[test]
+    fn an_occupied_publish_temp_name_is_retried_not_fatal() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-publish-retry-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(SECRET_FILE);
+        // Named exactly as the generator below names it, so the first attempt
+        // really does hit an existing file.
+        let occupied = |dir: &Path, name: &str| dir.join(format!(".{name}.tmp.occupied"));
+        let leftover = occupied(&dir, SECRET_FILE);
+        std::fs::write(&leftover, b"stale").unwrap();
+
+        let mut calls = 0;
+        let created = publish_exclusive_with_names(&target, b"fresh", |dir, name| {
+            calls += 1;
+            if calls == 1 {
+                occupied(dir, name)
+            } else {
+                dir.join(format!(".{name}.tmp.free.{calls}"))
+            }
+        })
+        .expect("an occupied temp name must be retried, not fatal");
+
+        assert!(created, "this call published the file");
+        assert_eq!(
+            calls, 2,
+            "the first name was occupied, so a second was tried"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"fresh".to_vec());
+        assert!(
+            leftover.exists(),
+            "the leftover is not this call's to remove, so it must survive"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A peer that published first wins: this call yields and never overwrites.
+    ///
+    /// This is the whole point of the exclusive publish. The loser must report
+    /// `Ok(false)` and leave the winner's bytes untouched, so both processes
+    /// derive the same key material.
+    #[test]
+    fn a_peer_that_published_first_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!(
+            "xpst-credentials-publish-yield-{}-{}",
+            std::process::id(),
+            unique_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join(SECRET_FILE);
+        std::fs::write(&target, b"winner").unwrap();
+
+        let created =
+            publish_exclusive(&target, b"loser").expect("losing the link race is not an error");
+
+        assert!(
+            !created,
+            "the peer got there first, so this call did not create it"
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"winner".to_vec(),
+            "the winner's bytes must survive the loser's attempt"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

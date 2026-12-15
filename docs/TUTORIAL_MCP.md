@@ -101,7 +101,7 @@ If running from a source checkout:
 
 ## Tool Reference
 
-xPST exposes 47 MCP tools across five groups: core operations, analytics & insights, content & knowledge, configuration & scheduling, and the knowledge base. The provider registry includes posting paths for YouTube, Instagram, X/Twitter, TikTok, and Threads, but current availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-table) for the live-verified, source-only, and disabled states.
+xPST exposes 47 MCP tools across five groups: core operations, analytics & insights, content & knowledge, configuration & scheduling, and the knowledge base. The Python provider registry includes posting paths for YouTube, X/Twitter, Instagram, TikTok, Threads, Facebook, Rumble and Bluesky; the Rust engine currently wires only Bluesky, X and YouTube. Current availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-table) for the live-verified, source-only, and disabled states.
 
 ### Core Operations (7 tools)
 

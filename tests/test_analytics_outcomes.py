@@ -1,7 +1,7 @@
 """Outcome-sourced analytics (D5): ownership, recorded-vs-live, and no-data.
 
 Three rules are protected here, because each one was a real way the numbers
-lied to Alex:
+lied to the operator:
 
 1. every number traces to a post the account actually owns — a foreign (or
    since-deleted) post id contributes nothing, and unverifiable ownership

@@ -384,7 +384,16 @@ pub fn dashboard(
     let require_read_auth = !is_loopback(&host);
     let extra_tokens = 0;
     let log_start_line = true;
+    // `accepted_tokens` ensures the persisted dashboard token exists before it
+    // reports the count, so the token must be created here — before the auth
+    // rule is built — or the server logs "0 credential(s) accepted" and then
+    // 401s every mutation because nothing it accepts was ever loaded.
+    let (created, accepted, token) = ensure_token(&dir, extra_tokens);
     let auth = auth_config(&dir, None, require_read_auth);
+    let auth = match token {
+        Some(token) => auth.with_token(token),
+        None => auth,
+    };
 
     // A port outside `u16` never reaches the socket: Python's `sock.bind`
     // raises `OverflowError` after the app is built, so the startup block and
@@ -392,7 +401,6 @@ pub fn dashboard(
     // with no shutdown block.
     let Ok(port) = port else {
         let mut log = Log::new();
-        let (created, accepted) = ensure_token(&dir, extra_tokens);
         log_startup(
             &mut log,
             err,
@@ -422,7 +430,6 @@ pub fn dashboard(
             // (`STARTUP_FAILURE`), after the app has been built — so the
             // startup log block is already on stderr when this happens.
             let mut log = Log::new();
-            let (created, accepted) = ensure_token(&dir, extra_tokens);
             log_startup(
                 &mut log,
                 err,
@@ -449,7 +456,6 @@ pub fn dashboard(
     };
 
     let mut log = Log::new();
-    let (created, accepted) = ensure_token(&dir, extra_tokens);
     log_startup(
         &mut log,
         err,
@@ -557,14 +563,21 @@ pub fn ui(
     let ui_token = crate::commands::api_token::generate_token();
     let extra_tokens = 1;
     let log_start_line = false;
+    // Same order as `dashboard`: `accepted_tokens` ensures the persisted token
+    // before it reports the count, so the token exists before the auth rule is
+    // built and the server actually accepts what it advertises.
+    let (created, accepted, token) = ensure_token(&dir, extra_tokens);
     let auth = auth_config(&dir, Some(&ui_token), require_read_auth);
+    let auth = match token {
+        Some(token) => auth.with_token(token),
+        None => auth,
+    };
 
     // A port outside `u16` fails inside uvicorn's startup, after the app is
     // built: the startup block and three uvicorn lines, then the exception,
     // then exit 1 with no shutdown block and no readiness line.
     let Ok(port) = port else {
         let mut log = Log::new();
-        let (created, accepted) = ensure_token(&dir, extra_tokens);
         log_startup(
             &mut log,
             err,
@@ -591,7 +604,6 @@ pub fn ui(
         Ok(bound) => bound,
         Err(error) => {
             let mut log = Log::new();
-            let (created, accepted) = ensure_token(&dir, extra_tokens);
             log_startup(
                 &mut log,
                 err,
@@ -618,7 +630,6 @@ pub fn ui(
     };
 
     let mut log = Log::new();
-    let (created, accepted) = ensure_token(&dir, extra_tokens);
     log_startup(
         &mut log,
         err,
@@ -709,19 +720,25 @@ pub fn ui(
 /// `accepted_tokens` is the persisted token plus the environment overrides plus
 /// the per-launch token; the count is what Python logs, so it is computed from
 /// the same set the auth rule was built from.
-fn ensure_token(dir: &std::path::Path, extra: usize) -> (bool, usize) {
+fn ensure_token(dir: &std::path::Path, extra: usize) -> (bool, usize, Option<String>) {
     let store = CredentialStore::new(dir);
     let existed = store
         .retrieve(API_TOKEN_KEY)
         .is_some_and(|token| !token.is_empty());
-    let _ = ensure_api_token(dir);
+    // The token this run will actually accept. `ensure_api_token` returns the
+    // stored token, or a freshly generated one it could not persist; either way
+    // it is the value the auth rule must carry, so it is returned rather than
+    // re-read from the store (a re-read is `None` on the unpersisted path, which
+    // is how the server came to log "0 credential(s) accepted" and then 401
+    // every mutation).
+    let token = ensure_api_token(dir);
     let mut accepted = env_tokens().len() + extra;
-    if existed || store.retrieve(API_TOKEN_KEY).is_some() {
+    if token.is_some() {
         accepted += 1;
     }
     // `ensure_api_token` logs "Dashboard API token ready" only when it had to
     // create the token, so the caller needs "created", not "existed".
-    (!existed, accepted)
+    (!existed, accepted, token)
 }
 
 #[cfg(test)]

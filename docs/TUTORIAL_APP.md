@@ -128,15 +128,15 @@ The **primary** Instagram auth is the official Meta Graph API (`auth_mode: graph
 
 > **Note:** X destination uses twikit cookies (community/unofficial mode). Max caption 280 chars, video up to 140s. Carousels post as threads.
 
-### TikTok (source-only today)
+### TikTok (source + draft/browser destination)
 
-TikTok is currently a **source-only** path for monitoring and downloading
-content to cross-post elsewhere. Destination publishing awaits external
-TikTok developer review and approved app credentials.
+TikTok is a source for monitoring and downloading content to cross-post
+elsewhere, and it has draft/browser/zernio destination routes. Public Direct
+Post awaits TikTok's developer review and approved app credentials.
 
 1. Log into [tiktok.com](https://tiktok.com) in your browser to enable cookie-based source downloads (HD / no-watermark)
 2. Export cookies to `~/.xpst/credentials/tiktok_cookies.txt`, or run `xpst auth tiktok` in a terminal
-3. Do not configure TikTok as a destination until the external review is complete
+3. Configure TikTok's draft or browser route if you want to publish before the Direct Post audit; public Direct Post still awaits review
 
 ### Threads (currently disabled)
 
@@ -157,7 +157,7 @@ before the upload is attempted).
 
 1. **Choose a video** — pick a local file
 2. **Write a caption** — the character budget per destination is enforced
-3. **Select destinations** — only configured, currently available ones can be chosen (YouTube, Instagram, and X are live-verified; TikTok is source-only; Threads is disabled)
+3. **Select destinations** — only configured, currently available ones can be chosen (YouTube, Instagram and X are live-verified; TikTok has draft/browser routes; Threads is disabled)
 4. **Submit** — the engine encodes once per destination profile and fans the uploads out
 
 Progress and per-destination results land on **Last post**; failures are

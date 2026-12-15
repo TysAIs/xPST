@@ -122,7 +122,7 @@ def _table_rows(body: str) -> list[list[str]]:
 
 def _destination_rows() -> dict[str, list[str]]:
     """Map a matrix destination label (lowercased) to its §3 row cells."""
-    body = _section(_matrix_text(), "3. What xPST ships today")
+    body = _section(_matrix_text(), "3. What the Python engine ships today")
     rows = _table_rows(body)
     assert rows, "the shipped-destinations table is empty"
     return {row[0].lower(): row for row in rows if len(row) >= 3}
@@ -147,7 +147,7 @@ def _table_with_header(body: str, expected: tuple[str, ...]) -> list[list[str]]:
 
 def _stream_rows() -> dict[str, list[str]]:
     """Map a §3 live-ingest label (lowercased) to its row cells."""
-    body = _section(_matrix_text(), "3. What xPST ships today")
+    body = _section(_matrix_text(), "3. What the Python engine ships today")
     rows = _table_with_header(body, ("platform", "ingest class"))
     assert rows, "the live-ingest table is empty"
     return {row[0].lower(): row for row in rows if len(row) >= 6}
@@ -172,7 +172,7 @@ def _stream_row_for(platform: str) -> list[str]:
 
 
 def _prohibition_rows() -> dict[str, list[str]]:
-    body = _section(_matrix_text(), "3. What xPST ships today")
+    body = _section(_matrix_text(), "3. What the Python engine ships today")
     rows = _table_with_header(body, ("refusal key", "prohibition"))
     return {_plain(row[0]).lower(): row for row in rows if len(row) >= 3}
 

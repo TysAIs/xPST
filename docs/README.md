@@ -2,7 +2,7 @@
 
 **Free, local-first, provider-agnostic cross-posting for short-form video**
 
-Automatically distribute short-form video from configured sources to connected destinations. xPST includes integrations for eight platforms — YouTube, Instagram, X/Twitter, TikTok, Threads, Facebook Pages, Messenger (messaging/auto-reply) and (opt-in) Bluesky — but current availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-table) for the live-verified, source-only, and disabled states.
+Automatically distribute short-form video from configured sources to connected destinations. xPST includes eight publish destinations — YouTube, Instagram, X/Twitter, TikTok, Threads, Facebook Pages, Rumble and (opt-in) Bluesky — plus Messenger messaging/auto-reply and local-file sourcing, but current availability is not uniform. See [INSTALL.md](INSTALL.md#capability-truth-table) for the live-verified, source-only, and disabled states.
 
 ---
 
@@ -265,7 +265,7 @@ not a video-posting target. See [setup-messenger.md](setup-messenger.md).
 ### One-time run
 
 ```bash
-# Standard TikTok source → live-verified YouTube/Instagram/X destinations
+# Standard TikTok source → live-verified YouTube/X destinations (the Python engine also publishes Instagram; the Rust engine does not yet wire it)
 xpst run
 
 # Bidirectional mode, limited to providers that are configured and available
@@ -357,8 +357,8 @@ xpst config validate
 xpst config set accounts.youtube.enabled false
 
 # Export/import
-xpst config export > backup.yaml
-xpst config import < backup.yaml
+xpst config export backup.yaml
+xpst config import backup.yaml
 ```
 
 ---
@@ -572,10 +572,14 @@ xpst/
 │   ├── youtube.py      # YouTube (OAuth2, Data API v3)
 │   ├── instagram.py    # Instagram (Graph API / instagrapi)
 │   ├── x.py            # X/Twitter (twikit cookies / API v2)
-│   ├── tiktok.py       # TikTok (source-only; Content Posting API v2 destination blocked pending external review)
+│   ├── tiktok.py       # TikTok (source + draft/browser/zernio destination; public Direct Post pending audit)
 │   ├── threads.py      # Threads (Meta API)
 │   ├── messenger.py    # Messenger (static page token, auto-reply)
-│   └── facebook.py     # Facebook Pages (Graph API)
+│   ├── facebook.py     # Facebook Pages (Graph API)
+│   ├── bluesky.py      # Bluesky (AT Protocol, opt-in)
+│   ├── rumble.py       # Rumble (partner key, or manual handoff)
+│   ├── tiktok_browser.py  # TikTok browser-native publisher (opt-in, unofficial)
+│   └── zernio_tiktok.py   # TikTok via the rented zernio aggregator (implemented, not connected)
 ├── sources/            # Video sources (yt-dlp based)
 │   ├── base.py         # Abstract base + registry
 │   ├── tiktok.py       # TikTok source

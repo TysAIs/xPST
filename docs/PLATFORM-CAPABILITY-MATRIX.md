@@ -1,13 +1,19 @@
 # Platform capability matrix
 
 **Status**: reference — vendor rows checked 2026-11-04 (live-ingest rows 2026-11-16);
-the "shipped" rows are generated from `xpst capabilities` (contract v1, engine
-`a624057`), the live-ingest rows from `xpst.stream.destinations`, and both are
+the "shipped" rows are generated from `xpst capabilities` (contract v2, captured
+from the Python engine at `a624057`; the Rust engine serves the frozen capture),
+the live-ingest rows from `xpst.stream.destinations`, and both are
 asserted by `tests/test_platform_capability_matrix.py`.
 **Purpose**: decide, per platform, what xPST is allowed to promise. Every routing
 verdict, readiness badge, refusal reason and error message derives from this
 document. A platform xPST has not proved against its documented API is *not*
 "supported".
+
+The Rust rebuild carries this document as data, but the live publish seam is a
+separate three-provider allowlist (`crates/xpst-publish/src/live.rs`), so a
+capability row can be `implemented` while no adapter exists — Instagram is the
+current example.
 
 This matrix is deliberately pessimistic. It records what the vendor documented on
 the check date, not what a blog post claimed or what the engine happened to make
@@ -68,11 +74,11 @@ API and only streams through a Class-D console.
 | Messenger (Page DM) | **A** | `POST /me/messages` (Graph) | Page access token + messaging permission; the unit is a **conversation**, not a post | Meta Messenger Platform docs |
 | TikTok (direct post) | **B** | `post/publish/video/init` with `DIRECT_POST` | `video.publish` scope **and a compliance audit**; unaudited clients publish private-only | TikTok Content Posting API guide, updated 2026-08-04 |
 | TikTok (inbox/draft) | **A** | Same API, inbox endpoint | No audit; the creator finishes in the app | Same guide |
-| TikTok (browser) | **C** | Playwright against TikTok Studio | Logged-in browser profile; unofficial | Shipped in this repo (`publish_mode: browser`) |
+| TikTok (browser) | **C** | Playwright against TikTok Studio | Logged-in browser profile; unofficial | Shipped in the Python engine (`publish_mode: browser`); the Rust engine has no TikTok provider |
 | Pinterest | **B** | `POST /pins` | Trial access = pins visible only to the creator; Standard access needs review + demo video | Pinterest access tiers, fetched 2026-11-04 |
 | Snapchat (Public Profile) | **B** | Marketing API Public Profile Content Management | Business Manager, Public Profile, partner access | Snap developer docs, fetched 2026-11-04 |
 | Snapchat (regular account) | **D** | Creative Kit share sheet | No server-side post API for normal accounts | Snap developer docs |
-| Rumble | **D, shipped as handoff** (a **B/C** partner path exists when a key is configured) | Partner upload API, or the engine's manual-handoff path (rendition + caption file written for you) | Partner-gated key with no self-serve developer console; the engine's own verdict is `integration_uncertain` until one live upload succeeds | `docs/INSTALL.md`, `xpst.media.specs`, `xpst capabilities` §3 |
+| Rumble | **D, shipped as handoff in the Python engine** (a **B/C** partner path exists when a key is configured) | Partner upload API, or the engine's manual-handoff path (rendition + caption file written for you); the Rust engine has no Rumble provider crate | Partner-gated key with no self-serve developer console; the engine's own verdict is `integration_uncertain` until one live upload succeeds | `docs/INSTALL.md`, `xpst.media.specs`, `xpst capabilities` §3 |
 | Substack | **D** | No documented public write API | Manual handoff | *Unverified* |
 | Nostr | **A (open)** | Signed events to relays | Keypair per identity | *Candidate, not yet verified* |
 | Google Business Profile | **B** | Posts API | Business account + approval | *Candidate, not yet verified* |
@@ -84,7 +90,7 @@ API and only streams through a Class-D console.
 | TikTok LIVE | **D** | No endpoint. The creator's LIVE Center / Live Studio issues a per-session RTMP URL + key | 18+ and 1,000 followers to go LIVE (TikTok says this may vary by region). Third-party RTMP keys are not documented on the public help center — the surface is behind the creator login | TikTok Support, *What is TikTok LIVE?*; checked 2026-11-16 |
 | Rumble Live | **D** | No endpoint. *Get the Streamer Configuration* in the live setup shows the RTMP URL + key | Account with live access; each new stream gets its own key unless a static key was configured | Rumble FAQ, *How to Setup a Livestream*, updated 2025-12-05; checked 2026-11-16 |
 
-## 3. What xPST ships today
+## 3. What the Python engine ships today
 
 The **destination table** is generated from the same document the CLI
 (`xpst capabilities`), the MCP tool (`xpst_capabilities`) and
@@ -106,12 +112,12 @@ two differ, this section wins because it is generated and pinned.
 |---|---|---|---|---|
 | YouTube | video | local upload | OAuth client + token; `enabled` | Two explicit modes, never guessed: short-form (Shorts, ≤ 60 s, square/vertical, `#shorts`) and long-form (resumable `videos.insert`, watch URL, ≤ 12 h / 256 GB) |
 | X | video, image, carousel, text | local upload | `auth_mode: cookies` (twikit session) or API v2 | Carousel = one media item per tweet, in order; text capped at 280 chars |
-| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The image path needs a public image URL and refuses a local file explicitly |
-| Threads | text, video | **public URL** | Graph token; `enabled` | Video must already be hosted at a public URL; a local file is refused before any network call |
-| Facebook Page | video | local upload | Page token; `enabled` | Page only |
-| TikTok | video | local upload | Content Posting API app **or** browser profile (`publish_mode: browser`) | No carousel path; unaudited apps publish privately |
-| Messenger | text (messaging role, not a public post) | local upload | Page token; `enabled=false` by default | Sends DMs, does not publish |
-| Rumble | video | local upload | Partner upload API key when configured; **manual handoff otherwise** (`integration_uncertain`) | Long-form only. The handoff writes the rendition plus a caption file to a chosen directory and reports `handoff`, never a fake upload. Declared, but not advertised as ready until one live upload succeeds |
+| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The image path needs a public image URL and refuses a local file explicitly. Python engine only: the Rust engine's provider crate exists but has no `DestinationPublisher` adapter, so a live run refuses the whole batch with `DESTINATION_NOT_IMPLEMENTED`. |
+| Threads | text, video | **public URL** | Graph token; `enabled` | Video must already be hosted at a public URL; a local file is refused before any network call. Python engine only; the Rust engine's Threads provider is a five-line stub and the plan refuses it. |
+| Facebook Page | video | local upload | Page token; `enabled` | Page only. Python engine only; the Rust engine has no Facebook provider crate and the plan refuses it. |
+| TikTok | video | local upload | Content Posting API app **or** browser profile (`publish_mode: browser`) | No carousel path; unaudited apps publish privately. Python engine only; the Rust engine's TikTok provider is a five-line stub and the plan refuses it. |
+| Messenger | text (messaging role, not a public post) | local upload | Page token; `enabled=false` by default | Sends DMs, does not publish. Python engine only; the Rust engine has no Messenger provider crate. |
+| Rumble | video | local upload | Partner upload API key when configured; **manual handoff otherwise** (`integration_uncertain`) | Python engine only; the Rust engine has no Rumble provider crate and the plan refuses it.  Long-form only. The handoff writes the rendition plus a caption file to a chosen directory and reports `handoff`, never a fake upload. Declared, but not advertised as ready until one live upload succeeds |
 | Bluesky | text, image, carousel | local upload | Handle + **app password** stored encrypted (AT Protocol `createSession`); `enabled` off until connected | Open posting API: no review, no fee, no developer console. Text is capped at 300 characters and links are faceted so they are clickable; a carousel is a native 2–4 image embed in one post (never stitched into a video). **No video**: that path is a separate service with an asynchronous job, and xPST does not claim it until a live upload proves it |
 
 Not in the catalog at all: Mastodon, Telegram, Discord, Reddit, LinkedIn,

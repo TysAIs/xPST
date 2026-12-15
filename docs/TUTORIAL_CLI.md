@@ -125,8 +125,9 @@ The wizard will:
 5. Run a health check to verify configured connectivity
 
 The available integrations are not equally ready: YouTube, Instagram, and X
-are live-verified; TikTok is source-only; Threads and Messenger are currently
-disabled/unauthenticated. See [INSTALL.md](INSTALL.md#capability-truth-table).
+are live-verified; TikTok has source plus draft/browser/zernio destination
+routes, with public Direct Post pending audit; Threads and Messenger are
+currently disabled/unauthenticated. See [INSTALL.md](INSTALL.md#capability-truth-table).
 
 **Example session:**
 
@@ -137,7 +138,7 @@ Which platforms would you like to connect?
   [x] YouTube   (OAuth 2.0 — official Data API v3)
   [x] Instagram (official Meta Graph API; instagrapi session fallback)
   [x] X/Twitter  (cookie-based)
-  [x] TikTok    (source-only; destination pending external review)
+  [x] TikTok    (source + draft/browser destination; Direct Post pending audit)
   [x] Threads   (opt-in; currently disabled/unauthenticated)
 
 ...

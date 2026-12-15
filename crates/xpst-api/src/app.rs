@@ -196,7 +196,12 @@ impl AppState {
 
     #[must_use]
     pub fn with_ui_dist(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.ui_dist = Some(dir.into());
+        // Only a directory that actually holds an `index.html` is a UI build.
+        // `ui_dist_dir()` already checks this, but a caller that passes the
+        // path unconditionally would otherwise turn "no build" into a 404 on
+        // `/` instead of the built-in placeholder page.
+        let dir = dir.into();
+        self.ui_dist = dir.join("index.html").is_file().then_some(dir);
         self
     }
 

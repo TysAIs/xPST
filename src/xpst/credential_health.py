@@ -7,7 +7,7 @@ window. For a credential xPST renews by itself (a refresh token exists) that is
 correct — the background refresh handles it and a day's notice is plenty. For a
 credential ONLY THE HUMAN can renew — an Instagram session, a Meta long-lived
 token with no refresh path, a TikTok refresh token — 24 hours is too late: the
-first symptom the user notices is a post that failed. Alex's exact complaint.
+first symptom the user notices is a post that failed. The exact complaint.
 
 So the watchdog applies a *reauth horizon* (7 days by default) to credentials a
 human must act on, and leaves the 24-hour window alone for the ones xPST can

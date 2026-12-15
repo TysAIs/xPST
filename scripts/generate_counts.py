@@ -252,7 +252,7 @@ CLAIM_RULES: tuple[tuple[str, str, str, bool], ...] = (
         False,
     ),
     (r"(?<![\w.])(\d+) HTTP routes", "http_routes", "HTTP route claims", False),
-    (r"badge/platforms-(\d+)", "providers", "platforms badge", True),
+    (r"badge/(?:platforms|providers)-(\d+)", "providers", "providers badge", True),
 )
 
 # Numbers that must not be hand-asserted at all (they change per runner/commit).

@@ -61,8 +61,8 @@ MCP dependency graph depends on any provider crate, and neither depends on
    without which `run`, `watch`, `backfill` and `schedule run` cannot exist.
 
 **Coverage today: 2 of 25 network surfaces are implemented (`post` and
-`xpst_post`, both live on Bluesky); 6 are partial with a named gap; 17 are
-absent.** The fraction is stated in §1.4.
+`xpst_post`, live on Bluesky, YouTube and X — `PUBLISHABLE` has three entries);
+6 are partial with a named gap; 17 are absent.** The fraction is stated in §1.4.
 
 ---
 
@@ -140,7 +140,7 @@ Registry source: `crates/xpst-mcp/src/registry.rs:137` (`ENTRIES`), counted by
 | **Total** | **2** | **6** | **17** | **25** |
 
 **2 of 25 network surfaces are implemented (`post` and `xpst_post`, live on
-Bluesky). 6 of 25 (24 %) have a ported component set with a named gap. 17 of 25
+Bluesky, YouTube and X). 6 of 25 (24 %) have a ported component set with a named gap. 17 of 25
 (68 %) are absent.**
 
 The 6 partials are not evenly distributed: `post`'s completion is the
@@ -429,8 +429,8 @@ a bug that gets more expensive the longer it sits.
 `xpst-cli` depends on `xpst-mcp` (`crates/xpst-cli/Cargo.toml:41`), so anything
 both surfaces need must live **below** `xpst-mcp`. Neither depends on
 `xpst-pipeline` today; only `xpst-api` does (`crates/xpst-api/Cargo.toml:21`).
-And no crate depends on any provider crate at all — the four provider crates are
-islands.
+`xpst-publish` depends on the Bluesky, X and YouTube provider crates;
+`xpst-provider-instagram` is still an island with no adapter.
 
 So the publish composition cannot live in `xpst-cli` or `xpst-mcp`. Two options:
 
@@ -480,7 +480,7 @@ Tranche 1 is the credential-store unification. Explicitly **not** in it:
 3. **No CLI command flipped.** `auth` stays a `stub` ledger row; its local
    branches keep working exactly as they do.
 4. **No MCP tool flipped.** The registry's 35/11 split is unchanged.
-5. **No new provider crate.** TikTok, Threads and Meta stay five-line stubs.
+5. **No new provider crate.** TikTok and Threads stay five-line stubs; the Meta crate was removed in M0.4.
 6. **No keychain work.** `XPST_USE_KEYRING` stays a documented divergence.
 7. **No Python deletion.** P6 is untouched.
 8. **No `xpst-authflow` removal.** Its PKCE, loopback listener, flow matrix and
