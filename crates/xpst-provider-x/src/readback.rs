@@ -10,7 +10,16 @@
 pub enum Readback {
     Found,
     Absent,
-    Unknown { detail: String },
+    Unknown {
+        detail: String,
+        /// The longest rate-limit window X declared on the response
+        /// that produced this `Unknown`, in milliseconds (`C-09`):
+        /// `max(Retry-After, reset_at - now)` over
+        /// `x-user-limit-24hour-reset`, `x-app-limit-24hour-reset`,
+        /// `x-rate-limit-reset` and `Retry-After`. `Some` only when a
+        /// 429 (or code `88`) response carried a usable header.
+        retry_after_ms: Option<i64>,
+    },
 }
 
 /// The X error code of a body, when it carries one (errors[0].code or code).
@@ -58,11 +67,13 @@ pub fn classify_readback(status: u16, body: &[u8], tweet_id: &str) -> Readback {
     if status != 200 {
         return Readback::Unknown {
             detail: format!("GET /2/tweets/{{id}} answered status {status}"),
+            retry_after_ms: None,
         };
     }
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
         return Readback::Unknown {
             detail: "tweet readback body was not valid JSON".to_owned(),
+            retry_after_ms: None,
         };
     };
     match value
@@ -73,9 +84,38 @@ pub fn classify_readback(status: u16, body: &[u8], tweet_id: &str) -> Readback {
         Some(id) if id == tweet_id => Readback::Found,
         Some(id) => Readback::Unknown {
             detail: format!("tweet readback named a different id ({id})"),
+            retry_after_ms: None,
         },
         None => Readback::Unknown {
             detail: "tweet readback body had no data.id".to_owned(),
+            retry_after_ms: None,
         },
+    }
+}
+
+/// Classify a whole response, headers included (`C-09`): identical to
+/// [`classify_readback`], except a rate-limited answer (HTTP 429, or a
+/// body carrying X code `88`) also carries the longest declared window
+/// as `retry_after_ms`, parsed from the reset / `Retry-After` headers
+/// before they are dropped.
+#[must_use]
+pub fn classify_readback_response(
+    response: &crate::transport::Response,
+    tweet_id: &str,
+) -> Readback {
+    let classified = classify_readback(response.status, &response.body, tweet_id);
+    let rate_limited = response.status == 429 || body_error_code(&response.body) == Some(88);
+    if !rate_limited {
+        return classified;
+    }
+    match classified {
+        Readback::Unknown { detail, .. } => Readback::Unknown {
+            retry_after_ms: crate::error::rate_limit_retry_after_ms(
+                response,
+                std::time::SystemTime::now(),
+            ),
+            detail,
+        },
+        other => other,
     }
 }

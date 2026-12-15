@@ -360,7 +360,7 @@ where
                 url: Some(format!("https://x.com/i/status/{post_id}")),
             },
             Ok(Ok(xpst_provider_x::Readback::Absent)) => ReconcileOutcome::Absent,
-            Ok(Ok(xpst_provider_x::Readback::Unknown { detail })) => {
+            Ok(Ok(xpst_provider_x::Readback::Unknown { detail, .. })) => {
                 ReconcileOutcome::unknown(detail)
             }
             Ok(Err(detail)) => ReconcileOutcome::unknown(detail),
@@ -387,9 +387,13 @@ where
         .await;
         match result {
             Ok(Ok(outcome)) => outcome,
-            Ok(Err(detail)) => xpst_provider_x::DeleteOutcome::Pending { detail },
+            Ok(Err(detail)) => xpst_provider_x::DeleteOutcome::Pending {
+                detail,
+                retry_after_ms: None,
+            },
             Err(error) => xpst_provider_x::DeleteOutcome::Pending {
                 detail: format!("the blocking delete task ended without an answer ({error})"),
+                retry_after_ms: None,
             },
         }
     }

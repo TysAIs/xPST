@@ -13,8 +13,19 @@ use crate::readback::body_says_not_found;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeleteOutcome {
-    Deleted { already_absent: bool },
-    Pending { detail: String },
+    Deleted {
+        already_absent: bool,
+    },
+    Pending {
+        detail: String,
+        /// The longest rate-limit window X declared on the response
+        /// that produced this `Pending`, in milliseconds (`C-09`):
+        /// `max(Retry-After, reset_at - now)` over
+        /// `x-user-limit-24hour-reset`, `x-app-limit-24hour-reset`,
+        /// `x-rate-limit-reset` and `Retry-After`. `Some` only when a
+        /// 429 (or code `88`) response carried a usable header.
+        retry_after_ms: Option<i64>,
+    },
 }
 
 #[must_use]
@@ -39,9 +50,36 @@ pub fn classify_delete(status: u16, body: &[u8]) -> DeleteOutcome {
         }
         return DeleteOutcome::Pending {
             detail: "DELETE /2/tweets/{id} answered 200 without data.deleted == true".to_owned(),
+            retry_after_ms: None,
         };
     }
     DeleteOutcome::Pending {
         detail: format!("DELETE /2/tweets/{{id}} answered status {status}"),
+        retry_after_ms: None,
+    }
+}
+
+/// Classify a whole response, headers included (`C-09`): identical to
+/// [`classify_delete`], except a rate-limited answer (HTTP 429, or a
+/// body carrying X code `88`) also carries the longest declared window
+/// as `retry_after_ms`, parsed from the reset / `Retry-After` headers
+/// before they are dropped.
+#[must_use]
+pub fn classify_delete_response(response: &crate::transport::Response) -> DeleteOutcome {
+    let classified = classify_delete(response.status, &response.body);
+    let rate_limited =
+        response.status == 429 || crate::readback::body_error_code(&response.body) == Some(88);
+    if !rate_limited {
+        return classified;
+    }
+    match classified {
+        DeleteOutcome::Pending { detail, .. } => DeleteOutcome::Pending {
+            retry_after_ms: crate::error::rate_limit_retry_after_ms(
+                response,
+                std::time::SystemTime::now(),
+            ),
+            detail,
+        },
+        other => other,
     }
 }

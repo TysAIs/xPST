@@ -436,20 +436,21 @@ impl<T: Transport> XPublisher<T> {
         if !crate::readback::is_valid_tweet_id(tweet_id) {
             return Readback::Unknown {
                 detail: format!("invalid tweet id: {tweet_id:?}"),
+                retry_after_ms: None,
             };
         }
         if let Err(error) = self.check_credentials() {
             return Readback::Unknown {
                 detail: error.to_string(),
+                retry_after_ms: None,
             };
         }
         let request = Request::new(Method::Get, self.endpoints.tweet_by_id(tweet_id));
         match self.send(request, &[]) {
-            Ok(response) => {
-                crate::readback::classify_readback(response.status, &response.body, tweet_id)
-            }
+            Ok(response) => crate::readback::classify_readback_response(&response, tweet_id),
             Err(error) => Readback::Unknown {
                 detail: format!("transport failed: {error}"),
+                retry_after_ms: None,
             },
         }
     }
@@ -464,18 +465,21 @@ impl<T: Transport> XPublisher<T> {
         if !crate::readback::is_valid_tweet_id(tweet_id) {
             return DeleteOutcome::Pending {
                 detail: format!("invalid tweet id: {tweet_id:?}"),
+                retry_after_ms: None,
             };
         }
         if let Err(error) = self.check_credentials() {
             return DeleteOutcome::Pending {
                 detail: error.to_string(),
+                retry_after_ms: None,
             };
         }
         let request = Request::new(Method::Delete, self.endpoints.tweet_by_id(tweet_id));
         match self.send(request, &[]) {
-            Ok(response) => crate::delete::classify_delete(response.status, &response.body),
+            Ok(response) => crate::delete::classify_delete_response(&response),
             Err(error) => DeleteOutcome::Pending {
                 detail: format!("transport failed: {error}"),
+                retry_after_ms: None,
             },
         }
     }
