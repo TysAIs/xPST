@@ -93,10 +93,13 @@ fn disconnect_removes_only_the_platforms_own_artifacts() {
         "{config}"
     );
     assert!(config.contains("channel_id: chan-parity"), "{config}");
-    // `save()` does not serialize `comment_reply_enabled`, so the write drops it.
+    // `save()` does not serialize `comment_reply_enabled`, but the writer
+    // re-attaches every key the file has and the model does not — the shipped
+    // engine deleted it, which is what made a disconnect destroy other
+    // platforms' credentials. See `crates/xpst-surface/tests/config_save_preserves.rs`.
     assert!(
-        !config.contains("comment_reply_enabled"),
-        "the shipped save() drops this field: {config}"
+        config.contains("comment_reply_enabled: true"),
+        "a save must not drop a key it does not own: {config}"
     );
 }
 
