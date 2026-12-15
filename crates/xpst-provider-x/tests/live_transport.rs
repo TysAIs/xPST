@@ -144,8 +144,7 @@ fn the_media_protocol_survives_the_mapping_including_the_204_append() {
     // 4. the post.
     assert_eq!(sent[3].url, "https://api.test/2/tweets");
     assert_eq!(sent[3].header("content-type"), Some("application/json"));
-    let post: serde_json::Value =
-        serde_json::from_slice(&sent[3].body).expect("post body is JSON");
+    let post: serde_json::Value = serde_json::from_slice(&sent[3].body).expect("post body is JSON");
     assert_eq!(post["media"]["media_ids"][0], "123");
 }
 

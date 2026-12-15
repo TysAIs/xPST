@@ -397,7 +397,7 @@ mod tests {
         assert!(TransportErrorKind::PreSend.is_pre_send());
         assert!(!TransportErrorKind::Timeout.is_pre_send());
         assert!(!TransportErrorKind::PostSendIo.is_pre_send());
-        assert!(TransportError::post_send("reset").is_pre_send() == false);
+        assert!(!TransportError::post_send("reset").is_pre_send());
     }
 
     #[test]

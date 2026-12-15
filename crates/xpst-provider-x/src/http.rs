@@ -286,8 +286,20 @@ fn is_token(value: &str) -> bool {
             character.is_ascii_alphanumeric()
                 || matches!(
                     character,
-                    '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`'
-                        | '|' | '~'
+                    '!' | '#'
+                        | '$'
+                        | '%'
+                        | '&'
+                        | '\''
+                        | '*'
+                        | '+'
+                        | '-'
+                        | '.'
+                        | '^'
+                        | '_'
+                        | '`'
+                        | '|'
+                        | '~'
                 )
         })
 }
@@ -393,18 +405,15 @@ mod tests {
     fn a_multipart_append_states_a_boundary_its_body_actually_uses() {
         let adapter = RecordingAdapter::scripted(vec![Ok(reply(204, Vec::new()))]);
         let mut transport = transport(adapter);
-        let request = Request::new(
-            Method::Post,
-            "https://api.x.com/2/media/upload/123/append",
-        )
-        .header("Content-Type", "multipart/form-data")
-        .body(Body::Multipart(Multipart {
-            fields: vec![("segment_index".to_owned(), "0".to_owned())],
-            file_field: "media".to_owned(),
-            file_name: "clip \"one\".mp4".to_owned(),
-            content_type: "video/mp4".to_owned(),
-            bytes: vec![0x00, 0x01, 0x02],
-        }));
+        let request = Request::new(Method::Post, "https://api.x.com/2/media/upload/123/append")
+            .header("Content-Type", "multipart/form-data")
+            .body(Body::Multipart(Multipart {
+                fields: vec![("segment_index".to_owned(), "0".to_owned())],
+                file_field: "media".to_owned(),
+                file_name: "clip \"one\".mp4".to_owned(),
+                content_type: "video/mp4".to_owned(),
+                bytes: vec![0x00, 0x01, 0x02],
+            }));
 
         let response = transport.send(&request).expect("the script answered");
         // 204 with no body is success for append and must not be reinterpreted.
@@ -600,10 +609,7 @@ mod tests {
         assert!(!timeout.is_pre_send());
         assert!(matches!(blocked, TransportError::Blocked(_)), "{blocked:?}");
         assert!(blocked.is_pre_send(), "a bot wall published nothing");
-        assert!(
-            matches!(reset, TransportError::PostSendIo(_)),
-            "{reset:?}"
-        );
+        assert!(matches!(reset, TransportError::PostSendIo(_)), "{reset:?}");
         assert!(!reset.is_pre_send(), "a reset may have been processed");
     }
 

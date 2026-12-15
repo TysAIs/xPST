@@ -247,7 +247,9 @@ impl TransportError {
     #[must_use]
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Self::PreSend(detail) | Self::PostSendIo(detail) | Self::Blocked(detail) => Some(detail),
+            Self::PreSend(detail) | Self::PostSendIo(detail) | Self::Blocked(detail) => {
+                Some(detail)
+            }
             Self::Timeout => None,
         }
     }
@@ -261,7 +263,10 @@ impl fmt::Display for TransportError {
             }
             Self::Timeout => f.write_str("transport timed out before any response"),
             Self::PostSendIo(detail) => {
-                write!(f, "transport failure after the request was written: {detail}")
+                write!(
+                    f,
+                    "transport failure after the request was written: {detail}"
+                )
             }
             Self::Blocked(detail) => write!(f, "transport blocked: {detail}"),
         }

@@ -159,7 +159,10 @@ mod tests {
         let spans = url_spans("see https://example.com.");
         assert_eq!(spans.len(), 1);
         let (start, end) = spans[0];
-        assert_eq!(&"see https://example.com."[start..end], "https://example.com");
+        assert_eq!(
+            &"see https://example.com."[start..end],
+            "https://example.com"
+        );
     }
 
     #[test]

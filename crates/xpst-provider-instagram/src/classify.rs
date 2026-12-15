@@ -293,8 +293,9 @@ impl ResponseOutcome {
                     Some(AUTH_SUBCODE_INVALID) => "The Instagram access token is not valid. \
                         Re-authenticate and retry."
                         .to_string(),
-                    _ => "Instagram refused the access token. Re-authenticate and retry."
-                        .to_string(),
+                    _ => {
+                        "Instagram refused the access token. Re-authenticate and retry.".to_string()
+                    }
                 }
             }
             Self::NotFound { .. } => "Instagram does not know that container or media id for \
@@ -662,7 +663,11 @@ fn parse_retry_after_text(text: &str) -> Option<u64> {
 #[must_use]
 pub fn usage_header_wait_seconds(response: &HttpResponse) -> Option<u64> {
     let mut longest: Option<u64> = None;
-    for name in ["x-business-use-case-usage", "x-app-usage", "x-ad-account-usage"] {
+    for name in [
+        "x-business-use-case-usage",
+        "x-app-usage",
+        "x-ad-account-usage",
+    ] {
         let Some(raw) = response.header(name) else {
             continue;
         };
@@ -759,7 +764,9 @@ mod tests {
     /// says so and the status is 400.
     #[test]
     fn business_use_case_codes_are_throttles() {
-        for code in [80000, 80001, 80002, 80003, 80004, 80005, 80006, 80007, 80008, 80014] {
+        for code in [
+            80000, 80001, 80002, 80003, 80004, 80005, 80006, 80007, 80008, 80014,
+        ] {
             let body = format!(
                 r#"{{"error":{{"message":"(#{} ) Application request limit reached","code":{code}}}}}"#,
                 code
@@ -953,13 +960,15 @@ mod tests {
             );
             let outcome = classify(&response(403, Vec::new(), &body));
             let ResponseOutcome::AuthRejected {
-                missing_permission,
-                ..
+                missing_permission, ..
             } = &outcome
             else {
                 panic!("code {code} must be an auth refusal, got {outcome:?}");
             };
-            assert_eq!(missing_permission.as_deref(), Some("instagram_content_publish"));
+            assert_eq!(
+                missing_permission.as_deref(),
+                Some("instagram_content_publish")
+            );
             assert!(
                 outcome.user_message().contains("instagram_content_publish"),
                 "{}",

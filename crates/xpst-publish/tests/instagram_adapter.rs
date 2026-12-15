@@ -13,7 +13,7 @@
 //!   (`C-12` sibling isolation).
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use xpst_pipeline::intent::{DeliveryKey, DestinationIntent, MediaRef};
 use xpst_pipeline::outcome::FailureClass;
@@ -27,16 +27,21 @@ use xpst_publish::instagram::{InstagramPublisherAdapter, NOT_CONFIGURED};
 // ── the seam's two fakes ───────────────────────────────────────────────────
 
 /// Replays scripted answers and records every request.
+///
+/// The recording is shared with every clone, so the test keeps a handle after
+/// the adapter has taken ownership — which is what lets a refusal test assert
+/// **zero** HTTP calls rather than merely "no publish".
+#[derive(Clone, Default)]
 struct ScriptedTransport {
-    steps: Mutex<VecDeque<Result<HttpResponse, TransportError>>>,
-    requests: Mutex<Vec<HttpRequest>>,
+    steps: Arc<Mutex<VecDeque<Result<HttpResponse, TransportError>>>>,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
 }
 
 impl ScriptedTransport {
     fn new(steps: Vec<Result<HttpResponse, TransportError>>) -> Self {
         Self {
-            steps: Mutex::new(steps.into()),
-            requests: Mutex::new(Vec::new()),
+            steps: Arc::new(Mutex::new(steps.into())),
+            requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -120,12 +125,15 @@ fn credentials() -> Credentials {
     Credentials::new("test-token", "17841400000000000")
 }
 
-fn adapter(transport: ScriptedTransport) -> InstagramPublisherAdapter<ScriptedTransport, FakeClock> {
-    InstagramPublisherAdapter::new(transport, FakeClock::default(), credentials())
-        .with_endpoints(Endpoints {
+fn adapter(
+    transport: ScriptedTransport,
+) -> InstagramPublisherAdapter<ScriptedTransport, FakeClock> {
+    InstagramPublisherAdapter::new(transport, FakeClock::default(), credentials()).with_endpoints(
+        Endpoints {
             graph: "https://graph.test/v26.0".to_string(),
             rupload: "https://rupload.test/v26.0".to_string(),
-        })
+        },
+    )
 }
 
 fn intent(
@@ -148,7 +156,8 @@ fn intent(
 }
 
 fn video_file(tag: &str, bytes: &[u8]) -> String {
-    let path = std::env::temp_dir().join(format!("xpst-ig-adapter-{}-{tag}.mp4", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("xpst-ig-adapter-{}-{tag}.mp4", std::process::id()));
     std::fs::write(&path, bytes).expect("write temp video");
     path.display().to_string()
 }
@@ -159,6 +168,7 @@ fn video_file(tag: &str, bytes: &[u8]) -> String {
 #[tokio::test]
 async fn a_text_post_is_refused_with_zero_http_calls() {
     let transport = ScriptedTransport::new(vec![]);
+    let recorder = transport.clone();
     let publisher = adapter(transport);
     let outcome = publisher
         .publish(&intent(
@@ -175,6 +185,7 @@ async fn a_text_post_is_refused_with_zero_http_calls() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(recorder.count(), 0, "a refusal must make no HTTP call");
 }
 
 /// `C-12`: a **local** feed image is refused with `PublicUrlRequired` and zero
@@ -185,6 +196,7 @@ async fn a_local_feed_image_is_refused_with_public_url_required_and_zero_calls()
     std::fs::write(&path, b"not really a jpeg").expect("write temp image");
 
     let transport = ScriptedTransport::new(vec![]);
+    let recorder = transport.clone();
     let publisher = adapter(transport);
     let outcome = publisher
         .publish(&intent(
@@ -202,6 +214,7 @@ async fn a_local_feed_image_is_refused_with_public_url_required_and_zero_calls()
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(recorder.count(), 0, "a refusal must make no HTTP call");
     std::fs::remove_file(path).ok();
 }
 
@@ -212,6 +225,7 @@ async fn a_carousel_with_a_local_image_child_is_refused_before_child_zero() {
     std::fs::write(&path, b"not really a jpeg").expect("write temp image");
 
     let transport = ScriptedTransport::new(vec![]);
+    let recorder = transport.clone();
     let publisher = adapter(transport);
     let outcome = publisher
         .publish(&intent(
@@ -230,6 +244,11 @@ async fn a_carousel_with_a_local_image_child_is_refused_before_child_zero() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(
+        recorder.count(),
+        0,
+        "no child container may be created for a post that cannot complete"
+    );
     std::fs::remove_file(path).ok();
 }
 
@@ -238,11 +257,9 @@ async fn a_carousel_with_a_local_image_child_is_refused_before_child_zero() {
 #[tokio::test]
 async fn an_unconfigured_account_refuses_its_own_destination() {
     let transport = ScriptedTransport::new(vec![]);
-    let publisher = InstagramPublisherAdapter::unavailable(
-        transport,
-        FakeClock::default(),
-        NOT_CONFIGURED,
-    );
+    let recorder = transport.clone();
+    let publisher =
+        InstagramPublisherAdapter::unavailable(transport, FakeClock::default(), NOT_CONFIGURED);
     assert_eq!(publisher.unavailable_reason(), Some(NOT_CONFIGURED));
 
     let outcome = publisher
@@ -260,6 +277,7 @@ async fn an_unconfigured_account_refuses_its_own_destination() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    assert_eq!(recorder.count(), 0, "an unconfigured account dials nothing");
 }
 
 // ── the happy paths ────────────────────────────────────────────────────────
@@ -304,6 +322,7 @@ async fn a_local_reel_streams_through_rupload_and_publishes() {
         status("FINISHED"),
         published("media-2"),
     ]);
+    let recorder = transport.clone();
     let publisher = adapter(transport);
     let outcome = publisher
         .publish(&intent(
@@ -317,6 +336,25 @@ async fn a_local_reel_streams_through_rupload_and_publishes() {
         ProviderOutcome::Published { post_id, .. } => assert_eq!(post_id, "media-2"),
         other => panic!("expected a publish, got {other:?}"),
     }
+
+    // The bytes went to `rupload`, streamed from the file, and the container was
+    // created before the upload — never the other way round.
+    let sent = recorder.requests();
+    let urls: Vec<&str> = sent.iter().map(|request| request.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://graph.test/v26.0/17841400000000000/media",
+            "https://rupload.test/v26.0/container-2",
+            "https://graph.test/v26.0/container-2",
+            "https://graph.test/v26.0/17841400000000000/media_publish",
+        ],
+        "create, upload, poll, publish"
+    );
+    let upload = &sent[1];
+    assert_eq!(upload.header("Authorization"), Some("OAuth test-token"));
+    assert_eq!(upload.header("offset"), Some("0"));
+    assert_eq!(upload.body, bytes, "the file is streamed byte for byte");
     std::fs::remove_file(path).ok();
 }
 
@@ -344,9 +382,7 @@ async fn a_lost_media_publish_answer_is_unknown_with_the_container_id() {
         .await;
 
     match outcome {
-        ProviderOutcome::Unknown {
-            code, metadata, ..
-        } => {
+        ProviderOutcome::Unknown { code, metadata, .. } => {
             assert_eq!(code.as_deref(), Some("INSTAGRAM_PUBLISH_UNCONFIRMED"));
             assert_eq!(metadata["container_id"], "container-3");
         }
@@ -376,9 +412,7 @@ async fn a_status_timeout_is_unknown_and_names_the_container() {
         .await;
 
     match outcome {
-        ProviderOutcome::Unknown {
-            code, metadata, ..
-        } => {
+        ProviderOutcome::Unknown { code, metadata, .. } => {
             assert_eq!(code.as_deref(), Some("INSTAGRAM_STATUS_TIMEOUT"));
             assert_eq!(metadata["container_id"], "container-4");
         }
@@ -480,4 +514,3 @@ async fn the_adapter_runs_on_a_multi_threaded_runtime() {
         .await;
     assert!(matches!(outcome, ProviderOutcome::Published { .. }));
 }
-

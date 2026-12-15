@@ -194,7 +194,7 @@ pub(crate) fn report(
                 measured: text_length,
                 limit,
             })
-        } else if request.media.len() > 0
+        } else if !request.media.is_empty()
             && request
                 .asset_key
                 .as_deref()

@@ -623,11 +623,10 @@ impl<T: Transport> XPublisher<T> {
         if !media_ids.is_empty() {
             payload.insert("media".to_string(), json!({ "media_ids": media_ids }));
         }
-        let bytes = serde_json::to_vec(&Value::Object(payload)).map_err(|error| {
-            XError::Transport {
+        let bytes =
+            serde_json::to_vec(&Value::Object(payload)).map_err(|error| XError::Transport {
                 detail: format!("could not serialise the post body: {error}"),
-            }
-        })?;
+            })?;
 
         let request = Request::new(Method::Post, self.endpoints.tweets())
             .header("Content-Type", "application/json")
@@ -651,7 +650,7 @@ impl<T: Transport> XPublisher<T> {
         };
 
         // A 5xx from the gateway may have committed the tweet.
-        if matches!(response.status, 502 | 503 | 504) {
+        if matches!(response.status, 502..=504) {
             return Err(XError::Unconfirmed {
                 detail: format!(
                     "POST /2/tweets answered HTTP {}; the tweet may have been created",
@@ -1021,7 +1020,10 @@ mod tests {
     #[test]
     fn the_endpoints_are_all_on_the_v2_root() {
         let endpoints = Endpoints::default();
-        assert_eq!(endpoints.media_initialize(), "https://api.x.com/2/media/upload/initialize");
+        assert_eq!(
+            endpoints.media_initialize(),
+            "https://api.x.com/2/media/upload/initialize"
+        );
         assert_eq!(
             endpoints.media_append("17"),
             "https://api.x.com/2/media/upload/17/append"

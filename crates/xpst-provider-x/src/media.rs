@@ -182,11 +182,13 @@ impl Media {
     pub fn total_bytes(&self) -> Result<u64, XError> {
         match &self.source {
             MediaSource::Bytes(bytes) => Ok(bytes.len() as u64),
-            MediaSource::File(path) => std::fs::metadata(path)
-                .map(|meta| meta.len())
-                .map_err(|error| XError::MediaIo {
-                    detail: format!("{}: {error}", path.display()),
-                }),
+            MediaSource::File(path) => {
+                std::fs::metadata(path)
+                    .map(|meta| meta.len())
+                    .map_err(|error| XError::MediaIo {
+                        detail: format!("{}: {error}", path.display()),
+                    })
+            }
         }
     }
 
@@ -204,11 +206,12 @@ impl Media {
     /// Kept for callers that hold bytes or want a one-shot read; the upload path
     /// uses [`MediaReader`], which holds the descriptor open across segments.
     pub fn read_segment(&self, index: u64) -> Result<Vec<u8>, XError> {
-        let offset = index
-            .checked_mul(MEDIA_CHUNK_BYTES as u64)
-            .ok_or_else(|| XError::MediaIo {
-                detail: format!("segment index {index} overflows the offset"),
-            })?;
+        let offset =
+            index
+                .checked_mul(MEDIA_CHUNK_BYTES as u64)
+                .ok_or_else(|| XError::MediaIo {
+                    detail: format!("segment index {index} overflows the offset"),
+                })?;
         match &self.source {
             MediaSource::Bytes(bytes) => {
                 let start = usize::try_from(offset).unwrap_or(usize::MAX);
@@ -299,12 +302,12 @@ impl MediaReader {
                 })?;
                 // Size the OPEN descriptor: a path-based `metadata()` is a
                 // second lookup that can see a different file.
-                let total_bytes = file
-                    .metadata()
-                    .map(|meta| meta.len())
-                    .map_err(|error| XError::MediaIo {
-                        detail: format!("{}: {error}", path.display()),
-                    })?;
+                let total_bytes =
+                    file.metadata()
+                        .map(|meta| meta.len())
+                        .map_err(|error| XError::MediaIo {
+                            detail: format!("{}: {error}", path.display()),
+                        })?;
                 Ok(Self {
                     source: ReaderSource::File(file),
                     total_bytes,
@@ -334,11 +337,12 @@ impl MediaReader {
     /// accepted by the endpoint and silently advances nothing, which turns a
     /// truncated file into an infinite loop (`L-04`).
     pub fn read_segment(&mut self, index: u64) -> Result<Vec<u8>, XError> {
-        let offset = index
-            .checked_mul(MEDIA_CHUNK_BYTES as u64)
-            .ok_or_else(|| XError::MediaIo {
-                detail: format!("segment index {index} overflows the offset"),
-            })?;
+        let offset =
+            index
+                .checked_mul(MEDIA_CHUNK_BYTES as u64)
+                .ok_or_else(|| XError::MediaIo {
+                    detail: format!("segment index {index} overflows the offset"),
+                })?;
         if offset >= self.total_bytes {
             return Err(XError::MediaIo {
                 detail: format!(
@@ -501,7 +505,7 @@ mod tests {
 
     #[test]
     fn a_reader_sizes_the_open_descriptor_and_reads_in_order() {
-        let path = temp_file("ordered", &vec![0xABu8; 12]);
+        let path = temp_file("ordered", &[0xABu8; 12]);
         let media = Media::from_path(&path);
         let mut reader = MediaReader::open(&media).expect("open");
         assert_eq!(reader.total_bytes(), 12);
@@ -515,7 +519,7 @@ mod tests {
     /// error, never a short or empty segment.
     #[test]
     fn a_truncated_file_is_a_clean_error_not_a_short_segment() {
-        let path = temp_file("truncated", &vec![0xCDu8; 12]);
+        let path = temp_file("truncated", &[0xCDu8; 12]);
         let media = Media::from_path(&path);
         let mut reader = MediaReader::open(&media).expect("open");
         // Shrink the file underneath the held descriptor.
@@ -532,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_segment_past_the_end_is_refused() {
-        let path = temp_file("past-end", &vec![0x11u8; 4]);
+        let path = temp_file("past-end", &[0x11u8; 4]);
         let media = Media::from_path(&path);
         let mut reader = MediaReader::open(&media).expect("open");
         let error = reader.read_segment(1).expect_err("past the end");

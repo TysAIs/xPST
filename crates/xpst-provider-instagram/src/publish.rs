@@ -459,7 +459,8 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                     } else {
                         VideoKind::CarouselChild
                     };
-                    if let Some(refusal) = limits::media_check_for(&item.source, &item.measurements, kind)
+                    if let Some(refusal) =
+                        limits::media_check_for(&item.source, &item.measurements, kind)
                     {
                         return Err(refusal);
                     }
@@ -470,10 +471,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     }
 
     /// Publish, refusing locally when the request cannot succeed.
-    pub async fn publish(
-        &self,
-        request: PublishRequest,
-    ) -> Result<PublishReceipt, PublishError> {
+    pub async fn publish(&self, request: PublishRequest) -> Result<PublishReceipt, PublishError> {
         self.preflight(&request)?;
 
         match request.post {
@@ -883,10 +881,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     /// The `GET` that answers "what state is this container in?".
     async fn container_state(&self, container_id: &str) -> Result<ContainerState, PublishError> {
         let request = HttpRequest::get(self.container_status_endpoint(container_id), {
-            let mut query = vec![(
-                "fields".to_string(),
-                "status_code,status".to_string(),
-            )];
+            let mut query = vec![("fields".to_string(), "status_code,status".to_string())];
             query.push((
                 "access_token".to_string(),
                 self.credentials.access_token.clone(),
@@ -956,21 +951,19 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             }
             ContainerState::Error { detail } => Err(PublishError::ContainerFailed { detail }),
             ContainerState::Expired { detail } => Err(PublishError::ContainerExpired { detail }),
-            ContainerState::Unknown { raw } => Err(PublishError::Unconfirmed(
-                Unconfirmed::new(
-                    Platform::Instagram,
-                    Operation::PublishContainer,
-                    vec![Candidate::container(&container_id)],
-                    Reconciliation::ReadContainerStatus {
-                        container_id: container_id.clone(),
-                        url: self.container_status_url(&container_id),
-                    },
-                    format!(
-                        "container {container_id} reported the unrecognised state {raw:?}, so \
+            ContainerState::Unknown { raw } => Err(PublishError::Unconfirmed(Unconfirmed::new(
+                Platform::Instagram,
+                Operation::PublishContainer,
+                vec![Candidate::container(&container_id)],
+                Reconciliation::ReadContainerStatus {
+                    container_id: container_id.clone(),
+                    url: self.container_status_url(&container_id),
+                },
+                format!(
+                    "container {container_id} reported the unrecognised state {raw:?}, so \
                          whether it was published cannot be decided here."
-                    ),
                 ),
-            )),
+            ))),
         }
     }
 
@@ -1043,9 +1036,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                             retriable: true,
                         });
                     }
-                    self.clock
-                        .sleep_ms(backoff_ms(consecutive_failures))
-                        .await;
+                    self.clock.sleep_ms(backoff_ms(consecutive_failures)).await;
                     // Ask the server where it actually is. A chunk that was
                     // accepted before the connection broke must not be resent,
                     // and a chunk that was not must not be skipped.
@@ -1103,7 +1094,10 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     /// `debug_info` (and `success` absent or `false`) for a rejected chunk. A
     /// non-retriable rejection is fatal; a retriable one goes through the offset
     /// recovery path.
-    fn upload_answer(&self, response: &crate::transport::HttpResponse) -> Result<(), UploadFailure> {
+    fn upload_answer(
+        &self,
+        response: &crate::transport::HttpResponse,
+    ) -> Result<(), UploadFailure> {
         let outcome = classify::classify(response);
         if !outcome.is_success() {
             if outcome.is_transient() {
@@ -1158,10 +1152,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
 
     /// `GET <rupload_uri>` — Meta's documented offset probe.
     async fn upload_offset(&self, uri: &str) -> Result<u64, PublishError> {
-        let request = HttpRequest::get(
-            uri.to_string(),
-            Vec::new(),
-        );
+        let request = HttpRequest::get(uri.to_string(), Vec::new());
         // The probe authenticates with a header, not a query parameter.
         let request = HttpRequest {
             headers: vec![(
@@ -1170,14 +1161,14 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             )],
             ..request
         };
-        let response = self
-            .transport
-            .send(&request)
-            .await
-            .map_err(|error| PublishError::Transport {
-                stage: Stage::UploadMedia,
-                detail: format!("offset probe failed: {}", error.message),
-            })?;
+        let response =
+            self.transport
+                .send(&request)
+                .await
+                .map_err(|error| PublishError::Transport {
+                    stage: Stage::UploadMedia,
+                    detail: format!("offset probe failed: {}", error.message),
+                })?;
         let outcome = classify::classify(&response);
         if !outcome.is_success() {
             return Err(PublishError::Response {
@@ -1240,19 +1231,15 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         }
     }
 
-    async fn send_json(
-        &self,
-        stage: Stage,
-        request: HttpRequest,
-    ) -> Result<Value, PublishError> {
-        let response = self
-            .transport
-            .send(&request)
-            .await
-            .map_err(|error| PublishError::Transport {
-                stage,
-                detail: error.message,
-            })?;
+    async fn send_json(&self, stage: Stage, request: HttpRequest) -> Result<Value, PublishError> {
+        let response =
+            self.transport
+                .send(&request)
+                .await
+                .map_err(|error| PublishError::Transport {
+                    stage,
+                    detail: error.message,
+                })?;
         let outcome = classify::classify(&response);
         if !outcome.is_success() {
             return Err(PublishError::Response { stage, outcome });
@@ -1318,12 +1305,12 @@ async fn read_exact_at(
     let mut buffer = vec![0u8; capacity];
     let mut filled = 0usize;
     while filled < capacity {
-        let read = file
-            .read(&mut buffer[filled..])
-            .await
-            .map_err(|error| PublishError::MediaIo {
-                detail: format!("could not read at {offset}: {error}"),
-            })?;
+        let read =
+            file.read(&mut buffer[filled..])
+                .await
+                .map_err(|error| PublishError::MediaIo {
+                    detail: format!("could not read at {offset}: {error}"),
+                })?;
         if read == 0 {
             return Err(PublishError::MediaIo {
                 detail: format!(
@@ -1445,8 +1432,14 @@ mod tests {
     #[test]
     fn a_container_state_covers_every_documented_value() {
         let state = |body: &str| read_container_state(&serde_json::from_str(body).unwrap());
-        assert_eq!(state(r#"{"status_code":"FINISHED"}"#), ContainerState::Finished);
-        assert_eq!(state(r#"{"status_code":"PUBLISHED"}"#), ContainerState::Published);
+        assert_eq!(
+            state(r#"{"status_code":"FINISHED"}"#),
+            ContainerState::Finished
+        );
+        assert_eq!(
+            state(r#"{"status_code":"PUBLISHED"}"#),
+            ContainerState::Published
+        );
         assert!(matches!(
             state(r#"{"status_code":"IN_PROGRESS"}"#),
             ContainerState::InProgress { .. }

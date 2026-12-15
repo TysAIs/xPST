@@ -602,7 +602,10 @@ pub fn local_file_violation(path: &Path) -> Option<Refusal> {
     if metadata.len() == 0 {
         return Some(Refusal::new(
             "instagram.media.empty",
-            format!("{} is empty, so there is nothing to upload.", path.display()),
+            format!(
+                "{} is empty, so there is nothing to upload.",
+                path.display()
+            ),
         ));
     }
     None

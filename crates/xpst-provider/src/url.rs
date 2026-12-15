@@ -80,9 +80,7 @@ pub fn validate_public_media_url(url: &str) -> Result<String, Refusal> {
     }
 
     // The authority ends at the first `/`, `?` or `#`.
-    let authority_end = rest
-        .find(['/', '?', '#'])
-        .unwrap_or(rest.len());
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     if authority.is_empty() {
         return Err(refusal("the media URL has no host"));
@@ -122,7 +120,11 @@ pub fn validate_public_media_url(url: &str) -> Result<String, Refusal> {
     }
 
     let lowered = host.to_ascii_lowercase();
-    if lowered == "localhost" || RESERVED_SUFFIXES.iter().any(|suffix| lowered.ends_with(suffix)) {
+    if lowered == "localhost"
+        || RESERVED_SUFFIXES
+            .iter()
+            .any(|suffix| lowered.ends_with(suffix))
+    {
         return Err(refusal(
             "the media URL points at a local-only host name (localhost/.local/.internal)",
         ));

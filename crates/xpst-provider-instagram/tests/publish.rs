@@ -30,6 +30,9 @@ use xpst_provider_instagram::{
 
 // ── the seam's two fakes ────────────────────────────────────────────────────
 
+/// A hook run before each request is recorded.
+type RequestHook = Box<dyn Fn(&HttpRequest) + Send + Sync>;
+
 /// Replays scripted responses and records every request.
 struct FakeTransport {
     script: Mutex<VecDeque<Result<HttpResponse, TransportError>>>,
@@ -37,7 +40,7 @@ struct FakeTransport {
     /// Called with each request *before* it is recorded, so a test can change
     /// the world between two requests deterministically (a file truncated
     /// mid-upload, for instance) instead of racing a timer.
-    on_request: Mutex<Option<Box<dyn Fn(&HttpRequest) + Send + Sync>>>,
+    on_request: Mutex<Option<RequestHook>>,
 }
 
 impl FakeTransport {
@@ -1160,7 +1163,10 @@ async fn a_retriable_chunk_failure_resumes_from_the_server_offset() {
     // The probe is a GET with the OAuth header and no query string.
     let probe = sent
         .iter()
-        .find(|request| request.method == xpst_provider_instagram::Method::Get && request.url.contains("rupload.example"))
+        .find(|request| {
+            request.method == xpst_provider_instagram::Method::Get
+                && request.url.contains("rupload.example")
+        })
         .expect("the offset probe must be sent");
     assert_eq!(probe.header("Authorization"), Some("OAuth test-token"));
     assert!(probe.query.is_empty());
@@ -1245,10 +1251,9 @@ async fn a_chunk_that_keeps_failing_is_bounded() {
     let bytes = vec![0xEFu8; 10];
     let (path, source) = video_file("bounded-retry", &bytes);
 
-    let mut steps: Vec<Result<HttpResponse, TransportError>> = vec![Ok(container_created_with_uri(
-        "container-b",
-        "https://rupload.example/b",
-    ))];
+    let mut steps: Vec<Result<HttpResponse, TransportError>> = vec![Ok(
+        container_created_with_uri("container-b", "https://rupload.example/b"),
+    )];
     // Five failures, each followed by an offset probe that says "still at 0".
     for _ in 0..xpst_provider_instagram::MAX_CHUNK_RETRIES {
         steps.push(Err(TransportError::post_send("connection reset")));

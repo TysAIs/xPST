@@ -283,7 +283,10 @@ mod tests {
             vec![("access_token".to_owned(), "SECRET-TOKEN".to_owned())],
         );
 
-        let error = transport.send(&request).await.expect_err("scripted failure");
+        let error = transport
+            .send(&request)
+            .await
+            .expect_err("scripted failure");
         let rendered = error.to_string();
 
         assert!(!rendered.contains("SECRET-TOKEN"), "{rendered}");
@@ -303,7 +306,10 @@ mod tests {
             vec![1, 2, 3],
         );
 
-        let error = transport.send(&request).await.expect_err("scripted failure");
+        let error = transport
+            .send(&request)
+            .await
+            .expect_err("scripted failure");
         assert!(!error.to_string().contains("SECRET-TOKEN"), "{error}");
         assert!(!format!("{error:?}").contains("SECRET-TOKEN"));
     }

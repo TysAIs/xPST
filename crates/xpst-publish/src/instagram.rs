@@ -176,73 +176,71 @@ impl<T: Transport, C: Clock> InstagramPublisherAdapter<T, C> {
     /// makes for a local file's size.
     fn request_for(&self, intent: &DestinationIntent) -> Result<PublishRequest, Refusal> {
         let caption = intent.caption.clone();
-        let post = match intent.content_type {
-            xpst_core::content::ContentType::Text => {
-                return Err(Refusal::new(
+        let post =
+            match intent.content_type {
+                xpst_core::content::ContentType::Text => return Err(Refusal::new(
                     "instagram.text.unsupported",
                     "Instagram's Graph API has no text-only post: every post needs an image, a \
                      video or a carousel. Add media, or publish the text somewhere else.",
-                ))
-            }
-            xpst_core::content::ContentType::Thread => {
-                return Err(Refusal::new(
+                )),
+                xpst_core::content::ContentType::Thread => return Err(Refusal::new(
                     "instagram.thread.unsupported",
                     "Instagram's Graph API has no thread post. Publish a single Reel or carousel.",
-                ))
-            }
-            xpst_core::content::ContentType::Image => {
-                let Some(first) = intent.media.first() else {
-                    return Err(Refusal::new(
-                        "instagram.media.missing",
-                        "an image post needs a media item, and this intent carries none.",
-                    ));
-                };
-                let source = source_for(&first.path)?;
-                // A local image is refused here, before any request: Meta
-                // fetches feed images from a public URL and cannot take bytes.
-                if let Some(refusal) = xpst_provider_instagram::capability::local_image_refusal(&source)
-                {
-                    return Err(refusal);
-                }
-                InstagramPost::Image {
-                    source,
-                    measurements: measurements_for(&first.path),
-                }
-            }
-            xpst_core::content::ContentType::Video => {
-                let Some(first) = intent.media.first() else {
-                    return Err(Refusal::new(
-                        "instagram.media.missing",
-                        "a Reel needs a media file, and this intent carries none.",
-                    ));
-                };
-                InstagramPost::Reel {
-                    source: source_for(&first.path)?,
-                    measurements: measurements_for(&first.path),
-                }
-            }
-            xpst_core::content::ContentType::Carousel => {
-                if intent.media.is_empty() {
-                    return Err(Refusal::new(
-                        "instagram.media.missing",
-                        "a carousel needs at least two media items, and this intent carries none.",
-                    ));
-                }
-                let mut items = Vec::with_capacity(intent.media.len());
-                for media in &intent.media {
-                    let source = source_for(&media.path)?;
-                    // Any local image child is refused before child 0 is
-                    // created, so no orphaned containers are left behind.
+                )),
+                xpst_core::content::ContentType::Image => {
+                    let Some(first) = intent.media.first() else {
+                        return Err(Refusal::new(
+                            "instagram.media.missing",
+                            "an image post needs a media item, and this intent carries none.",
+                        ));
+                    };
+                    let source = source_for(&first.path)?;
+                    // A local image is refused here, before any request: Meta
+                    // fetches feed images from a public URL and cannot take bytes.
                     if let Some(refusal) =
                         xpst_provider_instagram::capability::local_image_refusal(&source)
                     {
                         return Err(refusal);
                     }
-                    items.push(CarouselItem::new(source, measurements_for(&media.path)));
+                    InstagramPost::Image {
+                        source,
+                        measurements: measurements_for(&first.path),
+                    }
                 }
-                InstagramPost::Carousel { items }
-            }
-        };
+                xpst_core::content::ContentType::Video => {
+                    let Some(first) = intent.media.first() else {
+                        return Err(Refusal::new(
+                            "instagram.media.missing",
+                            "a Reel needs a media file, and this intent carries none.",
+                        ));
+                    };
+                    InstagramPost::Reel {
+                        source: source_for(&first.path)?,
+                        measurements: measurements_for(&first.path),
+                    }
+                }
+                xpst_core::content::ContentType::Carousel => {
+                    if intent.media.is_empty() {
+                        return Err(Refusal::new(
+                        "instagram.media.missing",
+                        "a carousel needs at least two media items, and this intent carries none.",
+                    ));
+                    }
+                    let mut items = Vec::with_capacity(intent.media.len());
+                    for media in &intent.media {
+                        let source = source_for(&media.path)?;
+                        // Any local image child is refused before child 0 is
+                        // created, so no orphaned containers are left behind.
+                        if let Some(refusal) =
+                            xpst_provider_instagram::capability::local_image_refusal(&source)
+                        {
+                            return Err(refusal);
+                        }
+                        items.push(CarouselItem::new(source, measurements_for(&media.path)));
+                    }
+                    InstagramPost::Carousel { items }
+                }
+            };
 
         Ok(PublishRequest {
             caption,
@@ -324,58 +322,58 @@ fn outcome_for(error: PublishError) -> ProviderOutcome {
             // The label is read before the match moves the detail out.
             let label = outcome.label();
             match outcome {
-            ResponseOutcome::RateLimited {
-                retry_after_seconds,
-                detail,
-            } => {
-                let retry_after_ms = retry_after_seconds
-                    .and_then(|seconds| i64::try_from(seconds).ok())
-                    .map(|seconds| seconds.saturating_mul(1000));
-                let mut metadata = serde_json::Map::new();
-                metadata.insert("code".to_owned(), serde_json::json!("rate_limited"));
-                metadata.insert(
-                    "retry_after_s".to_owned(),
-                    serde_json::json!(retry_after_seconds),
-                );
-                ProviderOutcome::RateLimited {
-                    retry_after_ms,
+                ResponseOutcome::RateLimited {
+                    retry_after_seconds,
                     detail,
-                    metadata,
+                } => {
+                    let retry_after_ms = retry_after_seconds
+                        .and_then(|seconds| i64::try_from(seconds).ok())
+                        .map(|seconds| seconds.saturating_mul(1000));
+                    let mut metadata = serde_json::Map::new();
+                    metadata.insert("code".to_owned(), serde_json::json!("rate_limited"));
+                    metadata.insert(
+                        "retry_after_s".to_owned(),
+                        serde_json::json!(retry_after_seconds),
+                    );
+                    ProviderOutcome::RateLimited {
+                        retry_after_ms,
+                        detail,
+                        metadata,
+                    }
                 }
-            }
-            // A challenge, a policy block, a login wall and an auth refusal all
-            // need a human: retrying reproduces them. The pipeline's
-            // `FailureClass` has no `NeedsReauth` variant (the canonical
-            // contract's does, and M1.5 retires this trait), so the class is
-            // `Permanent` and the *code* is what tells a caller to prompt for
-            // re-authentication.
-            ResponseOutcome::ChallengeRequired { detail }
-            | ResponseOutcome::FeedbackRequired { detail }
-            | ResponseOutcome::LoginWall { detail }
-            | ResponseOutcome::AuthRejected { detail, .. } => ProviderOutcome::Failed {
-                class: FailureClass::Permanent,
-                code: label.to_owned(),
-                detail,
-                metadata: serde_json::json!({ "code": label, "needs_reauth": true }),
-                declared_retryable: false,
-            },
-            // A transient failure on a read is retryable; on `media_publish` the
-            // publisher already turned it into `Unconfirmed`, so reaching here
-            // means nothing was published.
-            other => {
-                let retryable = other.is_transient();
-                ProviderOutcome::Failed {
-                    class: if retryable {
-                        FailureClass::Retryable
-                    } else {
-                        FailureClass::Permanent
-                    },
-                    code: other.label().to_owned(),
-                    detail: other.user_message(),
-                    metadata: serde_json::json!({ "code": other.label() }),
-                    declared_retryable: retryable,
+                // A challenge, a policy block, a login wall and an auth refusal all
+                // need a human: retrying reproduces them. The pipeline's
+                // `FailureClass` has no `NeedsReauth` variant (the canonical
+                // contract's does, and M1.5 retires this trait), so the class is
+                // `Permanent` and the *code* is what tells a caller to prompt for
+                // re-authentication.
+                ResponseOutcome::ChallengeRequired { detail }
+                | ResponseOutcome::FeedbackRequired { detail }
+                | ResponseOutcome::LoginWall { detail }
+                | ResponseOutcome::AuthRejected { detail, .. } => ProviderOutcome::Failed {
+                    class: FailureClass::Permanent,
+                    code: label.to_owned(),
+                    detail,
+                    metadata: serde_json::json!({ "code": label, "needs_reauth": true }),
+                    declared_retryable: false,
+                },
+                // A transient failure on a read is retryable; on `media_publish` the
+                // publisher already turned it into `Unconfirmed`, so reaching here
+                // means nothing was published.
+                other => {
+                    let retryable = other.is_transient();
+                    ProviderOutcome::Failed {
+                        class: if retryable {
+                            FailureClass::Retryable
+                        } else {
+                            FailureClass::Permanent
+                        },
+                        code: other.label().to_owned(),
+                        detail: other.user_message(),
+                        metadata: serde_json::json!({ "code": other.label() }),
+                        declared_retryable: retryable,
+                    }
                 }
-            }
             }
         }
         // A transport failure at a stage that cannot have produced a post.
@@ -426,10 +424,7 @@ fn outcome_for(error: PublishError) -> ProviderOutcome {
 fn unconfirmed_metadata(unconfirmed: &Unconfirmed) -> serde_json::Map<String, serde_json::Value> {
     let mut metadata = serde_json::Map::new();
     if let Some(container_id) = unconfirmed.container_id() {
-        metadata.insert(
-            "container_id".to_owned(),
-            serde_json::json!(container_id),
-        );
+        metadata.insert("container_id".to_owned(), serde_json::json!(container_id));
     }
     metadata.insert(
         "operation".to_owned(),
@@ -559,7 +554,7 @@ pub fn live_publisher(user_id: &str, access_token: &str) -> LivePublisher {
                 ),
                 SystemClock::new(),
                 format!("INSTAGRAM_TRANSPORT_UNAVAILABLE: {error}"),
-            )
+            );
         }
     };
     let clock = SystemClock::new();
@@ -571,11 +566,7 @@ pub fn live_publisher(user_id: &str, access_token: &str) -> LivePublisher {
     if access_token.is_empty() {
         return InstagramPublisherAdapter::unavailable(transport, clock, NOT_CONFIGURED);
     }
-    InstagramPublisherAdapter::new(
-        transport,
-        clock,
-        Credentials::new(access_token, user_id),
-    )
+    InstagramPublisherAdapter::new(transport, clock, Credentials::new(access_token, user_id))
 }
 
 #[cfg(test)]

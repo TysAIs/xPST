@@ -149,10 +149,7 @@ fn publisher_with(transport: FakeTransport) -> XPublisher<FakeTransport> {
 
 fn created(id: &str) -> Response {
     // POST /2/tweets answers 201 Created.
-    Response::new(
-        201,
-        format!(r#"{{"data":{{"id":"{id}","text":"x"}}}}"#),
-    )
+    Response::new(201, format!(r#"{{"data":{{"id":"{id}","text":"x"}}}}"#))
 }
 
 /// `POST /2/media/upload/initialize` answers 200/202 with `data.id`.
@@ -212,10 +209,9 @@ impl RawTransport {
 
 impl Transport for RawTransport {
     fn send(&mut self, _request: &Request) -> Result<Response, TransportError> {
-        let response = self
-            .responses
-            .pop_front()
-            .ok_or_else(|| TransportError::PostSendIo("raw transport ran out of responses".into()))?;
+        let response = self.responses.pop_front().ok_or_else(|| {
+            TransportError::PostSendIo("raw transport ran out of responses".into())
+        })?;
         self.answered += 1;
         Ok(response)
     }
@@ -801,12 +797,8 @@ fn processing_that_never_succeeds_is_bounded_and_never_posts() {
 fn an_absent_processing_info_on_status_is_unconfirmed_and_never_posts() {
     let waits = RecordedWaits::default();
     let mut x = publisher_with(
-        FakeTransport::new(vec![
-            media_init(),
-            append_no_content(),
-            finalize_pending(),
-        ])
-        .repeating(media_status_without_processing_info()),
+        FakeTransport::new(vec![media_init(), append_no_content(), finalize_pending()])
+            .repeating(media_status_without_processing_info()),
     )
     .with_wait(waits.as_wait());
     let request = PublishRequest::text("acct-a", "no processing info")
@@ -1177,7 +1169,9 @@ fn an_oversize_image_is_refused_before_any_upload() {
         ))
         .with_asset_key("sha256:big");
 
-    let error = x.publish(&request).expect_err("6 MiB is over the image cap");
+    let error = x
+        .publish(&request)
+        .expect_err("6 MiB is over the image cap");
     assert_eq!(error.code(), "X_MEDIA_TOO_LARGE");
     assert_eq!(x.into_transport().request_count(), 0);
 }
@@ -1235,7 +1229,9 @@ fn a_pre_send_failure_on_the_post_is_not_unconfirmed() {
 /// `H-03`: a timeout on `POST /2/tweets` may have created the tweet.
 #[test]
 fn a_timeout_on_the_post_is_unconfirmed() {
-    let mut x = publisher_with(FakeTransport::with_steps(vec![Err(TransportError::Timeout)]));
+    let mut x = publisher_with(FakeTransport::with_steps(vec![Err(
+        TransportError::Timeout,
+    )]));
 
     let error = x
         .publish(&PublishRequest::text("acct-a", "hello"))
@@ -1275,7 +1271,9 @@ fn a_truncated_201_is_unconfirmed_and_carries_the_media_ids() {
         .with_media(Media::video_bytes(vec![1_u8; 8]))
         .with_asset_key("sha256:clip-truncated");
 
-    let error = x.publish(&request).expect_err("a truncated 201 is ambiguous");
+    let error = x
+        .publish(&request)
+        .expect_err("a truncated 201 is ambiguous");
     match error {
         XError::Unconfirmed { media_ids, .. } => {
             assert_eq!(media_ids, vec!["123".to_string()]);

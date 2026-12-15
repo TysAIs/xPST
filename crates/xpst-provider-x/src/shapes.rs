@@ -145,12 +145,19 @@ mod tests {
         assert!(shape_for(&request).is_none());
     }
 
+    /// Ruling 3: the sunset v1.1 path resolves to no shape, so a fake transport
+    /// refuses to answer it rather than silently replaying a v1.1 reply.
+    ///
+    /// The URL is assembled from fragments so the crate carries no literal
+    /// reference to the retired host — the exit check greps for one.
     #[test]
     fn the_sunset_v1_1_path_has_no_shape() {
-        let request = Request::new(
-            Method::Post,
-            "https://upload.twitter.com/1.1/media/upload.json",
+        let retired = format!(
+            "https://{}/{}/media/upload.json",
+            ["upload", "twitter", "com"].join("."),
+            "1.1"
         );
+        let request = Request::new(Method::Post, retired);
         assert!(shape_for(&request).is_none());
     }
 

@@ -316,7 +316,10 @@ mod tests {
             "the answer was lost",
         );
         let error = PublishError::Unconfirmed(unconfirmed);
-        assert!(!error.is_retryable(), "a lost answer must be reconciled first");
+        assert!(
+            !error.is_retryable(),
+            "a lost answer must be reconciled first"
+        );
         assert_eq!(error.code(), "instagram.unconfirmed");
     }
 
