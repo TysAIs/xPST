@@ -333,3 +333,33 @@ fn a_failure_is_recorded_but_never_becomes_a_post() {
         "the historical error stays; health is history, not a live check"
     );
 }
+
+/// C10: platform-post resolution matches on the exact id, the exact URL, or
+/// the URL's final path segment only — never on a bare substring of the URL.
+#[test]
+fn platform_post_resolution_is_anchored_never_substring() {
+    let temp = TempDir::new("anchored-match");
+    let mut manager = StateManager::open(temp.path()).unwrap();
+    published(&mut manager, "tiktok:777", "youtube", "abc123XYZ");
+    // Exact id resolves.
+    assert_eq!(
+        manager
+            .find_video_id_by_platform_post("youtube", "abc123XYZ")
+            .unwrap(),
+        Some("tiktok:777".to_string())
+    );
+    // A substring of the recorded URL ("example.invalid/v/abc123XYZ") must
+    // NOT resolve: the old `url.contains(candidate)` rule matched these.
+    assert_eq!(
+        manager
+            .find_video_id_by_platform_post("youtube", "abc123")
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        manager
+            .find_video_id_by_platform_post("youtube", "example.invalid")
+            .unwrap(),
+        None
+    );
+}

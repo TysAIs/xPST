@@ -794,6 +794,33 @@ impl StateManager {
         })
     }
 
+    /// Remove one platform from the legacy `cross_posted` mirror for a
+    /// video (C10 tombstone cleanup): a destination that has been deleted
+    /// must not keep advertising itself as cross-posted.
+    pub fn remove_cross_posted_mirror(
+        &mut self,
+        video_id: &str,
+        platform: &str,
+    ) -> Result<bool, StateError> {
+        let composite = if video_id.contains(':') {
+            video_id.to_string()
+        } else {
+            format!("tiktok:{video_id}")
+        };
+        self.file.update(|state| {
+            let Some(mirror) = state.extra.get_mut("cross_posted") else {
+                return false;
+            };
+            let Some(platforms) = mirror
+                .get_mut(&composite)
+                .and_then(serde_json::Value::as_object_mut)
+            else {
+                return false;
+            };
+            platforms.remove(platform).is_some()
+        })
+    }
+
     /// `StateManager.mark_cross_post_failed(video_id, platform, error)`.
     pub fn mark_cross_post_failed(
         &mut self,
@@ -908,12 +935,29 @@ impl StateManager {
                 return Some(video_id.clone());
             }
             let url = PostEntry::value_url(entry);
-            if !url.is_empty() && url.contains(candidate) {
+            if !url.is_empty() && anchored_url_match(&url, candidate) {
                 return Some(video_id.clone());
             }
             None
         }))
     }
+}
+
+/// Anchored URL/ID matching for `find_video_id_by_platform_post` (C10):
+/// a candidate matches a recorded URL only when it IS the URL, or equals the
+/// URL's final path segment, or is an AT-URI identical to the recorded URL.
+/// A bare substring (`candidate in url`) is never a match: a short id that
+/// happens to appear inside another post's URL must not resolve to it.
+fn anchored_url_match(url: &str, candidate: &str) -> bool {
+    if url == candidate {
+        return true;
+    }
+    if candidate.starts_with("at://") {
+        return false;
+    }
+    let trimmed = url.trim_end_matches('/');
+    let last_segment = trimmed.rsplit('/').next().unwrap_or_default();
+    !last_segment.is_empty() && last_segment == candidate
 }
 
 /// Every key the typed `Health` models, plus the ones it does not.

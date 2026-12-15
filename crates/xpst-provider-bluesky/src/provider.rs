@@ -770,6 +770,20 @@ impl<T: BlueskyTransport> BlueskyProvider<T> {
                 };
             }
         };
+        // The repo-ownership guard (part-delete section 6.2): the record must
+        // live in the authenticated account's own repo. A foreign DID or handle
+        // is refused BEFORE any delete call is sent.
+        let repo = parsed.repo.trim_start_matches('@');
+        if repo != session.did && repo != session.handle.trim_start_matches('@') {
+            return DeleteReport {
+                outcome: DeleteOutcome::Refused,
+                post_uri: parsed.to_uri(),
+                detail: Some(format!(
+                    "NotOwner: {:?} is not the authenticated account's repo ({:?}), so nothing was deleted",
+                    parsed.repo, session.did
+                )),
+            };
+        }
         let mut session = session;
         let mut retried = false;
         let delete_result = loop {

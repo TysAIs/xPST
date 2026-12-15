@@ -41,6 +41,7 @@ pub mod bluesky;
 pub mod candidates;
 pub mod compose;
 pub mod defer;
+pub mod delete;
 pub mod dry_run;
 pub mod gate;
 pub mod guard;
@@ -57,6 +58,10 @@ pub use batch::{aggregate_batch_exit_code, batch_outcome, post_exit_code, BatchR
 pub use bluesky::{live_publisher, AdapterError, BlueskyPublisher, PLATFORM as BLUESKY_PLATFORM};
 pub use compose::{Composition, ConfirmedSummary, DryRunGate, Unavailable};
 pub use defer::{defer_manual_post, paused_verdict, DeferContext, WindowVerdict};
+pub use delete::{
+    from_bluesky, from_instagram, from_x, from_youtube, settle_local, CanonicalDeleteOutcome,
+    DeleteRefusal, LocalDeleteOutcome,
+};
 pub use dry_run::{dry_run_cli, dry_run_mcp, DryRunContext};
 pub use gate::{DualLedgerGate, RecordedHit};
 pub use guard::{

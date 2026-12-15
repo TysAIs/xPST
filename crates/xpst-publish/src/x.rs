@@ -360,9 +360,10 @@ where
                 url: Some(format!("https://x.com/i/status/{post_id}")),
             },
             Ok(Ok(xpst_provider_x::Readback::Absent)) => ReconcileOutcome::Absent,
-            Ok(Ok(xpst_provider_x::Readback::Unknown { detail, .. })) => {
-                ReconcileOutcome::unknown(detail)
-            }
+            Ok(Ok(xpst_provider_x::Readback::Unknown {
+                detail,
+                retry_after_ms,
+            })) => ReconcileOutcome::unknown_with_retry_after(detail, retry_after_ms),
             Ok(Err(detail)) => ReconcileOutcome::unknown(detail),
             Err(error) => ReconcileOutcome::unknown(format!(
                 "the blocking readback task ended without an answer ({error})"
