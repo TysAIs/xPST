@@ -159,6 +159,24 @@ pub fn analyze(db_path: &Path, platform: Option<&str>) -> Vec<Slot> {
     analyze_connection(&conn, platform)
 }
 
+/// [`analyze`] for a read-only caller: never creates the ledger.
+///
+/// `Connection::open` creates the file, which is a write. A missing ledger is
+/// no slots, exactly like the shipped `except Exception: return []`.
+#[must_use]
+pub fn analyze_read_only(db_path: &Path, platform: Option<&str>) -> Vec<Slot> {
+    if !db_path.is_file() {
+        return Vec::new();
+    }
+    let Ok(conn) = Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    ) else {
+        return Vec::new();
+    };
+    analyze_connection(&conn, platform)
+}
+
 /// [`analyze`] against an already-open connection (used by the tests).
 #[must_use]
 pub fn analyze_connection(conn: &Connection, platform: Option<&str>) -> Vec<Slot> {

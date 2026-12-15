@@ -29,7 +29,13 @@ pub fn run(ctx: &ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
     let view = ctx.config()?;
     let dir = view.config_dir().to_path_buf();
     let now = Timestamp::now().as_second() as f64;
-    let payload = xpst_surface::health::build(view, &dir, now);
+    // A read-only server converges the quota ledger in memory but never writes
+    // it back, so `XPST_MCP_READONLY=1` leaves `quotas.json` untouched.
+    let payload = if ctx.is_read_only() {
+        xpst_surface::health::build_read_only(view, &dir, now)
+    } else {
+        xpst_surface::health::build(view, &dir, now)
+    };
 
     // The MCP document is the CLI's minus the two blocks the Python handler
     // never adds. Dropping them here (rather than building a second document)

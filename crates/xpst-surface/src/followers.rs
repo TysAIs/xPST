@@ -22,8 +22,21 @@ use xpst_config::Value;
 const HISTORY_LIMIT: u32 = 7;
 
 /// `_handle_followers()`'s payload.
-pub fn payload(db: &Path) -> Result<Value, String> {
-    let store = xpst_store::Store::open(db).map_err(|error| error.to_string())?;
+///
+/// `read_only` opens an existing ledger without creating or migrating it; a
+/// profile with no `analytics.db` then answers the empty document instead of
+/// materialising one. The shipped handler's `AnalyticsStore.__init__` creates
+/// the file, which is a write a read-only server must not perform.
+pub fn payload(db: &Path, read_only: bool) -> Result<Value, String> {
+    let store = if read_only {
+        match xpst_store::Store::open_read_only(db) {
+            Ok(store) => store,
+            Err(xpst_store::StoreError::NotFound(_)) => return Ok(empty_payload()),
+            Err(error) => return Err(error.to_string()),
+        }
+    } else {
+        xpst_store::Store::open(db).map_err(|error| error.to_string())?
+    };
     let latest = store
         .latest_followers()
         .map_err(|error| error.to_string())?;
@@ -68,4 +81,17 @@ pub fn payload(db: &Path) -> Result<Value, String> {
         ("platform_count", integer(platforms.len() as i64)),
         ("platforms", array(platforms)),
     ]))
+}
+
+/// The document a profile with no ledger answers: zeroes, not an error.
+///
+/// `AnalyticsStore.__init__` creates the file and applies the schema, so the
+/// shipped handler answers this shape for a fresh profile. A read-only server
+/// cannot create the file, so it answers the same document from the absence.
+fn empty_payload() -> Value {
+    object(vec![
+        ("total_followers", integer(0)),
+        ("platform_count", integer(0)),
+        ("platforms", array(Vec::new())),
+    ])
 }

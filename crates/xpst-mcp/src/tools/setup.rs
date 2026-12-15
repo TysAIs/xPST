@@ -12,9 +12,13 @@
 //! * the renderer: `json.dumps(payload, indent=2, sort_keys=True)`, which is
 //!   neither of the two renderers the other tools use.
 //!
-//! The four tools are deliberately outside the consent gate (`_MUTATING_TOOLS`
-//! does not list them): first-run setup happens before an operator opts into
-//! mutations, and the transaction only ever holds non-secret identifiers.
+//! The four tools are tiered by what they do, not by Python's carve-out: the
+//! three that write `setup_transaction.json` are `Consent::Mutating`, and
+//! `xpst_setup_status` — which never creates a transaction — is `ReadOnly`.
+//! Python leaves all four outside `_MUTATING_TOOLS` on the reasoning that
+//! first-run setup happens before an operator opts into mutations; that is about
+//! the POSTING consent, and it is wrong about the WRITE, which is what
+//! `XPST_MCP_READONLY=1` promises to prevent.
 
 use serde_json::Value;
 use xpst_surface::setup_transaction::{

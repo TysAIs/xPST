@@ -27,6 +27,45 @@ fn call(ctx: &ToolContext, tool: &str, args: Value) -> Value {
         .unwrap_or_else(|err| panic!("{tool} failed: {err}"))
 }
 
+/// [`call`] for a tool that answers an ERROR result carrying its own document.
+///
+/// The per-destination failure rule serves the handler's document as the error
+/// body, so a test that wants to assert the document reads it from the error's
+/// text rather than from an `Ok` payload.
+fn call_error_document(ctx: &ToolContext, tool: &str, args: &Value) -> Value {
+    match registry().dispatch(ctx, tool, args) {
+        Ok(payload) => panic!("{tool} answered a success payload instead of an error: {payload}"),
+        Err(err) => {
+            let text = err.to_string();
+            serde_json::from_str(&text)
+                .unwrap_or_else(|parse| panic!("{tool} error body is not JSON ({parse}): {text}"))
+        }
+    }
+}
+
+/// [`call_error_document`] with the clock pinned through `XPST_NOW_MS`.
+fn call_error_document_at(ctx: &ToolContext, tool: &str, args: &Value, now_ms: i64) -> Value {
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous = std::env::var("XPST_NOW_MS").ok();
+    std::env::set_var("XPST_NOW_MS", now_ms.to_string());
+    let result = registry().dispatch(ctx, tool, args);
+    match previous {
+        Some(value) => std::env::set_var("XPST_NOW_MS", value),
+        None => std::env::remove_var("XPST_NOW_MS"),
+    }
+    match result {
+        Ok(payload) => panic!("{tool} answered a success payload instead of an error: {payload}"),
+        Err(err) => {
+            let text = err.to_string();
+            serde_json::from_str(&text)
+                .unwrap_or_else(|parse| panic!("{tool} error body is not JSON ({parse}): {text}"))
+        }
+    }
+}
+
 /// An instant that is 02:00 in the PROCESS's own zone, so the posting window is
 /// closed whatever zone the runner is in.
 ///
@@ -49,6 +88,10 @@ fn outside_instant() -> i64 {
 /// limits ledger and the pipeline all take one instant), so a test that needs a
 /// specific hour sets it for the duration of the call. The variable is
 /// process-wide, so the guard serialises the tests that use it.
+///
+/// Kept alongside [`call_error_document_at`]: a test that expects a SUCCESS
+/// document at a pinned instant needs this one.
+#[allow(dead_code)]
 fn call_at(ctx: &ToolContext, tool: &str, args: &Value, now_ms: i64) -> Value {
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = ENV_LOCK
@@ -868,8 +911,11 @@ fn post_live_half_reports_a_missing_credential_per_destination() {
     // what this test is about. The live switch is held for the same reason — the
     // manual tool is a live surface, so without it the guard refuses before the
     // adapter is built at all.
+    //
+    // The document is an ERROR result: the only destination failed, so an agent
+    // that only checks `isError` must not read it as a post that landed.
     let payload = with_live_publish_allowed(|| {
-        call_at(
+        call_error_document_at(
             &ctx(&dir),
             "xpst_post",
             &json!({"text": "hello world", "platforms": ["bluesky"]}),
@@ -1018,9 +1064,11 @@ fn backfill_asks_the_gate_with_each_candidates_own_missing_set() {
     // is 02:20 in `America/Denver` (closed) but 09:20 in `UTC` (OPEN), which is
     // how this test went red on a UTC CI runner while passing locally.
     // The live-publish guard is a per-process switch, so it is set for the
-    // duration of the call and restored afterwards.
+    // duration of the call and restored afterwards. The one candidate's only
+    // destination is deferred by the gate, so nothing published and the document
+    // is an ERROR result.
     let payload = with_live_publish_allowed(|| {
-        call_at(
+        call_error_document_at(
             &ctx(&dir),
             "xpst_backfill",
             &json!({"platforms": ["youtube", "x"]}),
@@ -1095,8 +1143,11 @@ fn run_proceeds_on_a_profile_whose_only_destination_cannot_publish_video() {
     // `XPST_YTDLP_PATH` is process-wide, so the guard serialises the tests that
     // set it: two tests that each point it at their own stub raced, and the
     // loser dialled the real TikTok.
+    // Every destination failed, so the document is an ERROR result.
     let payload = with_ytdlp(&ytdlp, || {
-        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()))
+        with_live_publish_allowed(|| {
+            call_error_document_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant())
+        })
     });
 
     assert_ne!(
@@ -1178,8 +1229,11 @@ fn run_attempts_a_text_only_destination_beside_a_video_one() {
     // `XPST_YTDLP_PATH` is process-wide, so the guard serialises the tests that
     // set it: two tests that each point it at their own stub raced, and the
     // loser dialled the real TikTok.
+    // Every destination failed, so the document is an ERROR result.
     let payload = with_ytdlp(&ytdlp, || {
-        with_live_publish_allowed(|| call_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant()))
+        with_live_publish_allowed(|| {
+            call_error_document_at(&ctx(&dir), "xpst_run", &json!({}), inside_instant())
+        })
     });
 
     let rows = payload["results"][0]["results"]
@@ -1348,10 +1402,11 @@ fn an_unpaused_xpst_post_without_the_switch_refuses() {
 #[test]
 fn a_paused_deployment_refuses_xpst_run_even_with_the_switch() {
     let dir = paused_profile("run_paused");
-    // `xpst_run` serves its refusal as a PAYLOAD (the shipped handler's shape),
-    // so the code is read off the document rather than off an error string.
-    let payload =
-        with_live_publish_allowed(|| call(&ctx(&dir), "xpst_run", json!({"dry_run": false})));
+    // The refusal is an ERROR result carrying the handler's document, so an
+    // agent that only checks `isError` cannot read a paused run as a cycle.
+    let payload = with_live_publish_allowed(|| {
+        call_error_document(&ctx(&dir), "xpst_run", &json!({"dry_run": false}))
+    });
     assert_eq!(
         payload["error"]["code"],
         json!("POSTING_PAUSED"),
@@ -1402,7 +1457,11 @@ fn an_unpaused_xpst_delete_with_the_switch_reports_the_honest_not_implemented() 
     )
     .expect("seed state");
     let payload = with_live_publish_allowed(|| {
-        call(&ctx(&dir), "xpst_delete", json!({"video_id": "tiktok:111"}))
+        call_error_document(
+            &ctx(&dir),
+            "xpst_delete",
+            &json!({"video_id": "tiktok:111"}),
+        )
     });
     assert_eq!(payload["ok"], json!(false), "{payload}");
     assert_eq!(payload["unsupported"], json!(["bluesky"]), "{payload}");

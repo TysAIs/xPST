@@ -79,6 +79,22 @@ impl XpstMcp {
     fn policy(&self) -> ConsentPolicy {
         self.policy.unwrap_or_else(ConsentPolicy::from_env)
     }
+
+    /// The context a handler runs with: the server's, confined when the
+    /// operator asked for a read-only server.
+    ///
+    /// The guard refuses the WRITE tools, but a read can still have a write on
+    /// its normal path (a first-run `config.yaml`, a converged quota ledger, a
+    /// created `analytics.db`). Handing the handler a read-only context is what
+    /// makes `XPST_MCP_READONLY=1` confine the whole server instead of only the
+    /// calls the guard happens to classify.
+    fn handler_context(&self, policy: ConsentPolicy) -> ToolContext {
+        if policy.read_only {
+            self.ctx.clone().read_only()
+        } else {
+            self.ctx.clone()
+        }
+    }
 }
 
 impl ServerHandler for XpstMcp {
@@ -152,7 +168,8 @@ impl ServerHandler for XpstMcp {
         // `CallToolResponse::Complete` is the only shape this server produces:
         // it never asks for client input and never materializes a task, and the
         // wire form of `Complete` is exactly the `CallToolResult` Python serves.
-        match self.registry.dispatch(&self.ctx, name, &arguments) {
+        let handler_ctx = self.handler_context(policy);
+        match self.registry.dispatch(&handler_ctx, name, &arguments) {
             Ok(value) => {
                 let render = entry.render_for(&value).unwrap_or(Render::Pretty);
                 Ok(success_result(&value, render).into())

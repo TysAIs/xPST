@@ -155,7 +155,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
             })
         })
         .collect();
-    Ok(json!({
+    let payload = json!({
         "ok": false,
         "video_id": record_id,
         "soft": soft,
@@ -163,7 +163,13 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         "deleted": [],
         "pending": [],
         "unsupported": requested,
-    }))
+    });
+    // Nothing was removed, so this is an ERROR result: an agent that only checks
+    // `isError` must not read a delete that did not happen as one that did. The
+    // document is served verbatim as the error body.
+    Err(ToolError::Reported {
+        message: xpst_config::output::python_pretty_json(&payload),
+    })
 }
 
 /// The record a `video_id` names: the internal id, a platform post id, or a post

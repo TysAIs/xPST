@@ -52,5 +52,14 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let platform = xpst_config::output::from_json(platform);
     let outcome = disconnect(&platform, Some(&file), &request)
         .map_err(|message| ToolError::Handler { message })?;
-    Ok(xpst_config::output::to_json(&outcome.to_payload()))
+    let payload = xpst_config::output::to_json(&outcome.to_payload());
+    // An unknown platform is a refusal, not a completed disconnect: the shipped
+    // handler served `success: false` as a success result, so an agent that only
+    // checks `isError` read "nothing was disconnected" as "disconnected".
+    if !outcome.success {
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(&payload),
+        });
+    }
+    Ok(payload)
 }

@@ -66,7 +66,7 @@ fn zero_views_with_every_metric_reported_divides_by_zero() {
         .expect("seed group");
     snapshot(&store, "x", "x-1", 0, Some(0));
 
-    let error = payload(&dir.join("analytics.db")).expect_err("the shipped handler raises");
+    let error = payload(&dir.join("analytics.db"), false).expect_err("the shipped handler raises");
     assert_eq!(
         error.message, "division by zero",
         "Python's ZeroDivisionError sentence, which the MCP handler serves as `Error: division by zero`"
@@ -85,7 +85,7 @@ fn a_member_without_a_url_is_a_key_error() {
         ))
         .expect("seed group");
 
-    let error = payload(&dir.join("analytics.db")).expect_err("the shipped handler raises");
+    let error = payload(&dir.join("analytics.db"), false).expect_err("the shipped handler raises");
     assert_eq!(
         error.message, "'url'",
         "`str(KeyError('url'))` is the quoted key, which the MCP handler serves as `Error: 'url'`"
@@ -106,7 +106,7 @@ fn an_unparseable_platforms_column_is_an_empty_group() {
         ))
         .expect("seed group");
 
-    let rows = groups(&dir.join("analytics.db")).expect("no raise");
+    let rows = groups(&dir.join("analytics.db"), false).expect("no raise");
     assert_eq!(rows.len(), 1);
     let row = serde_json::to_value(xpst_config::output::to_json(&rows[0])).expect("json");
     assert_eq!(row["platforms"], serde_json::json!({}));
@@ -127,7 +127,7 @@ fn the_newest_group_comes_first() {
             .expect("seed group");
     }
 
-    let rows = groups(&dir.join("analytics.db")).expect("read");
+    let rows = groups(&dir.join("analytics.db"), false).expect("read");
     let hashes: Vec<String> = rows
         .iter()
         .map(|row| {

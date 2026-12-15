@@ -26,9 +26,9 @@ That is a structural property here, not a review checklist:
 
 Every tool here answers from files the engine already wrote, or writes one of
 those files itself. None opens a socket. The four schedule writers are the
-mutating half of that set: they are consent-gated exactly as Python gates them
-(`xpst_schedule_pause` is deliberately *not* gated — stopping a queue is always
-safe).
+mutating half of that set and are all consent-gated — including
+`xpst_schedule_pause`, which writes `schedule.paused.json` (see *Consent
+tiering* below for why that differs from Python).
 
 | Tool | Store | Notes |
 |---|---|---|
@@ -47,7 +47,7 @@ safe).
 | `xpst_capabilities` | captured provider catalog + content contract | `canonical_provider_catalog()` projected to `name`/`display_name`/`roles`/`capabilities`/`state`/`docs_url`, plus `capability_document()` verbatim. Offline: every live-derived fact is `null`. |
 | `xpst_followers` | `analytics.db` | `latest_followers()` + `follower_history(limit=7)`: per-platform count, growth and history, oldest first. |
 | `xpst_activity` | `state.json` | `posted_videos.<id>.errors.<platform>` flattened to one row per (video, platform) with the `retry`/`review` action. Compact render, as Python's handler does. |
-| `xpst_byo_app` | credential store, `config.yaml` | `byo_status()` / `byo_status_for_platform()`, plus the two writers (`store_byo_app` / `clear_byo_app`). The secret goes only to the encrypted store; the payload carries a 4-char id tail. Not consent-gated, exactly as in Python. |
+| `xpst_byo_app` | credential store, `config.yaml` | `byo_status()` / `byo_status_for_platform()`, plus the two writers (`store_byo_app` / `clear_byo_app`). The secret goes only to the encrypted store; the payload carries a 4-char id tail. Tiered per call: the status read is free, the two writers are gated because they rewrite `config.yaml`. |
 | `xpst_preflight` | `config.yaml`, credential store, quota ledger, ffprobe | The composite: `resolve_targets`, `content_verdict`, `PostPreflightService.plan` and `build_route_plan` in one document. Never uploads, never touches the network. |
 | `xpst_post` | `config.yaml`, credential store, quota ledger, ffprobe | `_handle_post()` with `dry_run: true`: the resolved destination set, the content verdict, the per-destination route plan, the ingest plan, the visibility advisories and the posting-window deferral, composed by `xpst-publish` into the pipeline's `plan`/`confirm`. Never uploads, never touches the network, never writes the limits ledger. The document is NOT the CLI's: a 100-character caption preview, no `items`/`target_source`/`visibility`/`video_mode`, a `plan` and an `error` object, `network_calls: false`, and every plan blocker (the CLI de-duplicates). Without `dry_run` it answers `not_implemented` — the provider adapters are tranche 5. |
 | `xpst_auth_start` | captured provider registry | The human-only auth plan: `platform`, `status: human_action_required`, `browser_opened: false`, the `xpst connect <platform>` command and the provider's docs URL. Never opens a browser, never accepts a secret. Compact render, as Python's handler does. |
@@ -108,30 +108,66 @@ disagree about the ported set.
 
 Ported from `_guardrail_block()` in the Python server, message for message.
 
-- Every tool carries a `read_only` classification. Mutating tools are exactly
-  the Python `_MUTATING_TOOLS` set (`guard.rs`), asserted against that source by
-  the parity test.
-- One tool is tiered per **call**, not per name: `xpst_publish_job` with
-  `action: "status"` or `action: "list"` reads the local job ledger and is free,
-  while `create`/`cancel` — and any call whose `action` is absent or
-  unrecognised — are gated exactly like a mutation (`READ_ONLY_ACTIONS`, also
-  asserted against the Python `_READ_ONLY_ACTIONS` by the parity test).
-- `XPST_MCP_READONLY=1` refuses every mutating call outright. It does not refuse
-  reads, so the `xpst_publish_job` read actions stay available under it.
-- Without `XPST_MCP_ALLOW_MUTATIONS=1`, mutating calls are refused by default.
+- Every tool carries a `Consent` tier, and the tier is decided by **what the
+  handler actually does** — not by what the Python registry happens to list. A
+  tool that writes to disk is gated even when Python left it out of
+  `_MUTATING_TOOLS`, because `XPST_MCP_READONLY=1` is a promise that the server
+  cannot change the operator's profile, and a tool that rewrites `config.yaml`
+  breaks it whether or not the write reaches a platform.
+- `guard::MUTATING_TOOLS` is still the Python `_MUTATING_TOOLS` set, asserted
+  against that source by the parity test — it is the *documented* contract, not
+  the enforced tier. The parity test allows a tool to be gated **harder** than
+  Python gates it, never less, and names each divergence with the write that
+  justifies it.
+- Several tools are tiered per **call**, by a predicate over their own arguments
+  (`Consent::ReadOnlyWhen`), so the guard reads the same field the handler
+  branches on:
+  - `xpst_publish_job`: `action: "status"`/`"list"` read the local job ledger;
+    `create`/`cancel` — and any call whose `action` is absent or unrecognised —
+    are gated.
+  - `xpst_run`, `xpst_post`, `xpst_backfill`, `xpst_delete`,
+    `xpst_failures_retry`: `dry_run: true` only. A non-boolean truthy value is
+    NOT a dry run, because the handlers read it with `as_bool()`.
+  - `xpst_analytics`: `live: false` only.
+  - `xpst_byo_app`: a status read only. `app_id`/`app_secret`/`clear` write the
+    credential store and `config.yaml`, so they are gated.
+- `XPST_MCP_READONLY=1` refuses every gated call outright. It does not refuse
+  reads, so the per-call read halves stay available under it.
+- Without `XPST_MCP_ALLOW_MUTATIONS=1`, gated calls are refused by default.
 - `XPST_MCP_REQUIRE_CONFIRM=1` allows them only when the call carries
   `"confirm": true`.
 - The guard runs **before** dispatch, so a refused call never reaches a handler.
-  Pausing the schedule queue and the `xpst_setup_*` onboarding transaction are
-  deliberately *not* gated — stopping posts is always safe and first-run setup
-  happens before an operator opts into mutations, exactly as in Python.
+- **Read-only mode also confines the reads that write.** The guard refuses the
+  write tools, but several reads have a write on their normal path: `config()`
+  materializes a first-run `config.yaml`, the quota ledger is converged and
+  re-saved, and `analytics.db` is created and migrated on open. Under
+  `XPST_MCP_READONLY=1` the server hands handlers a read-only `ToolContext`,
+  which skips each of those and answers from what is already on disk.
+- **Gated harder than Python, deliberately:** `xpst_byo_app`,
+  `xpst_setup_start`, `xpst_setup_resume`, `xpst_setup_reset`,
+  `xpst_schedule_pause` and `xpst_analytics`'s live half. Python's carve-outs
+  ("stopping posts is always safe", "first-run setup happens before an operator
+  opts into mutations") are about the POSTING consent; they are wrong about the
+  WRITE, which is what a read-only server promises to prevent.
+  `xpst_setup_status` only reads and stays free.
+
+## Per-destination failures are error results
+
+A call that attempted at least one destination and published none is an
+`isError` result carrying the handler's own document, so an agent that only
+checks `isError` cannot read a failed run as a completed one. This covers
+`xpst_run`, `xpst_backfill`, `xpst_post`, `xpst_delete` (nothing removed),
+`xpst_disconnect` (unknown platform) and the live-publish guard refusals. A run
+that published at least one destination stays a success with a `partial` status,
+and a run with nothing to do stays a success — nothing failed.
 
 ## Tests
 
 | File | What it proves |
 |---|---|
 | `tests/parity.rs` | Rust names equal the Python names, in order; the fixture is not stale; every implemented schema has `additionalProperties: false`; consent tiers match `_MUTATING_TOOLS`; every stub answers `not_implemented`; the ported set is this README's set. |
-| `tests/guard.rs` | Default denial, read-only precedence, confirm-per-call, and the un-gated carve-outs. |
+| `tests/guard.rs` | Default denial, read-only precedence, confirm-per-call, and which tools are gated. |
+| `tests/consent.rs` | The audit's acceptance test: read-only mode refuses every audited writer and leaves the profile byte-identical, full mode still performs each write, the reads that write are confined, and a per-destination failure is an `isError` result. |
 | `tests/tools.rs` | Each ported tool against a fixture store: masking, statistics, cooldowns, schedule ordering/pause/snapshots, provider catalog. |
 | `tests/stdio_smoke.rs` | The real binary speaks MCP: initialize, tools/list (47 tools), a successful call, a consent refusal, and a `not_implemented` refusal. |
 

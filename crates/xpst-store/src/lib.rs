@@ -67,4 +67,7 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("store configuration: {0}")]
     Config(String),
+    /// The ledger does not exist and the caller asked for a read-only open.
+    #[error("no ledger at {0}")]
+    NotFound(String),
 }

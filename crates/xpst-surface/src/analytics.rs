@@ -1345,8 +1345,21 @@ pub enum PlatformFilter<'a> {
 /// paginated `playlistItems` walk), so this build answers `unverifiable` for
 /// it — the same verdict Python reaches when the check cannot run.
 pub fn outcome_report(config_dir: &Path, now: jiff::Timestamp) -> Value {
+    outcome_report_with(config_dir, now, false)
+}
+
+/// [`outcome_report`] with the ledger open mode passed in.
+///
+/// `read_only` opens an existing ledger without creating or migrating it, so a
+/// read-only server never writes `analytics.db` just to answer a report.
+pub fn outcome_report_with(config_dir: &Path, now: jiff::Timestamp, read_only: bool) -> Value {
     let db = config_dir.join("analytics.db");
-    let (all_rows, runs) = match xpst_store::Store::open(&db) {
+    let opened = if read_only {
+        xpst_store::Store::open_read_only(&db)
+    } else {
+        xpst_store::Store::open(&db)
+    };
+    let (all_rows, runs) = match opened {
         Ok(store) => {
             let rows = store
                 .latest(None)
@@ -1393,8 +1406,31 @@ pub fn outcome_report(config_dir: &Path, now: jiff::Timestamp) -> Value {
 /// outcome report always covers every platform in [`PLATFORM_ORDER`], because
 /// that is the document the UI renders.
 pub fn payload(config_dir: &Path, filter: PlatformFilter<'_>) -> Result<Value, AnalyticsError> {
+    payload_with(config_dir, filter, false)
+}
+
+/// [`payload`] with the ledger open mode passed in.
+///
+/// `read_only` opens an existing ledger without creating or migrating it; a
+/// profile with no `analytics.db` answers the empty report instead of
+/// materialising one.
+pub fn payload_with(
+    config_dir: &Path,
+    filter: PlatformFilter<'_>,
+    read_only: bool,
+) -> Result<Value, AnalyticsError> {
     let db = config_dir.join("analytics.db");
-    let store = xpst_store::Store::open(&db).map_err(AnalyticsError::store)?;
+    let store = if read_only {
+        match xpst_store::Store::open_read_only(&db) {
+            Ok(store) => store,
+            Err(xpst_store::StoreError::NotFound(_)) => {
+                return Ok(empty_report(config_dir, filter));
+            }
+            Err(error) => return Err(AnalyticsError::store(error)),
+        }
+    } else {
+        xpst_store::Store::open(&db).map_err(AnalyticsError::store)?
+    };
 
     let latest_rows = match filter {
         PlatformFilter::Unmatchable => Vec::new(),
@@ -1414,7 +1450,7 @@ pub fn payload(config_dir: &Path, filter: PlatformFilter<'_>) -> Result<Value, A
     let snapshot_count = store.snapshot_count().map_err(AnalyticsError::store)?;
 
     // `outcome_report()` reads the WHOLE ledger, not the filtered view.
-    let report = outcome_report(config_dir, jiff::Timestamp::now());
+    let report = outcome_report_with(config_dir, jiff::Timestamp::now(), read_only);
 
     // `per_platform` from the (possibly filtered) `latest` rows.
     let mut per_platform = xpst_config::Mapping::new();
@@ -1590,6 +1626,67 @@ pub fn payload(config_dir: &Path, filter: PlatformFilter<'_>) -> Result<Value, A
         ),
         ("outcome_report", report),
     ]))
+}
+
+/// The report a profile with no ledger answers.
+///
+/// `AnalyticsStore.__init__` creates the file, so the shipped handler answers
+/// this shape for a fresh profile: no rows, no snapshots, and the outcome
+/// report built from an empty ledger. A read-only server cannot create the
+/// file, so it answers the same document from the absence rather than an error.
+fn empty_report(config_dir: &Path, filter: PlatformFilter<'_>) -> Value {
+    let report = outcome_report_with(config_dir, jiff::Timestamp::now(), true);
+    let report_platforms = match report.get("platforms") {
+        Some(Value::Mapping(map)) => map.clone(),
+        _ => xpst_config::Mapping::new(),
+    };
+    let mut collection_statuses = xpst_config::Mapping::new();
+    for name in PLATFORM_ORDER {
+        let entry = match report_platforms.get(name) {
+            Some(Value::Mapping(map)) => map.clone(),
+            _ => continue,
+        };
+        let mut block = xpst_config::Mapping::new();
+        block.insert(
+            Value::String("status".into()),
+            string(
+                entry
+                    .get("collection_status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown"),
+            ),
+        );
+        block.insert(
+            Value::String("source".into()),
+            entry
+                .get("collection_status_source")
+                .cloned()
+                .unwrap_or_else(null),
+        );
+        let error = match entry.get("recorded_collection_error") {
+            Some(value) if truthy_cfg(Some(value)) => value.clone(),
+            _ => entry.get("collection_error").cloned().unwrap_or_else(null),
+        };
+        block.insert(Value::String("error".into()), error);
+        block.insert(
+            Value::String("last_attempt_at".into()),
+            entry
+                .get("last_collection_attempt_at")
+                .cloned()
+                .unwrap_or_else(null),
+        );
+        collection_statuses.insert(Value::String(name.to_string()), Value::Mapping(block));
+    }
+    // The filter is honoured in shape, not in rows: there are none to filter.
+    let _ = filter;
+    object(vec![
+        ("live", boolean(false)),
+        ("snapshot_count", integer(0)),
+        ("platforms", Value::Mapping(xpst_config::Mapping::new())),
+        ("collection_status", Value::Mapping(collection_statuses)),
+        ("posts", array(Vec::new())),
+        ("outcome_report", report),
+    ])
 }
 
 #[cfg(test)]

@@ -46,7 +46,7 @@ pub fn run(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| Path::new(".").to_path_buf());
     let db = dir.join("analytics.db");
-    let payload = xpst_surface::best_time::payload(&db, platform.as_deref());
+    let payload = xpst_surface::best_time::payload(&db, platform.as_deref(), false);
 
     if json_mode {
         let _ = writeln!(out, "{}", python_pretty_json_cfg(&payload));

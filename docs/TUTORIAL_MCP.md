@@ -416,16 +416,39 @@ List all knowledge areas and their entries.
 
 ### Read-Only Mode
 
-Set `XPST_MCP_READONLY=true` to restrict the MCP server to read-only tools only:
+Set `XPST_MCP_READONLY=true` to confine the MCP server to reads. It refuses every
+tool that writes to disk, and it also confines the reads that have a write on
+their normal path (a first-run `config.yaml`, the converged quota ledger, a
+created `analytics.db`), so the operator's profile is left byte-identical:
 
-- ✅ `xpst_status`, `xpst_health`, `xpst_analytics`, `xpst_cross_post_analytics`, `xpst_followers`, `xpst_best_time`, `xpst_security_audit`, `xpst_suggest_caption`, `xpst_transcript`, `xpst_search`, `xpst_config_show`, `xpst_auth_status`, `xpst_providers`, `xpst_schedule_list`, `kb_query`, `kb_areas`
-- ❌ `xpst_run`, `xpst_post`, `xpst_delete`, `xpst_backfill`, `xpst_schedule_add`, `xpst_schedule_cancel`, `xpst_failures_retry`, `messenger_send`, `messenger_set_rules`, `xpst_messenger_check_comments`, `xpst_disconnect`, `kb_add`, `kb_organize`
+- ✅ `xpst_status`, `xpst_health`, `xpst_analytics` (`live: false`),
+  `xpst_cross_post_analytics`, `xpst_followers`, `xpst_best_time`,
+  `xpst_security_audit`, `xpst_suggest_caption`, `xpst_transcript`,
+  `xpst_search`, `xpst_config_show`, `xpst_auth_status`, `xpst_providers`,
+  `xpst_schedule_list`, `xpst_setup_status`, `kb_query`, `kb_areas`
+- ❌ `xpst_run`, `xpst_post`, `xpst_delete`, `xpst_backfill`,
+  `xpst_schedule_add`, `xpst_schedule_cancel`, `xpst_schedule_pause`,
+  `xpst_schedule_resume`, `xpst_failures_retry`, `messenger_send`,
+  `messenger_set_rules`, `xpst_messenger_check_comments`, `xpst_disconnect`,
+  `xpst_byo_app` (store/clear), `xpst_setup_start`, `xpst_setup_resume`,
+  `xpst_setup_reset`, `kb_add`, `kb_organize`
 
-Read-only mode blocks *mutations*, not reads. One tool is tiered per call:
-`xpst_publish_job` with `action: "status"` or `action: "list"` reads the local
-job ledger and stays available under `XPST_MCP_READONLY`; its `create` and
-`cancel` actions are refused exactly like the tools above, and so is any call
-whose `action` is absent or unrecognised (fail-closed).
+Read-only mode blocks *writes*, not reads. Several tools are tiered per call, so
+their read half stays available:
+
+- `xpst_publish_job` with `action: "status"` or `action: "list"` reads the local
+  job ledger; `create` and `cancel` are refused, and so is any call whose
+  `action` is absent or unrecognised (fail-closed).
+- `xpst_run`, `xpst_post`, `xpst_backfill`, `xpst_delete` and
+  `xpst_failures_retry` with `dry_run: true` — the shipped handlers' own
+  side-effect-free plan. A non-boolean truthy value is NOT a dry run.
+- `xpst_analytics` with `live: false` (the default).
+- `xpst_byo_app` as a status read (no `app_id`, `app_secret` or `clear`).
+
+`xpst_schedule_pause` is gated here although the Python server leaves it out of
+`_MUTATING_TOOLS`: pausing writes `schedule.paused.json`, and the only way back
+(`xpst_schedule_resume`) is gated, so an ungated pause would be a one-way write
+under a read-only server.
 
 ### Confirmation Mode
 
@@ -440,8 +463,21 @@ The following tools are classified as **mutating** (can change state):
 - `xpst_delete` — Deletes the post on the platform(s) and removes the local record (per-destination outcome: deleted / soft_hidden / pending / unsupported)
 - `xpst_backfill` — Retries failed posts
 - `xpst_schedule_add` — Creates schedules
+- `xpst_schedule_pause` / `xpst_schedule_resume` — Writes / removes `schedule.paused.json`
+- `xpst_byo_app` — Stores or clears a BYO developer app (rewrites `config.yaml`)
+- `xpst_setup_start` / `xpst_setup_resume` / `xpst_setup_reset` — Writes or deletes `setup_transaction.json`
 - `kb_add` — Adds to knowledge base
 - `kb_organize` — Reorganizes knowledge base
+
+### Per-Destination Failures Are Error Results
+
+A call that attempted at least one destination and published none answers
+`isError: true` with the handler's own document as the body, so an agent that
+only checks `isError` cannot read a failed run as a completed one. This covers
+`xpst_run`, `xpst_backfill`, `xpst_post`, `xpst_delete` (nothing removed) and
+`xpst_disconnect` (unknown platform). A run that published at least one
+destination stays a success with a `partial` status, and a run with nothing to
+do stays a success — nothing failed.
 
 ### Credential Safety
 

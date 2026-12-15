@@ -240,8 +240,11 @@ pub fn cancel(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> 
 
 /// `_handle_schedule_pause` — `ScheduleManager.pause`.
 ///
-/// Not in Python's `_MUTATING_TOOLS`: stopping a queue is always safe, so an
-/// agent never needs consent to halt one. The registry row keeps that split.
+/// `Consent::Mutating`: pausing writes `schedule.paused.json`. Python leaves it
+/// out of `_MUTATING_TOOLS` ("stopping posts is always safe"), which is true of
+/// the POSTING effect and false of the WRITE — under `XPST_MCP_READONLY=1` an
+/// agent could still create the marker, and the only way back
+/// (`xpst_schedule_resume`) is gated.
 pub fn pause(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let reason = match arguments.get("reason") {
         Some(value) if truthy(Some(value)) => python_str(value),
