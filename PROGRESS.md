@@ -16,3 +16,6 @@ state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a
 state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
 chunk 5, commit: see git log (this commit), test: cargo test -p xpst-provider-x = 139 passed (75 unit, 43 publish_path, 8 rate_limit_c09 new, 6 readback_delete, 5 live_transport, 2 oauth1_vectors); cargo test -p xpst-publish = 199 passed (baseline 198 + 1 new x_rate_limit_c09 adapter test)
 state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+chunk 6, commit: see git log (this commit), test: cargo test -p xpst-provider-instagram = 131 passed (68 unit incl. 1 new capability, 15 readback_delete new, 30 publish, 13 unconfirmed, 5 live_transport); cargo test -p xpst-publish = 204 passed (baseline 199 + 5 new instagram_readback_delete)
+state.json before: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d
+state.json after: 25b04c1bc4a68a8f5d520103036d2431e65d8e6d07b665d6b903eb79e8b8a60d

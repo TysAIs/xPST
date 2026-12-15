@@ -71,6 +71,11 @@ pub struct CapabilityDeclaration {
     pub max_mentions: usize,
     pub max_carousel_children: usize,
     pub max_posts_per_day: u32,
+    /// Whether the platform API can delete a published post. Instagram's
+    /// cannot (`H-15`): there is no Graph endpoint for it.
+    pub supports_delete: bool,
+    /// One factual sentence on the delete limit, served verbatim by surfaces.
+    pub delete_note: &'static str,
     /// One sentence on the access gate, so a caller knows this is not a
     /// self-serve API.
     pub note: &'static str,
@@ -95,6 +100,8 @@ pub fn declaration() -> CapabilityDeclaration {
         max_mentions: limits::MAX_MENTIONS,
         max_carousel_children: limits::MAX_CAROUSEL_CHILDREN,
         max_posts_per_day: limits::MAX_POSTS_PER_DAY,
+        supports_delete: false,
+        delete_note: crate::readback::UNSUPPORTED_DELETE_MESSAGE,
         note: "Instagram publishing needs an Instagram professional account and a Meta app with \
                instagram_content_publish; posting is gated, not self-serve.",
     }
@@ -129,6 +136,16 @@ mod tests {
     fn a_public_image_url_is_accepted_by_the_declaration() {
         let source = MediaSource::PublicUrl("https://cdn.example.com/p.jpg".to_string());
         assert!(local_image_refusal(&source).is_none());
+    }
+
+    #[test]
+    fn the_declaration_says_instagram_cannot_delete() {
+        let declaration = declaration();
+        assert!(!declaration.supports_delete);
+        assert_eq!(
+            declaration.delete_note,
+            "Instagram Graph API does not support deleting published media; delete it in the Instagram app."
+        );
     }
 
     #[test]
