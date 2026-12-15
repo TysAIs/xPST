@@ -9,8 +9,11 @@
 //! the platform did not confirm never tombstones the record as gone.
 //!
 //! The live guard and the confirmation flag live on the surfaces (CLI, MCP,
-//! HTTP API); this module performs no guard decision and no network I/O of
-//! its own — callers hand it the provider outcome they already obtained.
+//! HTTP API); the guard decision itself stays there. What C10b adds below
+//! is the missing credential-to-adapter half: [`LiveDeleter`], the one
+//! delete call every surface makes, implemented by each publish adapter
+//! and built from the credential store by
+//! [`crate::live::build_live_deleter`].
 
 use xpst_state::StateManager;
 
@@ -224,4 +227,138 @@ pub fn settle_local(
             }
         }
     }
+}
+
+// ── C10b: the credential-to-adapter delete path ─────────────────────────
+
+/// The code a surface reports when a live delete arrives without the
+/// explicit confirmation flag (C10: "checks LiveGuard + confirmation flag
+/// unless --dry-run").
+pub const DELETE_CONFIRMATION_REQUIRED: &str = "DELETE_CONFIRMATION_REQUIRED";
+
+/// The code a surface reports when a destination has no credential, so no
+/// adapter could be built for it. The local record is left untouched.
+pub const DELETE_NOT_CONFIGURED: &str = "DELETE_NOT_CONFIGURED";
+
+/// The explicit-confirmation rule every surface applies (C10b): a live
+/// (non-dry-run) delete without the confirmation flag is refused before
+/// any adapter is built or any record settles. The salvage/C10 texts name
+/// the flag but do not state an opt-out semantic, so the safer reading is
+/// chosen: refuse without the flag. A dry run contacts nothing and needs
+/// no confirmation. Returns the refusal sentence, or `None` when the call
+/// may proceed.
+#[must_use]
+pub fn confirmation_refusal(confirmed: bool, dry_run: bool) -> Option<&'static str> {
+    if dry_run || confirmed {
+        None
+    } else {
+        Some(
+            "a live delete needs the explicit confirmation flag (CLI --yes, MCP              confirm=true, API confirm=true); nothing was deleted and the local record              is unchanged",
+        )
+    }
+}
+
+impl CanonicalDeleteOutcome {
+    /// The short outcome word the surfaces serve (`deleted` / `refused` /
+    /// `pending`).
+    #[must_use]
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Deleted { .. } => "deleted",
+            Self::Refused { .. } => "refused",
+            Self::Unconfirmed { .. } => "pending",
+        }
+    }
+
+    /// The provider's detail sentence, whichever arm carries it.
+    #[must_use]
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::Deleted { .. } => "",
+            Self::Refused { detail, .. } | Self::Unconfirmed { detail, .. } => detail,
+        }
+    }
+}
+
+impl LocalDeleteOutcome {
+    /// The short local-outcome word the surfaces serve.
+    #[must_use]
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Tombstoned => "tombstoned",
+            Self::SoftHidden => "soft_hidden",
+            Self::MarkedPending => "marked_pending",
+            Self::Untouched => "untouched",
+            Self::NoRecord => "no_record",
+        }
+    }
+}
+
+/// One live delete call, per destination. Implemented by the four publish
+/// adapters; a surface holds a `Box<dyn LiveDeleter>` built from the
+/// credential store and never names a provider crate itself.
+#[async_trait::async_trait]
+pub trait LiveDeleter: Send + Sync {
+    /// Delete one known platform post id and report the canonical outcome.
+    async fn delete_post(&self, post_id: &str) -> CanonicalDeleteOutcome;
+}
+
+#[async_trait::async_trait]
+impl<T> LiveDeleter for crate::bluesky::BlueskyPublisher<T>
+where
+    T: xpst_provider_bluesky::BlueskyTransport + Send + Sync,
+{
+    async fn delete_post(&self, post_id: &str) -> CanonicalDeleteOutcome {
+        from_bluesky(self.delete_known_id(post_id).await)
+    }
+}
+
+#[async_trait::async_trait]
+impl<F, T, E> LiveDeleter for crate::x::XPublisherAdapter<F>
+where
+    F: Fn() -> Result<T, E> + Send + Sync + 'static,
+    T: xpst_provider_x::Transport + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    async fn delete_post(&self, post_id: &str) -> CanonicalDeleteOutcome {
+        from_x(self.delete_known_id(post_id).await)
+    }
+}
+
+#[async_trait::async_trait]
+impl<T, C> LiveDeleter for crate::instagram::InstagramPublisherAdapter<T, C>
+where
+    T: xpst_provider_instagram::Transport + Send + Sync,
+    C: xpst_provider_instagram::Clock + Send + Sync,
+{
+    async fn delete_post(&self, post_id: &str) -> CanonicalDeleteOutcome {
+        from_instagram(self.delete_known_id(post_id).await)
+    }
+}
+
+#[async_trait::async_trait]
+impl<T, K, R> LiveDeleter for crate::youtube::YouTubePublisher<T, K, R>
+where
+    T: xpst_provider_youtube::Transport + Send + Sync,
+    K: xpst_provider_youtube::TokenSource + Send + Sync,
+    R: Send + Sync,
+{
+    async fn delete_post(&self, post_id: &str) -> CanonicalDeleteOutcome {
+        from_youtube(self.delete_known_id(post_id).await)
+    }
+}
+
+/// Delete one destination through its adapter and settle the local record
+/// through [`settle_local`]: the whole C10/C10b orchestration in one call,
+/// platform outcome and local outcome reported separately.
+pub async fn delete_and_settle(
+    deleter: &dyn LiveDeleter,
+    manager: &mut StateManager,
+    video_id: &str,
+    platform: &str,
+    post_id: &str,
+) -> Result<(CanonicalDeleteOutcome, LocalDeleteOutcome), xpst_state::StateError> {
+    let outcome = deleter.delete_post(post_id).await;
+    let local = settle_local(manager, video_id, platform, &outcome)?;
+    Ok((outcome, local))
 }

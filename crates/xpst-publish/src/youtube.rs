@@ -977,6 +977,75 @@ pub fn live_publisher_refreshing_with_mode(
     }
 }
 
+/// Known-id delete wiring (C10b): the provider delete call the surfaces
+/// reach through [`crate::delete::LiveDeleter`].
+impl<T, K, R> YouTubePublisher<T, K, R>
+where
+    T: xpst_provider_youtube::Transport,
+    K: xpst_provider_youtube::TokenSource,
+{
+    /// Delete one known video id. The provider outcome is returned
+    /// verbatim: `Deleted { already_absent }` or `Pending` — never a
+    /// fabricated success.
+    pub async fn delete_known_id(&self, post_id: &str) -> xpst_provider_youtube::DeleteOutcome {
+        xpst_provider_youtube::delete_video(&self.transport, &self.tokens, post_id).await
+    }
+}
+
+/// Build the live deleter for a configured YouTube account from its token
+/// document (C10b). Mirrors [`live_publisher_refreshing_with_mode`]'s
+/// credential logic exactly — refreshing source when the document can
+/// refresh, the stored bearer token otherwise — but returns the concrete
+/// publisher as a [`crate::delete::LiveDeleter`] so the delete half, which
+/// the pipeline trait does not carry, stays reachable.
+pub fn live_deleter(
+    document: &serde_json::Value,
+) -> Result<Box<dyn crate::delete::LiveDeleter>, AdapterError> {
+    let token = document
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let refresh_token = document
+        .get("refresh_token")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if token.trim().is_empty() && refresh_token.trim().is_empty() {
+        return Err(AdapterError::Credential(NOT_CONFIGURED.to_owned()));
+    }
+    let transport = xpst_provider_youtube::HttpTransport::live()
+        .map_err(|error| AdapterError::Transport(error.to_string()))?;
+    let build = || -> Result<_, AdapterError> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                AdapterError::Transport(format!("no runtime for the token source: {error}"))
+            })?;
+        runtime
+            .block_on(xpst_provider_youtube::token::refreshing_source(
+                document, &SCOPES,
+            ))
+            .map_err(|error| AdapterError::Credential(error.to_string()))
+    };
+    let source = match tokio::runtime::Handle::try_current() {
+        Ok(_) => tokio::task::block_in_place(build),
+        Err(_) => build(),
+    };
+    match source {
+        Ok(Some(source)) => Ok(Box::new(YouTubePublisher::new(transport, source))
+            as Box<dyn crate::delete::LiveDeleter>),
+        Ok(None) if token.trim().is_empty() => {
+            Err(AdapterError::Credential(EXPIRED_OR_INVALID.to_owned()))
+        }
+        Ok(None) => Ok(
+            Box::new(YouTubePublisher::new(transport, FixedToken::new(token)))
+                as Box<dyn crate::delete::LiveDeleter>,
+        ),
+        Err(error) => Err(error),
+    }
+}
+
 /// A `Transport` that answers from a script, for the behaviour proof.
 ///
 /// It validates every canned response against the upload path's documented

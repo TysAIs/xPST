@@ -943,12 +943,48 @@ impl StateManager {
     }
 }
 
+/// Resolve a record from the state document by internal id, platform post
+/// id, or post URL (C10b dedupe): the ONE resolution the surfaces share.
+///
+/// A platform post id matches only on exact equality with the recorded
+/// `id`/`post_id`; a URL (or bare id) matches a recorded URL only through
+/// [`anchored_url_match`] — exact URL, identical AT-URI, or exact final
+/// path segment. The surfaces' old private copies matched with
+/// `wanted.ends_with(&id)`, a substring rule that could resolve a short
+/// id to the wrong record; that rule is gone.
+pub fn resolve_record(state: &Value, video_id: &str) -> Option<(String, Value)> {
+    let videos = state.get("posted_videos")?.as_object()?;
+    let wanted = video_id.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    if let Some(record) = videos.get(wanted) {
+        return Some((wanted.to_owned(), record.clone()));
+    }
+    for (key, record) in videos {
+        let Some(posted) = record.get("posted_to").and_then(Value::as_object) else {
+            continue;
+        };
+        for entry in posted.values() {
+            let id = PostEntry::value_post_id(entry);
+            if !id.is_empty() && id == wanted {
+                return Some((key.clone(), record.clone()));
+            }
+            let url = PostEntry::value_url(entry);
+            if !url.is_empty() && anchored_url_match(&url, wanted) {
+                return Some((key.clone(), record.clone()));
+            }
+        }
+    }
+    None
+}
+
 /// Anchored URL/ID matching for `find_video_id_by_platform_post` (C10):
 /// a candidate matches a recorded URL only when it IS the URL, or equals the
 /// URL's final path segment, or is an AT-URI identical to the recorded URL.
 /// A bare substring (`candidate in url`) is never a match: a short id that
 /// happens to appear inside another post's URL must not resolve to it.
-fn anchored_url_match(url: &str, candidate: &str) -> bool {
+pub fn anchored_url_match(url: &str, candidate: &str) -> bool {
     if url == candidate {
         return true;
     }

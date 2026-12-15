@@ -1594,6 +1594,73 @@ pub fn build_live_adapter(
     }
 }
 
+/// Build the live deleter for one destination, or `None` when its
+/// credential is missing (C10b).
+///
+/// The delete twin of [`build_live_adapter`]: the SAME credential reads,
+/// so a destination's publish and delete can never disagree about which
+/// credential it needs. Instagram again always builds (a configured-but-
+/// refusing adapter), because its honest answer is `Unsupported`, not a
+/// missing credential.
+#[must_use]
+pub fn build_live_deleter(
+    view: &xpst_surface::config_view::ConfigView,
+    config_dir: &Path,
+    platform: &str,
+) -> Option<Box<dyn crate::delete::LiveDeleter>> {
+    let store = xpst_auth::credentials::CredentialStore::new(config_dir);
+    match platform {
+        "bluesky" => {
+            let service = view.python_text("bluesky", "service");
+            let identifier = {
+                let from_store = store.retrieve("bluesky_identifier").unwrap_or_default();
+                if from_store.trim().is_empty() {
+                    view.python_text("bluesky", "identifier")
+                } else {
+                    from_store
+                }
+            };
+            let app_password = store.retrieve("bluesky_app_password").unwrap_or_default();
+            crate::bluesky::live_publisher_persistent(
+                &service,
+                &identifier,
+                &app_password,
+                config_dir,
+            )
+            .ok()
+            .map(|publisher| Box::new(publisher) as Box<dyn crate::delete::LiveDeleter>)
+        }
+        "youtube" => {
+            let document = youtube_token_document(view, &store)?;
+            crate::youtube::live_deleter(&document).ok()
+        }
+        "x" => {
+            let credentials = xpst_provider_x::Credentials::new(
+                view.python_text("x", "api_key"),
+                view.python_text("x", "api_secret"),
+                view.python_text("x", "access_token"),
+                view.python_text("x", "access_token_secret"),
+            );
+            let account = view.python_text("x", "username");
+            let account = if account.trim().is_empty() {
+                "default".to_owned()
+            } else {
+                account
+            };
+            crate::x::live_publisher(credentials, &account)
+                .ok()
+                .map(|publisher| Box::new(publisher) as Box<dyn crate::delete::LiveDeleter>)
+        }
+        "instagram" => {
+            let user_id = instagram_user_id(view);
+            let token = instagram_access_token(&store);
+            Some(Box::new(crate::instagram::live_publisher(&user_id, &token))
+                as Box<dyn crate::delete::LiveDeleter>)
+        }
+        _ => None,
+    }
+}
+
 /// The Instagram professional account id.
 ///
 /// `accounts.instagram.user_id` is the canonical key; `graph_ig_user_id` and
