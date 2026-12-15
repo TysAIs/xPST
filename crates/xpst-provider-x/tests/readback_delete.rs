@@ -29,7 +29,7 @@ impl Transport for FakeTransport {
         self.requests.push(request.clone());
         self.responses
             .pop_front()
-            .unwrap_or_else(|| Err(TransportError::Timeout))
+            .unwrap_or(Err(TransportError::Timeout))
     }
 }
 fn credentials() -> Credentials {

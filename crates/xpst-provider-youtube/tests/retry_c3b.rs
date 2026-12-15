@@ -92,8 +92,8 @@ impl RefreshingToken {
     }
 }
 impl TokenSource for RefreshingToken {
-    fn access_token(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send {
-        async move { Ok(AccessToken::new("ya29.old", None)) }
+    async fn access_token(&self) -> Result<AccessToken, TokenError> {
+        Ok(AccessToken::new("ya29.old", None))
     }
     fn force_refresh(&self) -> impl Future<Output = Result<AccessToken, TokenError>> + Send {
         *self.refreshes.lock().expect("token lock") += 1;
