@@ -10,10 +10,12 @@ verdict, readiness badge, refusal reason and error message derives from this
 document. A platform xPST has not proved against its documented API is *not*
 "supported".
 
-The Rust rebuild carries this document as data, but the live publish seam is a
-separate three-provider allowlist (`crates/xpst-publish/src/live.rs`), so a
-capability row can be `implemented` while no adapter exists — Instagram is the
-current example.
+The Rust rebuild carries this document as data (`crates/xpst-core/src/content.rs`),
+and the live publish seam is a separate four-provider allowlist
+(`crates/xpst-publish/src/live.rs`: bluesky, instagram, x, youtube). Every
+`implemented` row in the Rust capability table has a `DestinationPublisher`
+adapter in that allowlist today; a destination outside it is still refused with
+`DESTINATION_NOT_IMPLEMENTED` at publish time.
 
 This matrix is deliberately pessimistic. It records what the vendor documented on
 the check date, not what a blog post claimed or what the engine happened to make
@@ -112,7 +114,7 @@ two differ, this section wins because it is generated and pinned.
 |---|---|---|---|---|
 | YouTube | video | local upload | OAuth client + token; `enabled` | Two explicit modes, never guessed: short-form (Shorts, ≤ 60 s, square/vertical, `#shorts`) and long-form (resumable `videos.insert`, watch URL, ≤ 12 h / 256 GB) |
 | X | video, image, carousel, text | local upload | `auth_mode: cookies` (twikit session) or API v2 | Carousel = one media item per tweet, in order; text capped at 280 chars |
-| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The image path needs a public image URL and refuses a local file explicitly. Python engine only: the Rust engine's provider crate exists but has no `DestinationPublisher` adapter, so a live run refuses the whole batch with `DESTINATION_NOT_IMPLEMENTED`. |
+| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The image path needs a public image URL and refuses a local file explicitly. The Rust engine publishes Instagram through its `DestinationPublisher` adapter (`crates/xpst-publish/src/instagram.rs`, M1.2); a local feed image is refused before any network call with `instagram.image.needs_public_url`. Platform-side delete and readback are not on main yet — M1.3 (PR #162) adds them and is open, not merged. |
 | Threads | text, video | **public URL** | Graph token; `enabled` | Video must already be hosted at a public URL; a local file is refused before any network call. Python engine only; the Rust engine's Threads provider is a five-line stub and the plan refuses it. |
 | Facebook Page | video | local upload | Page token; `enabled` | Page only. Python engine only; the Rust engine has no Facebook provider crate and the plan refuses it. |
 | TikTok | video | local upload | Content Posting API app **or** browser profile (`publish_mode: browser`) | No carousel path; unaudited apps publish privately. Python engine only; the Rust engine's TikTok provider is a five-line stub and the plan refuses it. |
@@ -127,9 +129,19 @@ in this section.
 
 **Known inconsistency to fix, not to paper over**: the Threads row declares
 `media_transport: public_url` while Instagram's image path additionally requires a
-public URL without declaring it. The routing preview must compute transport per
-*destination and content type*, not per destination, or the Instagram image route
-will look publishable on a phone that cannot serve a public URL yet.
+public URL without declaring it. The Python engine's capability document still
+declares Instagram as `local_upload` (`accepts_local_media: true`), and its routing
+preview (`build_route_plan`) reports a local Instagram image as `posted` / "will
+publish". The Rust engine has the per-modality rule as data
+(`xpst_core::content::media_transport_for`: Instagram image = `public_url_only`,
+video = `local_file_or_public_url`, carousel = per child), but its planning-time
+blocker (`xpst_core::preflight::media_transport_blocker`) calls it with
+`content_type: None`, so the rule does not fire there either and the Rust route
+plan also accepts a local Instagram image; only the Instagram adapter refuses it,
+at publish time, with `instagram.image.needs_public_url`. The routing preview must
+compute transport per *destination and content type*, not per destination, or the
+Instagram image route will look publishable on a phone that cannot serve a public
+URL yet.
 
 ### Live stream relay — the ingest pillar
 
@@ -239,8 +251,10 @@ Consequences, recorded here because they drive the client architecture:
 - §3 is asserted in CI. Adding a destination to `capability_document()`, or a
   platform to `STREAM_INGEST_PATHS`, without updating this file fails
   `tests/test_platform_capability_matrix.py`.
-- The Rust rebuild turns this document into data (`xpst-provider` capability
-  descriptors) so a missing row fails a test instead of shipping as a silent gap.
+- The Rust rebuild carries this document as data (`xpst-core::content`'s
+  `DESTINATION_CONTENT_PROFILES`), enforced by `crates/xpst-core/tests/capability_truth.rs`
+  and `preflight_tables.rs`; the `xpst-provider` contract's `ProviderCapabilities`
+  type exists but no provider implements that trait yet.
 
 ## 8. References
 
