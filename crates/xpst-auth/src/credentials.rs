@@ -74,6 +74,28 @@ const MATERIAL_READ_RETRY_DELAYS: &[Duration] = &[
     Duration::from_millis(80),
 ];
 
+/// Backoff between key-material read attempts: the schedule and how to wait.
+///
+/// Production waits with [`std::thread::sleep`]. Tests inject a `wait` that
+/// drives the peer writer deterministically (a channel handshake) instead of
+/// racing it on the wall clock: a `sleep(10ms)` writer thread can be starved
+/// past the whole retry budget under a loaded test binary, which made the
+/// transient-torn test a ~30% flake.
+struct MaterialReadRetry<'a> {
+    delays: &'a [Duration],
+    wait: &'a dyn Fn(Duration),
+}
+
+impl MaterialReadRetry<'static> {
+    /// The production schedule: real sleeps, [`MATERIAL_READ_RETRY_DELAYS`].
+    fn production() -> Self {
+        Self {
+            delays: MATERIAL_READ_RETRY_DELAYS,
+            wait: &std::thread::sleep,
+        }
+    }
+}
+
 /// Bounded retries when a peer that won exclusive creation removes its file
 /// before this caller can read it back.
 const LOAD_OR_CREATE_MAX_ATTEMPTS: usize = 4;
@@ -185,20 +207,14 @@ impl CredentialStore {
                 })
             }
         };
-        let secret = match read_existing_material(
-            &self.dir.join(SECRET_FILE),
-            SECRET_BYTES,
-            MATERIAL_READ_RETRY_DELAYS,
-        ) {
+        let retry = MaterialReadRetry::production();
+        let secret = match read_existing_material(&self.dir.join(SECRET_FILE), SECRET_BYTES, &retry)
+        {
             Ok(ReadMaterial::Complete(bytes)) => bytes,
             Ok(ReadMaterial::Absent) => return Err(ReadError::MissingKeyMaterial { path }),
             Err(detail) => return Err(ReadError::Unreadable { path, detail }),
         };
-        let salt = match read_existing_material(
-            &self.dir.join(SALT_FILE),
-            SALT_BYTES,
-            MATERIAL_READ_RETRY_DELAYS,
-        ) {
+        let salt = match read_existing_material(&self.dir.join(SALT_FILE), SALT_BYTES, &retry) {
             Ok(ReadMaterial::Complete(bytes)) => bytes,
             Ok(ReadMaterial::Absent) => return Err(ReadError::MissingKeyMaterial { path }),
             Err(detail) => return Err(ReadError::Unreadable { path, detail }),
@@ -341,26 +357,26 @@ impl CredentialStore {
             name,
             len,
             publish_exclusive,
-            MATERIAL_READ_RETRY_DELAYS,
+            &MaterialReadRetry::production(),
             || {},
         )
     }
 
-    /// [`Self::load_or_create`] with injectable publisher, retry schedule, and
-    /// pre-publish hook so races (create landing between load miss and publish,
-    /// hard-link-unsupported fallback, transient torn reads) can be driven
-    /// deterministically in tests.
+    /// [`Self::load_or_create`] with injectable publisher, retry schedule and
+    /// wait, and pre-publish hook so races (create landing between load miss
+    /// and publish, hard-link-unsupported fallback, transient torn reads) can
+    /// be driven deterministically in tests.
     fn load_or_create_with(
         &self,
         name: &str,
         len: usize,
         mut publish: impl FnMut(&Path, &[u8]) -> Result<PublishOutcome, PublishError>,
-        retry_delays: &[Duration],
+        retry: &MaterialReadRetry<'_>,
         mut before_publish: impl FnMut(),
     ) -> Result<Vec<u8>, String> {
         let path = self.dir.join(name);
         for _ in 0..LOAD_OR_CREATE_MAX_ATTEMPTS {
-            match read_existing_material(&path, len, retry_delays)? {
+            match read_existing_material(&path, len, retry)? {
                 ReadMaterial::Complete(existing) => return Ok(existing),
                 ReadMaterial::Absent => {}
             }
@@ -381,7 +397,7 @@ impl CredentialStore {
             match outcome {
                 PublishOutcome::Created => return Ok(material),
                 PublishOutcome::AlreadyExists => {
-                    match read_existing_material(&path, len, retry_delays)? {
+                    match read_existing_material(&path, len, retry)? {
                         ReadMaterial::Complete(existing) => return Ok(existing),
                         ReadMaterial::Absent => {
                             // The peer that won the race removed its file
@@ -641,20 +657,20 @@ enum ReadMaterial {
 ///
 /// If the file exists with fewer than `expected_len` bytes, it may be an
 /// in-flight write from a non-atomic peer (or the `create_new` fallback on a
-/// filesystem without hard links). Retry briefly according to `retry_delays`
+/// filesystem without hard links). Retry briefly according to `retry.delays`
 /// before reporting truncation; complete files and `NotFound` misses never
 /// sleep.
 fn read_existing_material(
     path: &Path,
     expected_len: usize,
-    retry_delays: &[Duration],
+    retry: &MaterialReadRetry<'_>,
 ) -> Result<ReadMaterial, String> {
-    for attempt in 0..=retry_delays.len() {
+    for attempt in 0..=retry.delays.len() {
         match std::fs::read(path) {
             Ok(bytes) if bytes.len() == expected_len => return Ok(ReadMaterial::Complete(bytes)),
             Ok(bytes) if bytes.len() < expected_len => {
-                if attempt < retry_delays.len() {
-                    std::thread::sleep(retry_delays[attempt]);
+                if attempt < retry.delays.len() {
+                    (retry.wait)(retry.delays[attempt]);
                     continue;
                 }
                 return Err(format!(
@@ -1721,7 +1737,7 @@ mod tests {
                             publish_exclusive(path, data)
                         }
                     },
-                    MATERIAL_READ_RETRY_DELAYS,
+                    &MaterialReadRetry::production(),
                     || {
                         // Peer creates the file after our load miss and before
                         // our publish attempt runs.
@@ -1772,7 +1788,7 @@ mod tests {
                             SECRET_FILE,
                             SECRET_BYTES,
                             |_, _| Err(PublishError::HardLinkUnsupported),
-                            MATERIAL_READ_RETRY_DELAYS,
+                            &MaterialReadRetry::production(),
                             || {},
                         )
                         .expect("create_new fallback must succeed under concurrency")
@@ -1880,7 +1896,10 @@ mod tests {
                 SECRET_FILE,
                 SECRET_BYTES,
                 |_, _| Err(PublishError::Io("simulated ENOSPC".to_string())),
-                &[],
+                &MaterialReadRetry {
+                    delays: &[],
+                    wait: &|_| {},
+                },
                 || {
                     write_secret(&secret_path, &winner).unwrap();
                 },
@@ -1915,7 +1934,10 @@ mod tests {
                     SECRET_FILE,
                     SECRET_BYTES,
                     publish_exclusive,
-                    &[Duration::from_millis(1)],
+                    &MaterialReadRetry {
+                        delays: &[Duration::from_millis(1)],
+                        wait: &|_| {},
+                    },
                     || {},
                 )
                 .expect_err("torn/corrupt key material must be rejected");
@@ -1964,6 +1986,12 @@ mod tests {
     /// finishes writing all expected bytes shortly after creating the file)
     /// succeeds once the full material lands, both on initial read and after
     /// yielding to `AlreadyExists`.
+    ///
+    /// The peer writer is driven by a channel handshake, not a `sleep`: the
+    /// reader's retry wait asks the peer to finish and blocks until it has.
+    /// A `sleep(10ms)` writer thread could be starved past the whole retry
+    /// budget under a loaded test binary, which made this test a ~30% flake
+    /// on main CI while the production retry schedule was fine.
     #[test]
     fn a_transient_torn_file_that_completes_is_read_cleanly() {
         // Case 1: initial read sees partial bytes while a peer finishes writing.
@@ -1978,21 +2006,37 @@ mod tests {
         std::fs::write(&secret_path, [0xABu8; 10]).unwrap();
 
         let complete = vec![0xCDu8; SECRET_BYTES];
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-        let writer_barrier = std::sync::Arc::clone(&barrier);
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let writer_path = secret_path.clone();
         let writer_bytes = complete.clone();
         let writer = std::thread::spawn(move || {
-            writer_barrier.wait();
-            std::thread::sleep(Duration::from_millis(10));
+            go_rx
+                .recv()
+                .expect("the reader must ask the peer to finish the write");
             write_secret(&writer_path, &writer_bytes).unwrap();
+            done_tx.send(()).unwrap();
         });
 
-        barrier.wait();
+        let signalled = std::cell::Cell::new(false);
+        let wait = |_delay: Duration| {
+            if !signalled.replace(true) {
+                go_tx.send(()).unwrap();
+                done_rx.recv().expect("the peer writer must finish");
+            }
+        };
+        let retry = MaterialReadRetry {
+            delays: MATERIAL_READ_RETRY_DELAYS,
+            wait: &wait,
+        };
         let loaded = store
-            .load_or_create(SECRET_FILE, SECRET_BYTES)
+            .load_or_create_with(SECRET_FILE, SECRET_BYTES, publish_exclusive, &retry, || {})
             .expect("transient partial file that completes must succeed");
         writer.join().expect("writer thread panicked");
+        assert!(
+            signalled.get(),
+            "the reader must have observed the torn file and retried"
+        );
         assert_eq!(loaded, complete);
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -2007,23 +2051,43 @@ mod tests {
         std::fs::create_dir_all(store.dir()).unwrap();
         let secret_path = store.dir().join(SECRET_FILE);
         let complete = vec![0xEFu8; SECRET_BYTES];
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let writer_slot = std::sync::Mutex::new(None::<std::thread::JoinHandle<()>>);
+        let signalled = std::cell::Cell::new(false);
+        let wait = |_delay: Duration| {
+            if !signalled.replace(true) {
+                go_tx.send(()).unwrap();
+                done_rx.recv().expect("the peer writer must finish");
+            }
+        };
+        let retry = MaterialReadRetry {
+            delays: MATERIAL_READ_RETRY_DELAYS,
+            wait: &wait,
+        };
+        let go_rx = std::sync::Mutex::new(Some(go_rx));
+        let done_tx = std::sync::Mutex::new(Some(done_tx));
 
         let loaded = store
             .load_or_create_with(
                 SECRET_FILE,
                 SECRET_BYTES,
                 |_, _| Ok(PublishOutcome::AlreadyExists),
-                MATERIAL_READ_RETRY_DELAYS,
+                &retry,
                 || {
                     // Simulate a peer that just created the file (0 bytes) and
-                    // finishes writing 10 ms later.
+                    // finishes writing once the reader's retry asks it to.
                     std::fs::write(&secret_path, []).unwrap();
                     let path = secret_path.clone();
                     let bytes = complete.clone();
+                    let go_rx = go_rx.lock().unwrap().take().expect("one peer writer");
+                    let done_tx = done_tx.lock().unwrap().take().expect("one peer writer");
                     *writer_slot.lock().unwrap() = Some(std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(10));
+                        go_rx
+                            .recv()
+                            .expect("the reader must ask the peer to finish the write");
                         write_secret(&path, &bytes).unwrap();
+                        done_tx.send(()).unwrap();
                     }));
                 },
             )
@@ -2031,6 +2095,10 @@ mod tests {
         if let Some(handle) = writer_slot.lock().unwrap().take() {
             handle.join().expect("peer writer thread panicked");
         }
+        assert!(
+            signalled.get(),
+            "the loser must have observed the torn file and retried"
+        );
         assert_eq!(loaded, complete);
         let _ = std::fs::remove_dir_all(&dir);
     }
