@@ -10,6 +10,8 @@
   import { onMount } from "svelte";
   import { api, errorMessage } from "../lib/api.js";
   import { getApiToken, setDeviceToken } from "../lib/auth-token.js";
+  import { installAffordance, isIos, isStandalone, shareCapability } from "../lib/pwa.js";
+  import { shellAvailable } from "../lib/native.js";
   import {
     PHONE_STEPS,
     PHONE_VIEWPORT_PX,
@@ -43,6 +45,51 @@
   let media = $state(null);
   let mediaError = $state("");
   let caption = $state("");
+  let captionNotice = $state("");
+
+  // Installability is a TLS property (docs/MVP-CUT.md §3 M2): the phone screen
+  // states "Installable over HTTPS" over LAN HTTP instead of hiding the fact,
+  // and on iOS it names the Add to Home Screen path and the share limitation.
+  let promptEvent = $state(null);
+  let secureContext = $state(false);
+  let standalone = $state(false);
+  let ios = $state(false);
+  const install = $derived(
+    installAffordance({ secureContext, standalone, ios, shell: shellAvailable(), promptAvailable: Boolean(promptEvent) })
+  );
+  const share = $derived(shareCapability({ ios }));
+
+  function onBeforeInstallPrompt(event) {
+    event.preventDefault();
+    promptEvent = event;
+  }
+
+  async function installApp() {
+    if (!promptEvent) return;
+    const event = promptEvent;
+    promptEvent = null;
+    try {
+      await event.prompt();
+      const choice = await event.userChoice;
+      if (choice?.outcome === "accepted") standalone = true;
+    } catch {
+      /* a dismissed prompt leaves the honest state in place */
+    }
+  }
+
+  async function pasteCaption() {
+    captionNotice = "";
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        captionNotice = "The clipboard is empty.";
+        return;
+      }
+      caption = text;
+    } catch {
+      captionNotice = "This browser did not allow reading the clipboard; paste into the caption field instead.";
+    }
+  }
 
   let destinations = $state([]);
   let destinationsError = $state("");
@@ -68,6 +115,14 @@
   // the engine already holds: the true state, not a spinner and not a blank
   // compose screen. The plan id lives in the URL so a shared link works.
   onMount(resumePlan);
+
+  onMount(() => {
+    secureContext = Boolean(window.isSecureContext);
+    standalone = isStandalone(window);
+    ios = isIos(navigator);
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+  });
 
   function rememberPlan(planId) {
     if (typeof history === "undefined") return;
@@ -375,7 +430,23 @@
           <label class="xpst-field__label" for="phone-caption">Caption</label>
           <textarea id="phone-caption" class="xpst-field__input" rows="4" bind:value={caption} placeholder="What is this post?"></textarea>
           <p class="xpst-field__hint">{caption.length} characters</p>
+          <div class="xpst-inline-actions">
+            <button class="xpst-button phone__target" data-variant="secondary" type="button" onclick={pasteCaption}>
+              Paste caption
+            </button>
+          </div>
+          {#if captionNotice}<p class="xpst-field__hint" role="status">{captionNotice}</p>{/if}
+          <p class="xpst-field__hint">{share.detail}</p>
         </div>
+
+        <p class="xpst-field__hint" data-install-state={install.kind}>
+          {install.kind === "https-required" ? `${install.label}: ${install.detail}` : install.detail}
+        </p>
+        {#if install.kind === "prompt"}
+          <button class="xpst-button phone__target" data-variant="secondary" type="button" onclick={installApp}>
+            {install.label}
+          </button>
+        {/if}
 
         <button class="xpst-button phone__target" type="button" onclick={toCriteria} disabled={busy || !media}>
           Next: destinations
