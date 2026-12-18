@@ -171,5 +171,11 @@ Every claim in §1 was measured on `origin/main` (2026-11-06) rather than assume
   non-loopback, and `src/xpst/dashboard/auth.py` requires a credential on every
   mutating route — the M0 pairing requirement is met by `src/xpst/dashboard/devices.py`,
   `xpst pair` and `xpst devices`.
-- `ui/public/` contains only `favicon.png`; `ui/index.html` declares an icon and no
-  manifest — the M2 gap.
+- `ui/public/` now carries the PWA surface — `manifest.webmanifest`, the 192/512
+  and maskable icons, `apple-touch-icon.png` and the shell-only `sw.js` — and
+  `ui/index.html` links the manifest, `theme-color` and apple-touch metadata.
+  `ui/tests/pwa-installability.test.js` pins the manifest fields, the icon sizes,
+  the shell-only cache rule (no `/api/*`, `/health` or `/state` in the cache or
+  the fetch handler) and the secure-context install gate. The M2 gap is closed
+  in the UI; the Android install itself still needs an HTTPS origin (a tunnel or
+  tailnet address), because installability is a TLS property.
