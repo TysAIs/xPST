@@ -366,13 +366,50 @@ fn reauth_hint(code: Option<i64>) -> &'static str {
     }
 }
 
-/// A rate limit with the longest declared window.
+/// The longest rate-limit window X declared on one response, in
+/// milliseconds (`C-09`).
 ///
-/// X sends up to three reset headers plus `Retry-After`, and the *longest* one
-/// is the one that matters: under-waiting earns a second strike. `Retry-After`
-/// may be delta-seconds or an HTTP date, so it goes through the shared parser.
-fn rate_limited(response: &Response, detail: String) -> XError {
-    let now = std::time::SystemTime::now();
+/// X sends up to three reset headers — `x-user-limit-24hour-reset`,
+/// `x-app-limit-24hour-reset`, `x-rate-limit-reset`, all Unix epoch
+/// seconds — plus `Retry-After`, which may be delta-seconds or an
+/// RFC 9110 HTTP date. The answer is `max(retry_after, reset_at - now)`
+/// over every header present, because under-waiting is what earns a
+/// second strike. A reset already in the past contributes zero, never a
+/// negative wait. `None` only when the response carried no usable
+/// rate-limit header at all.
+#[must_use]
+pub fn rate_limit_retry_after_ms(response: &Response, now: std::time::SystemTime) -> Option<i64> {
+    let now_ms = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or_default();
+    let mut best: Option<i64> = None;
+    let mut consider = |candidate: i64| {
+        best = Some(best.map_or(candidate, |current: i64| current.max(candidate)));
+    };
+    for name in [
+        "x-user-limit-24hour-reset",
+        "x-app-limit-24hour-reset",
+        "x-rate-limit-reset",
+    ] {
+        if let Some(value) = response.header(name) {
+            if let Ok(reset_s) = value.trim().parse::<i64>() {
+                consider(reset_s.saturating_mul(1000).saturating_sub(now_ms).max(0));
+            }
+        }
+    }
+    for (name, value) in &response.headers {
+        if name.eq_ignore_ascii_case("retry-after") {
+            if let Some(parsed) = RetryAfter::parse(value) {
+                consider(parsed.delay_ms(now).max(0));
+            }
+        }
+    }
+    best
+}
+
+/// The latest reset instant X declared, in epoch seconds (`C-09`).
+fn rate_limit_reset_at(response: &Response) -> Option<i64> {
     let mut reset_at: Option<i64> = None;
     for name in [
         "x-user-limit-24hour-reset",
@@ -385,30 +422,16 @@ fn rate_limited(response: &Response, detail: String) -> XError {
             }
         }
     }
+    reset_at
+}
 
-    let from_retry_after = response
-        .headers
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
-        .filter_map(|(_, value)| RetryAfter::parse(value))
-        .map(|parsed| parsed.delay(now).as_secs())
-        .max();
-
-    let from_reset = reset_at.and_then(|at| {
-        let now_unix = now
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or_default();
-        u64::try_from(at.saturating_sub(now_unix).max(0)).ok()
-    });
-
-    let retry_after_seconds = match (from_retry_after, from_reset) {
-        (Some(a), Some(b)) => Some(a.max(b)),
-        (a, b) => a.or(b),
-    };
-
+/// A rate limit with the longest declared window.
+fn rate_limited(response: &Response, detail: String) -> XError {
+    let now = std::time::SystemTime::now();
+    let retry_after_seconds = rate_limit_retry_after_ms(response, now)
+        .map(|ms| u64::try_from((ms.max(0) + 999) / 1000).unwrap_or(u64::MAX));
     XError::RateLimited {
-        reset_at,
+        reset_at: rate_limit_reset_at(response),
         retry_after_seconds,
         detail,
     }

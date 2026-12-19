@@ -282,7 +282,7 @@ async fn a_server_error_is_unconfirmed_and_never_retried() {
         .transport()
         .calls()
         .iter()
-        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
         .count();
     assert_eq!(creates, 1, "an unconfirmed attempt is not retried");
 
@@ -611,7 +611,7 @@ async fn a_lost_answer_is_reconciled_and_reported_published() {
     assert_eq!(document["status"], json!("failed"), "{document}");
 
     // The second pass reconciles first: the record is found, so it is published
-    // with readback evidence and no second createRecord.
+    // with readback evidence and no second putRecord.
     let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
     let (document, code) = cli(&outcome);
     assert_eq!(code, 0, "{document}");
@@ -631,7 +631,7 @@ async fn a_lost_answer_is_reconciled_and_reported_published() {
         .transport()
         .calls()
         .iter()
-        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
         .count();
     assert_eq!(creates, 1, "the reconcile pass created no second record");
 }

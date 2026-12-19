@@ -665,15 +665,15 @@ fn a_delete_that_removed_nothing_is_an_error_result() {
             full(),
             &dir,
             "xpst_delete",
-            json!({"video_id": "tiktok:111"}),
+            json!({"video_id": "tiktok:111", "confirm": true}),
         )
     })
     .expect_err("a delete that removed nothing must be an error result");
 
     let message = err.to_string();
     assert!(
-        message.contains("DELETE_NOT_IMPLEMENTED"),
-        "the per-destination code survives: {message}"
+        message.contains("DELETE_NOT_CONFIGURED"),
+        "the wired adapter path reports the missing credential: {message}"
     );
     assert!(
         message.contains("\"ok\": false"),

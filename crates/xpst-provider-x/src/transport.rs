@@ -24,6 +24,8 @@ use std::fmt;
 pub enum Method {
     Get,
     Post,
+    /// Added for M1.3 known-id delete (DELETE /2/tweets/{id}).
+    Delete,
 }
 
 impl Method {
@@ -32,6 +34,7 @@ impl Method {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
+            Self::Delete => "DELETE",
         }
     }
 }

@@ -104,6 +104,7 @@ pub enum Handler {
     PlanConfirm,
     PlanPublish,
     PlanReadback,
+    PostDelete,
     Pair,
     Devices,
     DeviceRevoke,
@@ -172,8 +173,6 @@ const NOT_RETRY: &str = "failure retry is not ported: it needs the recorded-fail
 const NOT_LIBRARY: &str =
     "the media library index is not ported: it scans the content folder with the modality scanner";
 const NOT_DRAFTS: &str = "drafts are not ported: the draft store is Python's";
-const NOT_DELETE: &str =
-    "deleting a published post is not ported: it needs the per-provider delete call";
 const NOT_SIGNIN: &str = "in-app sign-in is not ported to this surface";
 const NOT_BYO: &str = "bring-your-own developer app setup is not ported";
 const NOT_STREAM: &str = "server-sent events are out of scope for this surface";
@@ -599,7 +598,7 @@ pub const ROUTES: &[RouteSpec] = &[
         Method::Post,
         "/api/posts/{video_id}/delete",
         Access::Credentialed,
-        RouteStatus::NotImplemented(NOT_DELETE),
+        RouteStatus::Implemented(Handler::PostDelete),
         Payload::Json,
     ),
     route(

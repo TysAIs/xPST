@@ -1294,7 +1294,7 @@ async fn a_supplied_youtube_reconciler_settles_the_destination() {
     let unknown = none
         .reconcile(&DeliveryKey::new("youtube", "content-hash-0001"))
         .await;
-    let ReconcileOutcome::Unknown { detail } = unknown else {
+    let ReconcileOutcome::Unknown { detail, .. } = unknown else {
         panic!("no reconciler must answer Unknown, got {unknown:?}");
     };
     assert!(

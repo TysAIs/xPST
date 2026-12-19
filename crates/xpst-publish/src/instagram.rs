@@ -433,6 +433,47 @@ fn unconfirmed_metadata(unconfirmed: &Unconfirmed) -> serde_json::Map<String, se
     metadata
 }
 
+/// Known-id readback + delete wiring (M1.3 chunk C6).
+///
+/// The pipeline trait has no delete method yet (surface wiring is
+/// chunk C10), so these inherent methods expose the provider-level
+/// operations on the adapter, mirroring the X adapter's C4 wiring.
+/// Instagram is native async, so — unlike X — there is no
+/// `spawn_blocking` boundary: the calls are awaited directly.
+impl<T: Transport, C: Clock> InstagramPublisherAdapter<T, C> {
+    /// Read back one known media id: Found / Absent / Unknown, mapped
+    /// verbatim onto the pipeline's reconcile outcome. An unconfigured
+    /// adapter cannot read back, so it answers `Unknown` — never
+    /// `Absent`, which would invite a duplicate repost.
+    pub async fn readback_known_id(&self, post_id: &str) -> ReconcileOutcome {
+        let publisher = match self.publisher() {
+            Ok(publisher) => publisher,
+            Err(refusal) => return ReconcileOutcome::unknown(refusal.message),
+        };
+        match publisher.readback_media(post_id).await {
+            xpst_provider_instagram::Readback::Found { post_id, url } => {
+                ReconcileOutcome::Found { post_id, url }
+            }
+            xpst_provider_instagram::Readback::Absent => ReconcileOutcome::Absent,
+            xpst_provider_instagram::Readback::Unknown { detail } => {
+                ReconcileOutcome::unknown(detail)
+            }
+        }
+    }
+
+    /// Delete one known media id. Instagram's Graph API cannot delete
+    /// published media, so the provider outcome is returned verbatim:
+    /// `Unsupported` with the brief's sentence and zero HTTP requests,
+    /// whether or not this adapter is configured. The local tombstone
+    /// is the orchestration's separate write (chunk C10).
+    pub async fn delete_known_id(&self, post_id: &str) -> xpst_provider_instagram::DeleteOutcome {
+        match self.publisher() {
+            Ok(publisher) => publisher.delete_media(post_id),
+            Err(_) => xpst_provider_instagram::unsupported_delete(),
+        }
+    }
+}
+
 #[async_trait]
 impl<T, C> DestinationPublisher for InstagramPublisherAdapter<T, C>
 where

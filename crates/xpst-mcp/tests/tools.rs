@@ -1440,7 +1440,7 @@ fn a_paused_deployment_refuses_xpst_delete_even_with_the_switch() {
 }
 
 #[test]
-fn an_unpaused_xpst_delete_with_the_switch_reports_the_honest_not_implemented() {
+fn an_unpaused_xpst_delete_with_the_switch_and_confirmation_reports_no_credential() {
     let dir = profile("delete_live");
     std::fs::write(
         dir.join("config.yaml"),
@@ -1460,14 +1460,14 @@ fn an_unpaused_xpst_delete_with_the_switch_reports_the_honest_not_implemented() 
         call_error_document(
             &ctx(&dir),
             "xpst_delete",
-            &json!({"video_id": "tiktok:111"}),
+            &json!({"video_id": "tiktok:111", "confirm": true}),
         )
     });
     assert_eq!(payload["ok"], json!(false), "{payload}");
     assert_eq!(payload["unsupported"], json!(["bluesky"]), "{payload}");
     assert_eq!(
         payload["destinations"][0]["code"],
-        json!("DELETE_NOT_IMPLEMENTED"),
+        json!("DELETE_NOT_CONFIGURED"),
         "{payload}"
     );
 }

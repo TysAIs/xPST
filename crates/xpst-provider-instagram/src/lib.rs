@@ -54,6 +54,7 @@ pub mod http;
 pub mod limits;
 pub mod media;
 pub mod publish;
+pub mod readback;
 pub mod transport;
 
 pub use capability::{declaration, CapabilityDeclaration, MediaRequirement};
@@ -67,6 +68,10 @@ pub use publish::{
     CarouselItem, Clock, ContainerState, Credentials, Endpoints, InstagramPost, Policy, PollPolicy,
     PublishReceipt, PublishRequest, Publisher, PublishingUsage, SystemClock, GRAPH_API_VERSION,
     MAX_CHUNK_RETRIES, MAX_RUPLOAD_REWINDS,
+};
+pub use readback::{
+    classify_readback, is_valid_media_id, unsupported_delete, DeleteOutcome, Readback,
+    UNSUPPORTED_DELETE_MESSAGE,
 };
 pub use transport::{
     HttpRequest, HttpResponse, Method, Transport, TransportError, TransportErrorKind,
