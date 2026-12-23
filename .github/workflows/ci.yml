@@ -198,8 +198,15 @@ jobs:
         # advisories that leg cannot fix. Audit on every supported interpreter
         # that can take the fixed build; 3.10's resolved set is still covered by
         # the 3.11-3.13 legs of this same matrix.
+        #
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) is ignored, not fixed: pillow
+        # 13.0.0 is the newest release and the advisory's last_affected is
+        # 13.0.0, so there is no fixed version to move to (measured 2026-12-23).
+        # The decision, its reachability argument and the removal trigger are
+        # in docs/technical/security-advisories.md; tests/test_pip_audit_policy.py
+        # fails if this flag and that note stop agreeing.
         if: env.PYTHON_CHANGED == 'true' && matrix.python-version != '3.10'
-        run: pip-audit
+        run: pip-audit --ignore-vuln CVE-2026-137940
 
       # The personal identifiers that may never be committed are supplied by the
       # repository secret, never by the tree (see .public-safety-denylist).

@@ -121,10 +121,17 @@ jobs:
       # `--strict` fails with "xpst: Dependency not found on PyPI and could not
       # be audited". `--skip-editable` states that skip explicitly, and the exit
       # code is then driven by real advisories — which is the gate we want.
+      # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) is ignored, not fixed: pillow
+      # 13.0.0 is the newest release and the advisory's last_affected is
+      # 13.0.0, so there is no fixed version to move to (measured 2026-12-23).
+      # The decision, its reachability argument and the removal trigger are in
+      # docs/technical/security-advisories.md; tests/test_pip_audit_policy.py
+      # fails if this flag and that note stop agreeing.
       - name: pip-audit (pinned 2.10.1)
         run: |
           python -m pip install -e . --quiet
-          python -m pip_audit --skip-editable --progress-spinner off
+          python -m pip_audit --skip-editable --progress-spinner off \
+            --ignore-vuln CVE-2026-137940
 
       - name: Upload bandit report
         if: always()
