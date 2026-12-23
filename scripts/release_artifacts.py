@@ -277,7 +277,7 @@ def generate_release_evidence(dist_dir: Path, output_dir: Path, output: Path, ve
                 "python -m pytest",
                 "ruff check src tests scripts/verify_windows_exe.py scripts/verify_macos_artifact.py scripts/verify_live_platforms.py scripts/scan_public_safety.py scripts/release_preflight.py scripts/clean_install_smoke.py",
                 "mypy src/xpst",
-                "pip-audit",
+                "pip-audit --ignore-vuln CVE-2026-137940",
                 "python scripts/scan_public_safety.py --json",
                 "python scripts/build_package.py",
                 "python scripts/release_preflight.py --json",

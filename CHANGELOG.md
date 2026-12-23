@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Python vulnerability gate is green again, with the one unfixable advisory
+  recorded rather than silenced.** `pip-audit` failed every PR and `main` on
+  `pillow` 13.0.0 / CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22):
+  `ImageMath`'s integer divide/modulo macros trap on `INT32_MIN / -1` from a
+  crafted mode-`I` TIFF. There is no fixed release — the advisory's
+  `last_affected` is 13.0.0 and PyPI's newest pillow is 13.0.0 — and pinning
+  below it is worse (12.3.0 carries 43 advisories that 13.0.0 fixed). The four
+  gates that run `pip-audit` (`ci.yml`'s `Vulnerability audit` on 3.11–3.13,
+  `security-scan.yml`'s `Bandit + pip-audit`, `release.yml`'s release gate and
+  `scripts/release.sh`) now pass `--ignore-vuln CVE-2026-137940`, and
+  `docs/technical/security-advisories.md` gains a *Python: pip-audit ignores*
+  section with the reachability argument (pillow is a transitive of
+  `instagrapi`/`fastembed`; nothing in `src/` imports `PIL` and neither
+  dependency calls `ImageMath`) and the removal trigger (a pillow release newer
+  than 13.0.0). `tests/test_pip_audit_policy.py` fails if any gate drops the
+  flag, if a flag names an undocumented id, or if a documented row is no longer
+  ignored anywhere.
 - **A credential write can no longer be lost or leaked by a temp-name collision.**
   `xpst_auth::credentials::write_secret` is the atomic writer behind every
   `<config dir>/credentials/*.enc` entry and the per-install `.fallback_secret` /

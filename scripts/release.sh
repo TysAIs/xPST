@@ -29,7 +29,8 @@ PY
 python -m pytest
 ruff check src tests
 mypy src/xpst
-pip-audit
+# CVE-2026-137940 is ignored, not fixed — see docs/technical/security-advisories.md
+pip-audit --ignore-vuln CVE-2026-137940
 python scripts/build_package.py
 python scripts/release_artifacts.py --dist dist --output-dir release --skip-checks
 

@@ -22,7 +22,9 @@ shippable until every box in **Gate** and **Artifacts** is checked.
 - [ ] `ruff check src tests` — lint clean
 - [ ] `mypy src/xpst` — type checks pass
 - [ ] `lint-imports` — architectural import walls hold
-- [ ] `pip-audit` — no known vulnerabilities in dependencies
+- [ ] `pip-audit --ignore-vuln CVE-2026-137940` — no known vulnerabilities in
+      dependencies beyond the documented pillow ignore
+      (`docs/technical/security-advisories.md`)
 - [ ] `python scripts/scan_public_safety.py --json` — no secrets / PII in repo
 
 ## 3. Build & smoke

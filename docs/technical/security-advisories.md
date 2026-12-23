@@ -1,5 +1,7 @@
 # Dependency advisories: what is fixed, what is ignored, and why
 
+Two gates read advisories, and this note is the long form for both.
+
 The `Licence policy` CI job runs `cargo deny check licenses bans sources
 advisories` over **two** lockfiles — the engine workspace (`Cargo.lock`) and the
 Tauri shell (`src-tauri/Cargo.lock`). Licences, bans and sources describe policy;
@@ -7,12 +9,22 @@ Tauri shell (`src-tauri/Cargo.lock`). Licences, bans and sources describe policy
 its own schedule. This note is the long form of every entry in `deny.toml`'s
 `[advisories] ignore` list.
 
+The Python half is `pip-audit`, run by the `Vulnerability audit` step of the CI
+matrix (`ci.yml`, Python 3.11–3.13), by `Bandit + pip-audit` in
+`security-scan.yml`, and by the release gate in `release.yml` and
+`scripts/release.sh`. Its ignores are `--ignore-vuln` flags on those commands,
+and the section *Python: pip-audit ignores* below is their long form.
+
 The rule that makes the gate mean something: **an ignore is a decision, not a
-silence.** Every ignored advisory below names the affected crate, why the advisory
-does not apply to what this repository builds or why it cannot be cleared, and the
-date it was reviewed. `crates/xpst-core/tests/advisory_policy.rs` fails the build
-if `deny.toml` and this document stop agreeing, if an ignore loses its reason, or
-if `xpst-mcp` enables one of the rmcp transports the ignores depend on.
+silence.** Every ignored advisory below names the affected package, why the
+advisory does not apply to what this repository builds or why it cannot be
+cleared, and the date it was reviewed. `crates/xpst-core/tests/advisory_policy.rs`
+fails the build if `deny.toml` and this document stop agreeing, if an ignore
+loses its reason, or if `xpst-mcp` enables one of the rmcp transports the
+ignores depend on. `tests/test_pip_audit_policy.py` does the same for the
+Python side: every `--ignore-vuln` in the workflows and `scripts/release.sh`
+must appear in the table below, and every row in that table must still be
+ignored somewhere.
 
 ## Running it
 
@@ -106,6 +118,31 @@ Both halves of that follow-up are done. The MCP SDK move below cleared the two
 rmcp advisories, and replacing `chrono`/`chrono-tz` and `serde_yaml` cleared the
 other two — the ignore list therefore carries no vulnerability, and the engine's
 one survivor is `chrono`, reached only by third-party code.
+
+## Python: pip-audit ignores
+
+`pip-audit` audits the **installed** dependency set against PyPI advisories. It
+runs in four places, and all four carry the same ignore list:
+
+| Where | Command |
+|-------|---------|
+| `ci.yml` → `test` → `Vulnerability audit` (Python 3.11–3.13; 3.10 skips by design) | `pip-audit --ignore-vuln CVE-2026-137940` |
+| `security-scan.yml` → `Bandit + pip-audit` | `python -m pip_audit --skip-editable --progress-spinner off --ignore-vuln CVE-2026-137940` |
+| `release.yml` → `build-python` → `Release gate` | `pip-audit --ignore-vuln CVE-2026-137940` |
+| `scripts/release.sh` | `pip-audit --ignore-vuln CVE-2026-137940` |
+
+`tests/test_pip_audit_policy.py` fails if any of those commands drops the flag,
+if a flag names an id that is not in the table below, or if a row below is no
+longer ignored anywhere.
+
+| Advisory | Package | Kind | Why it cannot bite | Removal trigger |
+|----------|---------|------|--------------------|-----------------|
+| CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9) | `pillow` 13.0.0 | vulnerability, **no fixed release** | Published 2026-12-22; `last_affected: 13.0.0` and PyPI's newest pillow is 13.0.0 (measured 2026-12-23), so there is no version to move to. The defect is in `ImageMath`'s integer divide/modulo macros (`DIV_I`/`MOD_I`): `INT32_MIN / -1` and `INT32_MIN % -1` overflow and raise SIGFPE on a mode-`I` image from a crafted TIFF (CWE-190, CVSS 4.0 `AV:L/AC:H/AT:P/PR:N/UI:P/VC:N/VI:N/VA:H`). pillow reaches xPST only as a transitive of `instagrapi` and `fastembed`; nothing in `src/` or `scripts/` imports `PIL` (`tests/test_dependency_reality.py` pins that), and neither `instagrapi` 3.2.26 nor `fastembed` 0.10.0 calls `ImageMath` (measured by scanning both wheels) — instagrapi only uses `Image.open`/`resize`/`thumbnail`/`save`. Pinning pillow below 13.0.0 is not an option: 12.3.0 carries 43 advisories that 13.0.0 fixed, including this one. | A pillow release newer than 13.0.0 is published (or the advisory gains a fixed version): bump the resolved pillow, delete the flag from the four commands above and this row, and re-run `pip-audit` on 3.11–3.13. Re-argue the ignore if xPST ever imports `PIL` or `ImageMath` directly. |
+
+Reviewed 2026-12-23. Note that `uv.lock` still pins pillow 12.3.0 (instagrapi
+3.1.0 / fastembed 0.9.1) while CI installs with pip and resolves 13.0.0; the
+lockfile is not what `pip-audit` measures, and moving it is a dependency bump of
+its own.
 
 ## The MCP SDK move (rmcp 0.11.0 → 3.11.0)
 
