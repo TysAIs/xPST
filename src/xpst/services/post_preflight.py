@@ -700,7 +700,7 @@ class PostPreflightService:
         # and the uploader read — so the plan can never promise a local file a
         # destination would then refuse, and no network call is made to find out.
         if not modality_blocked:
-            transport_issue = media_transport_blocker(platform, [display_path])
+            transport_issue = media_transport_blocker(platform, [display_path], config=config)
             if transport_issue is not None:
                 blockers.append(
                     PreflightIssue(

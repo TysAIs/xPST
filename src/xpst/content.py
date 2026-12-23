@@ -564,6 +564,18 @@ THREADS_PUBLIC_URL_REQUIREMENT = (
     "cannot deliver a media URL either yet — post this content from the Threads app instead."
 )
 
+#: The stable code and exact requirement for Instagram's feed-image path on the
+#: official Graph API. Meta fetches feed photos from a public URL and cannot
+#: accept an image file, so a local image is refused before the tap — the same
+#: pair the Graph uploader reports (``IG_GRAPH_API_IMAGE_NEEDS_URL``). Session
+#: mode (instagrapi) uploads a local image, so the refusal is conditional on
+#: ``accounts.instagram.auth_mode == "graph_api"``.
+IG_GRAPH_API_IMAGE_NEEDS_URL_CODE = "IG_GRAPH_API_IMAGE_NEEDS_URL"
+IG_GRAPH_API_IMAGE_NEEDS_URL_REQUIREMENT = (
+    "the official Instagram API publishes feed photos from a public image URL and cannot accept a local file. "
+    "Use auth_mode 'session' (xpst auth instagram) to post a local image, or host the image and pass its URL."
+)
+
 # ── Video format envelopes: ONE registry, consumed by every surface ────────
 #
 # A destination's *content* capability ("can it publish video?") and its
@@ -1255,7 +1267,29 @@ def validate_destination_content(platform: str, content_type: ContentType) -> No
     )
 
 
-def media_transport_blocker(platform: str, media: Sequence[str | Path]) -> ContentIssue | None:
+def _instagram_graph_api_image_refusal(local: Sequence[str], config: Any | None) -> bool:
+    """Whether a local image cannot reach Instagram on the configured auth path.
+
+    The Graph API path fetches feed photos from a public URL and cannot take an
+    image file; session mode (instagrapi) uploads a local image. The answer is
+    therefore conditional on ``accounts.instagram.auth_mode`` — and only a
+    caller that knows the config (the preflight plan) can ask it.
+    """
+    if config is None:
+        return False
+    account = getattr(config, "instagram", None)
+    auth_mode = str(getattr(account, "auth_mode", "") or "").strip().lower()
+    if auth_mode != "graph_api":
+        return False
+    return any(media_kind(item) == MEDIA_KIND_IMAGE for item in local)
+
+
+def media_transport_blocker(
+    platform: str,
+    media: Sequence[str | Path],
+    *,
+    config: Any | None = None,
+) -> ContentIssue | None:
     """The one refusal for a local file a destination cannot fetch itself.
 
     Pure and side-effect free: it decides without touching the network, so it is
@@ -1266,23 +1300,37 @@ def media_transport_blocker(platform: str, media: Sequence[str | Path]) -> Conte
     returns the destination profile's *stable code* and its *exact requirement*
     — the same pair the preflight plan and the uploader report, because both call
     this function instead of restating the rule.
+
+    Instagram's feed image is the one per-modality case: the Graph API path
+    refuses a local image (``IG_GRAPH_API_IMAGE_NEEDS_URL``) while session mode
+    accepts one, so ``config`` decides. Without a config the per-modality rule
+    is not applied — the caller cannot know which auth path would run.
     """
     profile = content_profile(platform)
-    if profile is None or profile.accepts_local_media:
+    if profile is None:
         return None
     local = [str(item).strip() for item in (media or ()) if str(item).strip() and not is_remote_media(item)]
     if not local:
         return None
-    message = profile.media_transport_requirement or (
-        f"{profile.display_name} cannot take a local file: it fetches media from a URL you host, "
-        f"and xPST has no server to provide one."
-    )
-    return ContentIssue(
-        code=profile.media_transport_error_code,
-        message=message,
-        severity="error",
-        platform=profile.platform,
-    )
+    if not profile.accepts_local_media:
+        message = profile.media_transport_requirement or (
+            f"{profile.display_name} cannot take a local file: it fetches media from a URL you host, "
+            f"and xPST has no server to provide one."
+        )
+        return ContentIssue(
+            code=profile.media_transport_error_code,
+            message=message,
+            severity="error",
+            platform=profile.platform,
+        )
+    if profile.platform == "instagram" and _instagram_graph_api_image_refusal(local, config):
+        return ContentIssue(
+            code=IG_GRAPH_API_IMAGE_NEEDS_URL_CODE,
+            message=IG_GRAPH_API_IMAGE_NEEDS_URL_REQUIREMENT,
+            severity="error",
+            platform=profile.platform,
+        )
+    return None
 
 
 def media_transport_requirement(platform: str) -> str:
