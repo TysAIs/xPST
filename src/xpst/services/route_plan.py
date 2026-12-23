@@ -383,6 +383,7 @@ def _state_for_code(code: str) -> str:
         "REMOTE_MEDIA_UNSUPPORTED",
         "MEDIA_TRANSPORT",
         "THREADS_NEEDS_URL",
+        "IG_GRAPH_API_IMAGE_NEEDS_URL",
     } or upper.startswith("MEDIA_SPEC_"):
         return UNSUPPORTED_FORMAT
     return FAILED

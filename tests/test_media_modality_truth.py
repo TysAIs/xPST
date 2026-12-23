@@ -567,7 +567,12 @@ def test_cli_verify_media_prints_one_modality_row(tmp_path: Path) -> None:
 
 
 def test_cli_verify_media_accepts_an_image_at_a_destination_that_publishes_it(tmp_path: Path) -> None:
-    """The same command, at a destination with a real image path, reports ok."""
+    """The same command, at a destination with a real image path, reports ok.
+
+    ``auth_mode: session``: the default Graph API path refuses a local feed
+    image before the tap (``IG_GRAPH_API_IMAGE_NEEDS_URL``), so the image path
+    that accepts a local file is the session one.
+    """
     import json
 
     from click.testing import CliRunner
@@ -575,10 +580,17 @@ def test_cli_verify_media_accepts_an_image_at_a_destination_that_publishes_it(tm
     from xpst.cli import main
 
     photo = _write_image(tmp_path / "photo.jpg")
+    session = tmp_path / "ig-session.json"
+    session.write_text("{}", encoding="utf-8")
+    config = XPSTConfig(config_dir=str(tmp_path / "state"))
+    config.instagram.auth_mode = "session"
+    config.instagram.session_file = str(session)
+    config_path = tmp_path / "config.yaml"
+    config.save(str(config_path))
 
     result = CliRunner().invoke(
         main,
-        ["verify-media", str(photo), "--platform", "instagram", "--json"],
+        ["--config", str(config_path), "verify-media", str(photo), "--platform", "instagram", "--json"],
         obj={},
     )
 

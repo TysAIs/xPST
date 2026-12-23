@@ -1830,8 +1830,10 @@ def verify_media_cmd(
 
     # This is deliberately the same side-effect-free service used by future
     # desktop and MCP clients. Readiness is omitted here for compatibility:
-    # verify-media historically reported only local media checks.
-    config = config_all if show_plan else None
+    # verify-media historically reported only local media checks. The config is
+    # still passed: the per-modality transport rule (Instagram's Graph API path
+    # refuses a local image) depends on the configured auth_mode.
+    config = config_all
     request = PostPlanRequest(
         media_paths=(media_path,),
         target_platforms=tuple(platforms),

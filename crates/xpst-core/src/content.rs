@@ -187,6 +187,11 @@ pub const THREADS_PUBLIC_URL_REQUIREMENT: &str = "Threads has no upload endpoint
 /// flag cannot say that, which is why [`media_transport_for`] exists.
 pub const INSTAGRAM_IMAGE_PUBLIC_URL_REQUIREMENT: &str = "Instagram fetches feed images from a public HTTPS URL itself — there is no way to send it an image file, so a local image would be refused after the upload started. Put the image at a public URL (any host, or a CDN) and post that URL, or publish the photo from the Instagram app. (A Reel is different: a local video is uploaded over Meta's resumable endpoint.)";
 
+/// The stable code the Instagram adapter refuses a local feed image with
+/// (`crates/xpst-provider-instagram/src/capability.rs`). The preview reports
+/// the same code so a client can branch on one spelling before the tap.
+pub const INSTAGRAM_IMAGE_NEEDS_PUBLIC_URL_CODE: &str = "instagram.image.needs_public_url";
+
 /// How a destination accepts media for one modality.
 ///
 /// The same vocabulary as `xpst_provider::contract::MediaTransportRule`, kept
@@ -238,14 +243,15 @@ pub fn media_transport_for(
         (_, Some(ContentType::Text | ContentType::Thread), _) => MediaTransportRule::None,
         // Threads fetches everything itself.
         ("threads", _, _) => MediaTransportRule::PublicUrlOnly,
-        // Instagram: a feed image is URL-only; a Reel and a video child are
-        // either; an image child is URL-only.
+        // Instagram: a feed image is URL-only whatever the post claims to be
+        // (Meta fetches feed photos from a public URL and cannot take an image
+        // file); a Reel and a video child are either; an image child is
+        // URL-only.
+        ("instagram", _, Some(MediaKind::Image)) => MediaTransportRule::PublicUrlOnly,
         ("instagram", Some(ContentType::Image), _) => MediaTransportRule::PublicUrlOnly,
-        ("instagram", Some(ContentType::Carousel), Some(MediaKind::Image)) => {
-            MediaTransportRule::PublicUrlOnly
-        }
         ("instagram", Some(ContentType::Carousel), _) => MediaTransportRule::LocalFileOrPublicUrl,
         ("instagram", Some(ContentType::Video), _) => MediaTransportRule::LocalFileOrPublicUrl,
+        ("instagram", _, Some(MediaKind::Video)) => MediaTransportRule::LocalFileOrPublicUrl,
         // Everything else uploads the bytes itself.
         _ => MediaTransportRule::LocalFileOnly,
     }
@@ -602,4 +608,76 @@ pub fn declared_content_types(platform: &str) -> Vec<ContentType> {
 #[must_use]
 pub fn implemented_content_types(platform: &str) -> Vec<ContentType> {
     content_profile(platform).map_or_else(Vec::new, |profile| profile.implemented.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instagram_image_item_is_public_url_only_whatever_the_post_claims_to_be() {
+        for content_type in [
+            None,
+            Some(ContentType::Image),
+            Some(ContentType::Carousel),
+            Some(ContentType::Video),
+        ] {
+            assert_eq!(
+                media_transport_for("instagram", content_type, Some(MediaKind::Image)),
+                MediaTransportRule::PublicUrlOnly,
+                "instagram image item with content_type {content_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_instagram_video_item_is_local_file_or_public_url() {
+        for content_type in [None, Some(ContentType::Video), Some(ContentType::Carousel)] {
+            assert_eq!(
+                media_transport_for("instagram", content_type, Some(MediaKind::Video)),
+                MediaTransportRule::LocalFileOrPublicUrl,
+                "instagram video item with content_type {content_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_instagram_carousel_child_follows_its_own_kind() {
+        assert_eq!(
+            media_transport_for(
+                "instagram",
+                Some(ContentType::Carousel),
+                Some(MediaKind::Image)
+            ),
+            MediaTransportRule::PublicUrlOnly
+        );
+        assert_eq!(
+            media_transport_for(
+                "instagram",
+                Some(ContentType::Carousel),
+                Some(MediaKind::Video)
+            ),
+            MediaTransportRule::LocalFileOrPublicUrl
+        );
+    }
+
+    #[test]
+    fn threads_is_public_url_only_and_other_destinations_upload_locally() {
+        assert_eq!(
+            media_transport_for("threads", Some(ContentType::Video), Some(MediaKind::Video)),
+            MediaTransportRule::PublicUrlOnly
+        );
+        assert_eq!(
+            media_transport_for("youtube", Some(ContentType::Video), Some(MediaKind::Video)),
+            MediaTransportRule::LocalFileOnly
+        );
+        assert_eq!(
+            media_transport_for("x", Some(ContentType::Image), Some(MediaKind::Image)),
+            MediaTransportRule::LocalFileOnly
+        );
+        assert_eq!(
+            media_transport_for("instagram", Some(ContentType::Text), None),
+            MediaTransportRule::None
+        );
+    }
 }

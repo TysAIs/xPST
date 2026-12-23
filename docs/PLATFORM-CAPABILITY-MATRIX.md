@@ -114,7 +114,7 @@ two differ, this section wins because it is generated and pinned.
 |---|---|---|---|---|
 | YouTube | video | local upload | OAuth client + token; `enabled` | Two explicit modes, never guessed: short-form (Shorts, ≤ 60 s, square/vertical, `#shorts`) and long-form (resumable `videos.insert`, watch URL, ≤ 12 h / 256 GB) |
 | X | video, image, carousel, text | local upload | `auth_mode: cookies` (twikit session) or API v2 | Carousel = one media item per tweet, in order; text capped at 280 chars |
-| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The image path needs a public image URL and refuses a local file explicitly. The Rust engine publishes Instagram through its `DestinationPublisher` adapter (`crates/xpst-publish/src/instagram.rs`, M1.2); a local feed image is refused before any network call with `instagram.image.needs_public_url`. Platform-side delete and readback are not on main yet — M1.3 (PR #162) adds them and is open, not merged. |
+| Instagram | video, image, carousel | local upload | Graph token + professional account; `enabled` | The Graph API image path needs a public image URL and refuses a local file explicitly (`IG_GRAPH_API_IMAGE_NEEDS_URL` in Python, `instagram.image.needs_public_url` in Rust) in the preview and at publish time; session mode (`auth_mode: session`) uploads a local image. The Rust engine publishes Instagram through its `DestinationPublisher` adapter (`crates/xpst-publish/src/instagram.rs`, M1.2); a local feed image is refused before any network call with `instagram.image.needs_public_url`. Platform-side delete and readback are not on main yet — M1.3 (PR #162) adds them and is open, not merged. |
 | Threads | text, video | **public URL** | Graph token; `enabled` | Video must already be hosted at a public URL; a local file is refused before any network call. Python engine only; the Rust engine's Threads provider is a five-line stub and the plan refuses it. |
 | Facebook Page | video | local upload | Page token; `enabled` | Page only. Python engine only; the Rust engine has no Facebook provider crate and the plan refuses it. |
 | TikTok | video | local upload | Content Posting API app **or** browser profile (`publish_mode: browser`) | No carousel path; unaudited apps publish privately. Python engine only; the Rust engine's TikTok provider is a five-line stub and the plan refuses it. |
@@ -127,21 +127,33 @@ Pinterest, Snapchat, Substack, Nostr, Google Business Profile. Their rows in
 §2 are the *design*; nothing in the product may imply they exist until they appear
 in this section.
 
-**Known inconsistency to fix, not to paper over**: the Threads row declares
-`media_transport: public_url` while Instagram's image path additionally requires a
-public URL without declaring it. The Python engine's capability document still
-declares Instagram as `local_upload` (`accepts_local_media: true`), and its routing
-preview (`build_route_plan`) reports a local Instagram image as `posted` / "will
-publish". The Rust engine has the per-modality rule as data
-(`xpst_core::content::media_transport_for`: Instagram image = `public_url_only`,
-video = `local_file_or_public_url`, carousel = per child), but its planning-time
-blocker (`xpst_core::preflight::media_transport_blocker`) calls it with
-`content_type: None`, so the rule does not fire there either and the Rust route
-plan also accepts a local Instagram image; only the Instagram adapter refuses it,
-at publish time, with `instagram.image.needs_public_url`. The routing preview must
-compute transport per *destination and content type*, not per destination, or the
-Instagram image route will look publishable on a phone that cannot serve a public
-URL yet.
+**Per-modality transport (fixed)**: the Threads row declares
+`media_transport: public_url` because every Threads media path fetches from a URL.
+Instagram's *image* path additionally requires a public URL on the official Graph
+API (`auth_mode: graph_api`, the default) while its Reel path uploads a local
+video and session mode (`auth_mode: session`) uploads a local image. The
+capability document's per-destination scalar stays `local_upload`
+(`accepts_local_media: true`) because that is the destination's overall answer;
+the per-modality rule is separate data and is now enforced in the preview of both
+engines:
+
+- **Rust**: `xpst_core::content::media_transport_for` returns `public_url_only`
+  for an Instagram image item whatever the post claims to be, and
+  `local_file_or_public_url` for a video item (carousel children follow their own
+  kind). `xpst_core::preflight::media_transport_blocker` and the route planner
+  (`xpst_core::plan`) refuse a local Instagram image with the adapter's own stable
+  code `instagram.image.needs_public_url` and its requirement sentence, so the
+  preview and the publish-time refusal agree.
+- **Python**: `xpst.content.media_transport_blocker` takes the config and refuses
+  a local Instagram image when `accounts.instagram.auth_mode == "graph_api"` with
+  the Graph uploader's own code and wording (`IG_GRAPH_API_IMAGE_NEEDS_URL`), so
+  `build_route_plan` and the preflight plan report `unsupported_format` /
+  "will publish" truthfully. Session mode still accepts a local image, and a local
+  video is accepted on either path.
+
+The routing preview therefore computes transport per *destination and content
+type*, not per destination: the Instagram image route no longer looks publishable
+on a phone that cannot serve a public URL yet.
 
 ### Live stream relay — the ingest pillar
 

@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A local Instagram feed image is refused in the preview on the Graph API path,
+  not only at publish time.** Meta's Graph API fetches feed photos from a public
+  URL and cannot take an image file, so the Instagram adapter already refused a
+  local image with `IG_GRAPH_API_IMAGE_NEEDS_URL` — but the routing preview
+  (`build_route_plan`) and the preflight plan reported the same local image as
+  `posted` / "will publish", and the Rust route planner accepted it too. The
+  per-modality transport rule now fires in the preview of both engines: Python's
+  `xpst.content.media_transport_blocker` takes the config and refuses a local
+  Instagram image when `accounts.instagram.auth_mode == "graph_api"` (the
+  default) with the Graph uploader's own code and wording, while session mode
+  (`auth_mode: session`) still accepts a local image and a local video is
+  accepted on either path. Rust's `xpst_core::content::media_transport_for`
+  returns `public_url_only` for an Instagram image item whatever the post claims
+  to be, and `xpst_core::preflight::media_transport_blocker` plus the route
+  planner (`xpst_core::plan`) refuse it with the adapter's own stable code
+  `instagram.image.needs_public_url` and its requirement sentence, so the
+  preview and the publish-time refusal agree. The capability document's
+  per-destination scalar stays `local_upload` (the destination's overall answer);
+  the per-modality rule is separate data. `docs/PLATFORM-CAPABILITY-MATRIX.md` §3
+  now states the fixed truth instead of the known inconsistency. Pinned by
+  `crates/xpst-core/tests/instagram_image_transport.rs` and
+  `tests/test_instagram_image_transport.py`.
 - **The Python vulnerability gate is green again, with the one unfixable advisory
   recorded rather than silenced.** `pip-audit` failed every PR and `main` on
   `pillow` 13.0.0 / CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22):
