@@ -26,7 +26,11 @@ if TYPE_CHECKING:
     import httpx
 
     from xpst.config import XPSTConfig
-from xpst.content import TEXT_LIMITS
+from xpst.content import (
+    IG_GRAPH_API_IMAGE_NEEDS_URL_CODE,
+    IG_GRAPH_API_IMAGE_NEEDS_URL_REQUIREMENT,
+    TEXT_LIMITS,
+)
 from xpst.platforms.base import (
     DeleteOutcome,
     DeleteResult,
@@ -1257,11 +1261,7 @@ class InstagramUploader(PlatformUploader):
         if not image_url.startswith(("http://", "https://")):
             return UploadResult(
                 success=False,
-                error=(
-                    "IG_GRAPH_API_IMAGE_NEEDS_URL: the official Instagram API publishes feed photos "
-                    "from a public image URL and cannot accept a local file. Use auth_mode 'session' "
-                    "(xpst auth instagram) to post a local image, or host the image and pass its URL."
-                ),
+                error=f"{IG_GRAPH_API_IMAGE_NEEDS_URL_CODE}: {IG_GRAPH_API_IMAGE_NEEDS_URL_REQUIREMENT}",
                 platform="instagram",
                 retryable=False,
             )

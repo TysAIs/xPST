@@ -126,6 +126,7 @@ pub fn state_for_code(code: &str) -> DestinationState {
         | "REMOTE_MEDIA_UNSUPPORTED"
         | "MEDIA_TRANSPORT"
         | "THREADS_NEEDS_URL"
+        | "INSTAGRAM.IMAGE.NEEDS_PUBLIC_URL"
         | "DESTINATION_NOT_IMPLEMENTED" => DestinationState::UnsupportedFormat,
         _ if upper.starts_with("MEDIA_SPEC_") => DestinationState::UnsupportedFormat,
         _ => DestinationState::Failed,
@@ -895,7 +896,7 @@ fn judge_media(
     }
 
     if kind == MediaKind::Image {
-        return judge_image(item, ingest);
+        return judge_image(destination, profile, item, ingest);
     }
 
     // ── Video (or an unrecognized container the caller claims is video) ──
@@ -954,6 +955,8 @@ fn judge_media(
 }
 
 fn judge_image(
+    destination: &DestinationCapability,
+    profile: &DestinationProfile,
     item: &MediaMeasurement,
     ingest: Option<&IngestSpec>,
 ) -> (
@@ -1030,6 +1033,33 @@ fn judge_image(
                 None,
             );
         }
+    }
+    // The transport verdict comes last, after the spec checks, exactly as
+    // Python's `_plan_media` appends its transport blocker after `verify_media`:
+    // a destination whose per-modality rule refuses a local image (Instagram
+    // feed images: Meta fetches them from a public URL) reports the adapter's
+    // own stable code and requirement sentence.
+    if crate::content::media_transport_for(
+        &destination.platform,
+        Some(ContentType::Image),
+        Some(MediaKind::Image),
+    ) == crate::content::MediaTransportRule::PublicUrlOnly
+    {
+        let (code, message) = if destination.platform.eq_ignore_ascii_case("instagram") {
+            (
+                crate::content::INSTAGRAM_IMAGE_NEEDS_PUBLIC_URL_CODE,
+                crate::content::INSTAGRAM_IMAGE_PUBLIC_URL_REQUIREMENT.to_owned(),
+            )
+        } else {
+            (
+                crate::content::MEDIA_TRANSPORT_ERROR_CODE,
+                format!(
+                    "{} cannot take a local file: it fetches media from a URL you host, and xPST has no server to provide one.",
+                    profile.display_name
+                ),
+            )
+        };
+        return (Some(Reason::new(code, message)), Vec::new(), None, None);
     }
     let advisories = image_dimensions_advisory(item, spec).into_iter().collect();
     (None, advisories, None, None)

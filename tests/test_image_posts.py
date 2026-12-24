@@ -530,7 +530,13 @@ def _engine(tmp_path: Path):
 
 
 def _image_config_dir(tmp_path: Path) -> str:
-    """A config directory with an enabled image destination and a real fixture."""
+    """A config directory with an enabled image destination and a real fixture.
+
+    ``auth_mode: session`` on purpose: the Graph API path refuses a local feed
+    image (``IG_GRAPH_API_IMAGE_NEEDS_URL``) before the tap, so a routing test
+    that expects the image to reach ``post_manual_image`` must use the session
+    path that can upload a local image.
+    """
     import yaml
 
     media = tmp_path / "media"
@@ -538,8 +544,8 @@ def _image_config_dir(tmp_path: Path) -> str:
     _jpeg(media / "fixture.jpg", 1080, 1080)
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir(exist_ok=True)
-    token = tmp_path / "ig-token.json"
-    token.write_text("{}", encoding="utf-8")
+    session = tmp_path / "ig-session.json"
+    session.write_text("{}", encoding="utf-8")
     (cfg_dir / "config.yaml").write_text(
         yaml.safe_dump(
             {
@@ -548,9 +554,8 @@ def _image_config_dir(tmp_path: Path) -> str:
                     "local": {"path": str(media)},
                     "instagram": {
                         "enabled": True,
-                        "auth_mode": "graph_api",
-                        "graph_access_token": "fixture-token",
-                        "graph_ig_user_id": "1",
+                        "auth_mode": "session",
+                        "session_file": str(session),
                     },
                 },
                 "video": {"download_dir": str(tmp_path / "downloads")},
