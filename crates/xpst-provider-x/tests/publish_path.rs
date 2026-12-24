@@ -1456,11 +1456,26 @@ fn every_request_the_publisher_makes_has_a_documented_response_shape() {
     )
     .expect("published");
 
+    // M1.3 C4: the known-id readback + delete endpoints are documented
+    // shapes too, so exercise them here as well.
+    let mut x2 = publisher(vec![
+        Response::new(200, r#"{"data":{"id":"333","text":"clip"}}"#),
+        Response::new(200, r#"{"data":{"deleted":true}}"#),
+    ]);
+    assert_eq!(x2.readback_tweet("333"), xpst_provider_x::Readback::Found);
+    assert_eq!(
+        x2.delete_tweet("333"),
+        xpst_provider_x::DeleteOutcome::Deleted {
+            already_absent: false
+        }
+    );
+    let transport2 = x2.into_transport();
+
     let transport = x.into_transport();
     assert!(!transport.requests.is_empty(), "nothing was sent");
 
     let mut seen = std::collections::BTreeSet::new();
-    for request in &transport.requests {
+    for request in transport.requests.iter().chain(transport2.requests.iter()) {
         let shape = xpst_provider_x::shapes::shape_for(request).unwrap_or_else(|| {
             panic!(
                 "{} {} has no documented response shape",

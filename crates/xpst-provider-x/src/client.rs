@@ -147,6 +147,11 @@ impl Endpoints {
         format!("{}/tweets", self.base())
     }
 
+    /// The known-id readback/delete URL (M1.3 chunk C4).
+    pub(crate) fn tweet_by_id(&self, id: &str) -> String {
+        format!("{}/tweets/{}", self.base(), percent_encode(id))
+    }
+
     fn media_initialize(&self) -> String {
         format!("{}/media/upload/initialize", self.base())
     }
@@ -419,6 +424,64 @@ impl<T: Transport> XPublisher<T> {
             asset_key,
             media_ids,
         })
+    }
+
+    /// Known-id readback (M1.3 chunk C4): OAuth 1.0a signed
+    /// GET /2/tweets/{id}. 200 data.id matching -> Found; 404 /
+    /// codes 144/34 / Not Found Error -> Absent; everything else
+    /// (401/403/429/5xx, transport, malformed, mismatched id, invalid
+    /// id, incomplete credentials) -> Unknown, never Absent.
+    pub fn readback_tweet(&mut self, tweet_id: &str) -> crate::readback::Readback {
+        use crate::readback::Readback;
+        if !crate::readback::is_valid_tweet_id(tweet_id) {
+            return Readback::Unknown {
+                detail: format!("invalid tweet id: {tweet_id:?}"),
+                retry_after_ms: None,
+            };
+        }
+        if let Err(error) = self.check_credentials() {
+            return Readback::Unknown {
+                detail: error.to_string(),
+                retry_after_ms: None,
+            };
+        }
+        let request = Request::new(Method::Get, self.endpoints.tweet_by_id(tweet_id));
+        match self.send(request, &[]) {
+            Ok(response) => crate::readback::classify_readback_response(&response, tweet_id),
+            Err(error) => Readback::Unknown {
+                detail: format!("transport failed: {error}"),
+                retry_after_ms: None,
+            },
+        }
+    }
+
+    /// Known-id delete (M1.3 chunk C4): OAuth 1.0a signed
+    /// DELETE /2/tweets/{id}. 200 data.deleted == true ->
+    /// Deleted { already_absent: false }; 404 / codes 144/34 /
+    /// Not Found Error -> Deleted { already_absent: true }; everything
+    /// else -> Pending, never Deleted.
+    pub fn delete_tweet(&mut self, tweet_id: &str) -> crate::delete::DeleteOutcome {
+        use crate::delete::DeleteOutcome;
+        if !crate::readback::is_valid_tweet_id(tweet_id) {
+            return DeleteOutcome::Pending {
+                detail: format!("invalid tweet id: {tweet_id:?}"),
+                retry_after_ms: None,
+            };
+        }
+        if let Err(error) = self.check_credentials() {
+            return DeleteOutcome::Pending {
+                detail: error.to_string(),
+                retry_after_ms: None,
+            };
+        }
+        let request = Request::new(Method::Delete, self.endpoints.tweet_by_id(tweet_id));
+        match self.send(request, &[]) {
+            Ok(response) => crate::delete::classify_delete_response(&response),
+            Err(error) => DeleteOutcome::Pending {
+                detail: format!("transport failed: {error}"),
+                retry_after_ms: None,
+            },
+        }
     }
 
     fn check_credentials(&self) -> Result<(), XError> {

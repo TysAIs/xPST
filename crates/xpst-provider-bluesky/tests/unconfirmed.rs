@@ -7,10 +7,13 @@
 //! whose answer was lost is reported as [`PublishOutcome::Unconfirmed`] with the
 //! record key it used, so "did it land?" has an exact answer.
 //!
-//! The fake models the platform rather than what would be convenient: a create at
-//! an existing key rewrites that record (the PDS does not reject it), and record
-//! CIDs are content-addressed, so re-writing different bytes at the same key
-//! changes the CID while leaving the record count unchanged.
+//! The fake models the platform rather than what would be convenient: the
+//! provider's write is a `putRecord` upsert at the record key (`C-11`), so a
+//! retry at an existing key rewrites that record — while strict
+//! `createRecord` at an existing key is rejected by the fake exactly as a
+//! real PDS rejects it. Record CIDs are content-addressed, so re-writing
+//! different bytes at the same key changes the CID while leaving the
+//! record count unchanged.
 
 use xpst_provider_bluesky::fake::FakeTransport;
 use xpst_provider_bluesky::{
@@ -30,7 +33,7 @@ fn create_calls(provider: &BlueskyProvider<FakeTransport>) -> usize {
         .transport()
         .calls()
         .into_iter()
-        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
         .count()
 }
 

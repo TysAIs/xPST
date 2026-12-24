@@ -36,7 +36,7 @@ fn created_record_reply(uri: &str) -> PreparedResponse {
 }
 
 #[tokio::test]
-async fn publishing_a_post_is_a_bearer_authenticated_create_record() {
+async fn publishing_a_post_is_a_bearer_authenticated_put_record() {
     let adapter = RecordingAdapter::scripted(vec![
         Ok(session_reply()),
         Ok(created_record_reply(
@@ -61,7 +61,7 @@ async fn publishing_a_post_is_a_bearer_authenticated_create_record() {
     );
 
     let sent = provider.transport().adapter().requests();
-    assert_eq!(sent.len(), 2, "createSession then createRecord");
+    assert_eq!(sent.len(), 2, "createSession then putRecord");
 
     let session = &sent[0];
     assert_eq!(session.method, HttpMethod::Post);
@@ -82,7 +82,7 @@ async fn publishing_a_post_is_a_bearer_authenticated_create_record() {
     let record = &sent[1];
     assert_eq!(record.method, HttpMethod::Post);
     assert_eq!(
-        record.url, "https://bsky.social/xrpc/com.atproto.repo.createRecord",
+        record.url, "https://bsky.social/xrpc/com.atproto.repo.putRecord",
         "the NSID is in the URL, not in the body"
     );
     assert_eq!(
@@ -96,6 +96,11 @@ async fn publishing_a_post_is_a_bearer_authenticated_create_record() {
     assert_eq!(body["collection"], "app.bsky.feed.post");
     assert_eq!(body["record"]["$type"], "app.bsky.feed.post");
     assert_eq!(body["record"]["text"], "hello from the live transport");
+    assert_eq!(
+        body["validate"],
+        serde_json::json!(true),
+        "putRecord validates the record it upserts (C-11)"
+    );
     assert!(
         body["rkey"]
             .as_str()

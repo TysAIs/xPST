@@ -515,7 +515,6 @@
      ],
      "capabilities": [
       "upload",
-      "delete",
       "carousel",
       "health",
       "cookie_auth",
@@ -548,7 +547,6 @@
      ],
      "capabilities": [
       "upload",
-      "delete",
       "carousel",
       "health",
       "official_api",
@@ -899,7 +897,7 @@
      "is_official_api": true,
      "is_local_first": true,
      "docs_url": "https://developers.google.com/youtube/v3",
-     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (≤ 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
+     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (\u2264 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
      "extra": {
       "content": [
        "video"
@@ -936,7 +934,7 @@
      "is_official_api": true,
      "is_local_first": true,
      "docs_url": "https://developers.google.com/youtube/v3",
-     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (≤ 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
+     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (\u2264 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
      "extra": {
       "content": [
        "video"
@@ -973,7 +971,7 @@
      "is_official_api": true,
      "is_local_first": true,
      "docs_url": "https://developers.google.com/youtube/v3",
-     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (≤ 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
+     "notes": "Uploads and deletes through the YouTube Data API v3: Shorts (\u2264 60 s, square-or-vertical) and long-form (resumable videos.insert, up to 12 h / 256 GB).",
      "extra": {
       "content": [
        "video"

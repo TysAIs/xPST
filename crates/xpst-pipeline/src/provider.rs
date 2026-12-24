@@ -149,7 +149,14 @@ pub enum ReconcileOutcome {
     Absent,
     /// The read-back could not answer. The destination stays unconfirmed and is
     /// not retried.
-    Unknown { detail: String },
+    Unknown {
+        detail: String,
+        /// The rate-limit window the provider declared on the response that
+        /// produced this `Unknown`, in milliseconds, when one was carried
+        /// (C-09 readback windows surface here instead of being dropped at
+        /// the adapter translation).
+        retry_after_ms: Option<i64>,
+    },
 }
 
 impl ReconcileOutcome {
@@ -158,6 +165,20 @@ impl ReconcileOutcome {
     pub fn unknown(detail: impl Into<String>) -> Self {
         Self::Unknown {
             detail: detail.into(),
+            retry_after_ms: None,
+        }
+    }
+
+    /// A read-back that cannot answer, carrying the provider's rate-limit
+    /// window when it declared one.
+    #[must_use]
+    pub fn unknown_with_retry_after(
+        detail: impl Into<String>,
+        retry_after_ms: Option<i64>,
+    ) -> Self {
+        Self::Unknown {
+            detail: detail.into(),
+            retry_after_ms,
         }
     }
 }

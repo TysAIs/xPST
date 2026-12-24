@@ -52,9 +52,19 @@ pub fn tid_from_parts(parts: &[&str]) -> String {
 
     let mut bytes = [0u8; 8];
     bytes.copy_from_slice(&digest[..8]);
-    // The TID spec: "The top bit is always 0". Clearing it is also what keeps the
-    // first character inside the allowed subset.
-    let word = u64::from_be_bytes(bytes) & 0x7fff_ffff_ffff_ffff;
+    let hash = u64::from_be_bytes(bytes);
+    // Non-future TID (`M-02`, §4.3.4): the raw hash word places ~50%
+    // of keys in future centuries, which a strict PDS clock check can
+    // reject. Map the hash into a bounded historical microsecond
+    // window (2020-01-01 + up to 5 years, guaranteed past), keep a
+    // 10-bit clock id from the hash's low bits, and pack
+    // `(ts_us << 10) | clock_id` — top bit guaranteed 0, still 100%
+    // deterministic in the parts.
+    const TID_EPOCH_BASE_US: u64 = 1_577_836_800_000_000;
+    const TID_WINDOW_US: u64 = 157_766_400_000_000;
+    let ts_us = TID_EPOCH_BASE_US + (hash >> 11) % TID_WINDOW_US;
+    let clock_id = hash & 0x03ff;
+    let word = (ts_us << 10) | clock_id;
 
     (0..13)
         .rev()

@@ -31,6 +31,9 @@ thiserror = "2"
 yup-oauth2 = { version = "12", default-features = false, features = ["hyper-rustls", "ring"] }
 # Only for `Sleeper`: the driver never blocks a worker thread.
 tokio = { version = "1", features = ["time"] }
+# Backoff jitter entropy (H-02): the OS CSPRNG. Same version sibling
+# crates already resolve (`xpst-provider`, `xpst-provider-x`).
+getrandom = "0.4"
 hyper-util = { version = "0.1", features = ["client-legacy"] }
 # The refreshing token source's concrete connector type (`GoogleTokenSourceLive`).
 # Same versions `yup-oauth2`'s `hyper-rustls` feature resolves, so this adds no
