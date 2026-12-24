@@ -64,6 +64,16 @@ handled by the browser natively.
   plan (thumbnail vs stream URL), dropped/picked path handling
 - `src/lib/native.js` — the desktop shell bridge: OS file picker and native
   drag-and-drop, which are the only honest sources of a filesystem path
+- `src/lib/pwa.js` — PWA installability: the secure-context install gate
+  ("Installable over HTTPS" over LAN HTTP), the iOS Add to Home Screen path and
+  the Web Share Target limitation, and production-only service-worker
+  registration (never in dev, never in the desktop shell)
+- `public/manifest.webmanifest`, `public/icons/*`, `public/apple-touch-icon.png`
+  — the install manifest and icons generated from `assets/icon.png`
+- `public/sw.js` — the shell-only service worker: caches the app shell and
+  hashed assets, never `/api/*`, `/health` or `/state`
+- `tests/pwa-installability.test.js` — manifest/icon/metadata contracts, the
+  shell-only cache rule (executed in a sandbox), and the install gate
 - `src/tokens.css` — semantic light/dark tokens
 - `tests/design-system-contract.test.js` — offline static contracts for the
   foundation and route normalization
