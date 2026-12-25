@@ -614,6 +614,9 @@ pub struct Stream {
     pub bit_rate: Option<Value>,
     pub sample_rate: Option<Value>,
     pub attached_pic: bool,
+    /// `color_transfer` (`smpte2084`, `arib-std-b67`, `bt709`, …), read by the
+    /// HDR tone-map guard in [`crate::encode`].
+    pub color_transfer: Option<String>,
 }
 
 /// One ffprobe format block.
@@ -645,7 +648,15 @@ pub struct Probe {
 /// measuring something else.
 pub fn probe(path: &Path) -> Result<Probe, String> {
     let binary = crate::resolve_ffprobe().unwrap_or_else(|| "ffprobe".to_owned());
-    let output = Command::new(&binary)
+    probe_with(&binary, path)
+}
+
+/// Run a specific ffprobe binary on a file.
+///
+/// The encode runner resolves its own ffprobe pair, so it probes through the
+/// same command line without re-reading the process environment.
+pub fn probe_with(binary: &str, path: &Path) -> Result<Probe, String> {
+    let output = Command::new(binary)
         .arg("-v")
         .arg("quiet")
         .arg("-print_format")
@@ -716,6 +727,10 @@ fn parse_stream(value: &Value) -> Stream {
             .and_then(|disposition| disposition.get("attached_pic"))
             .and_then(Value::as_i64)
             .is_some_and(|flag| flag != 0),
+        color_transfer: value
+            .get("color_transfer")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     }
 }
 

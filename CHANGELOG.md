@@ -124,6 +124,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `xpst-verify` binary is deleted with its crate; the probe is a library module now.
 
 ### Added
+- **The ffmpeg rendition runner is in `xpst-media` (M2).** The Rust tree had the
+  rendition *decision* (`xpst_core::preflight::TransformPlan`) and the loudness
+  *measurement* (`xpst_media::loudness::measure`) but no execution layer, so the
+  publish path uploaded the source file as-is. `xpst_media::encode` now executes a
+  plan as ffmpeg child processes: the platform command builders (`youtube`,
+  `instagram`/`threads`/`facebook`, `x`, `tiktok`), remux (stream copy), two-pass
+  x264, the hardware-encoder probe and libx264 fallback, the HDR tone-map guard
+  (refusing loudly when `zscale` is absent), two-pass linear EBU R128 loudness
+  normalisation with the one-pass dynamic fallback, cached-encode validation
+  (truncated, wrong-codec or stale caches are rejected), and atomic temp output
+  with cleanup on failure. The runner is optional when ffmpeg is absent: it
+  degrades to passthrough rather than blocking an upload. Every command line,
+  filter string, decision and error sentence is pinned against a capture of the
+  shipped Python engine (`crates/xpst-media/tests/fixtures/encode_argv.json`), and
+  the preflight's rendition decision now calls the same `xpst-media` code instead
+  of a second copy in `xpst-surface`.
 - **The unified publish job model, and the plan it belongs to.** `docs/PUBLISHING-PLATFORM-PLAN.md`
   maps a best-in-class hosted cross-posting API's documented behaviour onto xPST build
   targets in priority order, with the five structural advantages xPST must hold as explicit
