@@ -522,10 +522,8 @@ impl<'a> Host<'a> {
                 "ffmpeg unavailable — compliance not verified",
             );
         }
-        let Ok(encoding) = xpst_media::encode::profile_for_platform(self.view.document(), platform)
-        else {
-            return TransformPlan::transcode(platform, "media transform unavailable");
-        };
+        let encoding =
+            xpst_media::encode::preflight_profile_for_platform(self.view.document(), platform);
         xpst_media::encode::plan_transform(Path::new(path), platform, &encoding, &|candidate| {
             xpst_media::specs::probe(candidate)
         })

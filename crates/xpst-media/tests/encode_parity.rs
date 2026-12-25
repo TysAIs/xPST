@@ -19,9 +19,9 @@ use xpst_media::encode::{
     build_instagram_cmd, build_loudnorm_filter, build_scale_filter, build_tiktok_cmd, build_x_cmd,
     build_youtube_cmd, cached_encode_is_valid_with, double_rate, encoder_video_args,
     inject_audio_filter, inject_hdr_tonemap, loudness_filter_for_with, loudness_target,
-    parse_encoders, parse_filters, plan_transform_with, profile_for_platform, python_float,
-    remux_command, resolve_encoder_choice, shipped_profile, should_two_pass, tiktok_gop,
-    two_pass_commands, EncodingProfile, Runner,
+    parse_encoders, parse_filters, plan_transform_with, preflight_profile_for_platform,
+    profile_for_platform, python_float, remux_command, resolve_encoder_choice, shipped_profile,
+    should_two_pass, tiktok_gop, two_pass_commands, EncodeError, EncodingProfile, Runner,
 };
 use xpst_media::loudness::{Loudness, LRA_TARGET, TRUE_PEAK_TARGET};
 use xpst_media::specs::{Probe, Stream};
@@ -117,6 +117,30 @@ fn probe_from_json(value: &Value) -> Probe {
                         .get("codec_name")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    pix_fmt: item
+                        .get("pix_fmt")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    width: item.get("width").cloned(),
+                    height: item.get("height").cloned(),
+                    avg_frame_rate: item
+                        .get("avg_frame_rate")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    r_frame_rate: item
+                        .get("r_frame_rate")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    bit_rate: item.get("bit_rate").cloned(),
+                    attached_pic: item
+                        .get("disposition")
+                        .and_then(|disposition| disposition.get("attached_pic"))
+                        .and_then(Value::as_i64)
+                        .is_some_and(|flag| flag != 0),
+                    disposition_present: item
+                        .get("disposition")
+                        .and_then(Value::as_object)
+                        .is_some_and(|mapping| !mapping.is_empty()),
                     ..Stream::default()
                 })
                 .collect()
@@ -124,6 +148,16 @@ fn probe_from_json(value: &Value) -> Probe {
         .unwrap_or_default();
     Probe {
         streams,
+        format: xpst_media::specs::Format {
+            duration: value
+                .get("format")
+                .and_then(|format| format.get("duration"))
+                .cloned(),
+            bit_rate: value
+                .get("format")
+                .and_then(|format| format.get("bit_rate"))
+                .cloned(),
+        },
         ..Probe::default()
     }
 }
@@ -471,12 +505,24 @@ fn remux_command_matches_python() {
 fn plan_transform_rows_match_python() {
     let doc = document();
     let rows = rows(&doc, "plan_transform");
-    assert_eq!(rows.len(), 76, "the fixture lost a plan_transform row");
+    assert_eq!(rows.len(), 100, "the fixture lost a plan_transform row");
+    // The profile each row was captured with comes from the REAL preflight
+    // resolver (`post_preflight._encoding_config`), so the Rust preflight
+    // resolver must produce the same profile for every destination — including
+    // the empty `EncodingConfig()` for facebook/rumble/bluesky.
+    let empty_document = xpst_config::yaml::from_str("version: 4\n").expect("empty document");
     for row in rows {
         let platform = text(&row["platform"]);
         let suffix = text(&row["suffix"]);
         let label = text(&row["label"]);
         let profile = profile(&row["profile"]);
+        if label != "passthrough_flag" {
+            assert_eq!(
+                preflight_profile_for_platform(&empty_document, &platform),
+                profile,
+                "preflight profile {platform}"
+            );
+        }
         let input = PathBuf::from(format!("in{suffix}"));
         let compliance =
             |_path: &Path, _platform: &str, _profile: &EncodingProfile| match label.as_str() {
@@ -510,6 +556,168 @@ fn plan_transform_rows_match_python() {
             plan.probe_error,
             opt_text(&row["probe_error"]),
             "probe_error {platform}{suffix} {label}"
+        );
+    }
+}
+
+/// The preflight profile mapping is NOT the upload-service mapping: only
+/// `threads` shares Instagram's profile; `facebook`, `rumble`, `bluesky` and
+/// an unknown name get an empty `EncodingConfig()` (no maxrate/crf/gop), and
+/// the compliance probe still keys on Instagram for them.
+#[test]
+fn preflight_profile_mapping_matches_python() {
+    let document = xpst_config::yaml::from_str("version: 4\n").expect("empty document");
+    let instagram = shipped_profile("instagram").expect("instagram profile");
+    assert_eq!(
+        preflight_profile_for_platform(&document, "threads"),
+        instagram,
+        "threads shares Instagram's profile"
+    );
+    for platform in ["facebook", "rumble", "bluesky", "unknown-platform"] {
+        let profile = preflight_profile_for_platform(&document, platform);
+        assert_eq!(
+            profile,
+            EncodingProfile::default(),
+            "{platform} gets the empty EncodingConfig()"
+        );
+        assert_eq!(profile.maxrate, None, "{platform} has no maxrate");
+        assert_eq!(profile.crf, None, "{platform} has no crf");
+        assert_eq!(profile.gop, None, "{platform} has no gop");
+    }
+    // The upload-service mapping is unchanged: facebook shares Instagram's.
+    assert_eq!(
+        profile_for_platform(&document, "facebook").expect("facebook upload profile"),
+        instagram,
+        "the upload service still maps facebook to Instagram"
+    );
+    assert!(
+        profile_for_platform(&document, "rumble").is_err(),
+        "the upload service still refuses an unknown platform"
+    );
+}
+
+/// The remux empty-output sentence is Python's `Remuxed video is empty or too
+/// small: <tmp>`, not the encode path's `Encoded video …`.
+#[test]
+fn remux_empty_output_sentence_matches_python() {
+    let doc = document();
+    let rows = rows(&doc, "remux_errors");
+    assert_eq!(rows.len(), 2, "the fixture lost a remux_errors row");
+    for row in rows {
+        let label = text(&row["label"]);
+        let message = text(&row["message"]);
+        let path = PathBuf::from("out.mp4.<TMP>.tmp.mp4");
+        let rendered = match label.as_str() {
+            "empty_output" | "missing_output" => EncodeError::RemuxEmptyOutput { path }.to_string(),
+            other => panic!("unexpected remux error label {other}"),
+        };
+        assert_eq!(rendered, message, "remux error {label}");
+    }
+}
+
+/// `_pick_video_stream`'s disposition rule: an untagged still-image codec is
+/// cover art only when the `disposition` mapping is ABSENT or EMPTY. A real
+/// jpg probe carries a 19-key disposition of zeros, so Python keeps the mjpeg
+/// stream and the compliance check reports `codec mjpeg != h264`.
+#[test]
+fn pick_video_stream_rows_match_python() {
+    let doc = document();
+    let rows = rows(&doc, "pick_video_stream");
+    assert_eq!(rows.len(), 7, "the fixture lost a pick_video_stream row");
+    for row in rows {
+        let label = text(&row["label"]);
+        let streams: Vec<Stream> = row["streams"]
+            .as_array()
+            .expect("streams")
+            .iter()
+            .map(|item| Stream {
+                codec_type: item
+                    .get("codec_type")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                codec_name: item
+                    .get("codec_name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                attached_pic: item
+                    .get("disposition")
+                    .and_then(|disposition| disposition.get("attached_pic"))
+                    .and_then(Value::as_i64)
+                    .is_some_and(|flag| flag != 0),
+                disposition_present: item
+                    .get("disposition")
+                    .and_then(Value::as_object)
+                    .is_some_and(|mapping| !mapping.is_empty()),
+                ..Stream::default()
+            })
+            .collect();
+        let picked = xpst_media::specs::pick_video_stream(&streams)
+            .and_then(|stream| stream.codec_name.clone());
+        assert_eq!(
+            picked,
+            opt_text(&row["picked"]),
+            "pick_video_stream {label}"
+        );
+    }
+}
+
+/// The reviewer's reproduction, pinned: the preflight `_transform` for every
+/// publish destination on a compliant 640x480 h264/yuv420p mp4 and on a jpg.
+///
+/// `facebook`, `rumble` and `bluesky` resolve to an empty `EncodingConfig()`
+/// (no maxrate/crf/gop), so the compliant mp4 passes through there while the
+/// four real profiles transcode on the 115 Mbps bitrate; the jpg transcode
+/// summary is `H.264 long edge 1920, fps cap 60, yuv420p` for those three.
+#[test]
+fn preflight_transform_rows_match_python() {
+    let doc = document();
+    let rows = rows(&doc, "preflight_transform");
+    assert_eq!(rows.len(), 16, "the fixture lost a preflight_transform row");
+    let empty_document = xpst_config::yaml::from_str("version: 4\n").expect("empty document");
+    for row in rows {
+        let label = text(&row["label"]);
+        let platform = text(&row["platform"]);
+        let suffix = text(&row["suffix"]);
+        let probe = probe_from_json(&row["probe"]);
+        let resolved = preflight_profile_for_platform(&empty_document, &platform);
+        assert_eq!(
+            resolved,
+            profile(&row["profile"]),
+            "preflight profile {label} {platform}"
+        );
+        let plan = plan_transform_with(
+            &PathBuf::from(format!("in{suffix}")),
+            &platform,
+            &resolved,
+            &|_path: &Path, _platform: &str, _profile: &EncodingProfile| {
+                Ok(xpst_media::encode::is_platform_compliant(
+                    Path::new("in"),
+                    &platform,
+                    &resolved,
+                    &|_| Ok(probe.clone()),
+                )
+                .expect("compliance check"))
+            },
+        );
+        assert_eq!(
+            plan.action,
+            text(&row["action"]),
+            "action {label} {platform}"
+        );
+        assert_eq!(
+            plan.reasons,
+            args(&row["reasons"]),
+            "reasons {label} {platform}"
+        );
+        assert_eq!(
+            plan.transcode_summary,
+            opt_text(&row["transcode_summary"]),
+            "transcode_summary {label} {platform}"
+        );
+        assert_eq!(
+            plan.probe_error,
+            opt_text(&row["probe_error"]),
+            "probe_error {label} {platform}"
         );
     }
 }

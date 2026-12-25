@@ -614,6 +614,15 @@ pub struct Stream {
     pub bit_rate: Option<Value>,
     pub sample_rate: Option<Value>,
     pub attached_pic: bool,
+    /// Whether ffprobe reported a non-empty `disposition` block.
+    ///
+    /// Python's `_pick_video_stream` reads `disposition = stream.get("disposition") or {}`
+    /// and only treats an untagged still-image codec as cover art when that
+    /// mapping is EMPTY (`not disposition`). A real jpg probe carries a
+    /// 19-key disposition of zeros, so Python keeps the mjpeg stream and the
+    /// compliance check reports `codec mjpeg != h264` — not "no real video
+    /// stream". This flag is what keeps the two engines on the same branch.
+    pub disposition_present: bool,
     /// `color_transfer` (`smpte2084`, `arib-std-b67`, `bt709`, …), read by the
     /// HDR tone-map guard in [`crate::encode`].
     pub color_transfer: Option<String>,
@@ -727,6 +736,10 @@ fn parse_stream(value: &Value) -> Stream {
             .and_then(|disposition| disposition.get("attached_pic"))
             .and_then(Value::as_i64)
             .is_some_and(|flag| flag != 0),
+        disposition_present: value
+            .get("disposition")
+            .and_then(Value::as_object)
+            .is_some_and(|mapping| !mapping.is_empty()),
         color_transfer: value
             .get("color_transfer")
             .and_then(Value::as_str)
@@ -750,10 +763,15 @@ pub fn pick_video_stream(streams: &[Stream]) -> Option<&Stream> {
         }
         // Untagged still-image codecs in a media container are cover art in
         // practice; real video tracks use h264/hevc/av1/mpeg4/vp9…
+        //
+        // Python's rule is `codec in (...) and not disposition`: a stream
+        // whose ffprobe `disposition` block is ABSENT or EMPTY is cover art,
+        // while a real jpg probe (a 19-key disposition of zeros) is kept and
+        // fails the compliance check as `codec mjpeg != h264` instead.
         if matches!(
             stream.codec_name.as_deref(),
             Some("mjpeg" | "png" | "bmp" | "gif")
-        ) && !stream.attached_pic
+        ) && !stream.disposition_present
         {
             return false;
         }

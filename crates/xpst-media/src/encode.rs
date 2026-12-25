@@ -116,7 +116,13 @@ impl Default for EncodingProfile {
     }
 }
 
-/// The profile key a platform reads (`threads`/`facebook` share Instagram's).
+/// The profile key the **upload service** reads for a platform.
+///
+/// `upload_service._encoding_config`: `threads` and `facebook` share
+/// Instagram's profile, the four real profiles map to themselves, and any
+/// other platform is a `ValueError` (`Unknown platform: <p>`).
+///
+/// This is NOT the preflight mapping — see [`preflight_profile_for_platform`].
 #[must_use]
 pub fn profile_key(platform: &str) -> Option<&'static str> {
     match platform {
@@ -143,18 +149,60 @@ pub fn shipped_profile(key: &str) -> Option<EncodingProfile> {
     Some(read_profile(&value))
 }
 
-/// `_encoding_config()`: the platform's profile from a raw config document.
+/// `upload_service._encoding_config()`: the platform's profile from a raw
+/// config document.
 ///
 /// Mirrors Python's `_merge_config`: the shipped preset is the base, and a
 /// non-empty `video.encoding.<key>` block REPLACES it with the dataclass
 /// defaults overlaid by the file's known fields (a partial block therefore
 /// falls back to `None`, not to the shipped preset).
+///
+/// This is the **upload-service** mapping (`facebook` → Instagram, unknown →
+/// `UnknownPlatform`). The preflight uses a different function — see
+/// [`preflight_profile_for_platform`].
 pub fn profile_for_platform(
     document: &ConfigValue,
     platform: &str,
 ) -> Result<EncodingProfile, EncodeError> {
     let key =
         profile_key(platform).ok_or_else(|| EncodeError::UnknownPlatform(platform.to_owned()))?;
+    Ok(profile_for_key(document, key))
+}
+
+/// `post_preflight._encoding_config()`: the profile the **preflight** reads.
+///
+/// Python's preflight mapping is not the upload-service one:
+///
+/// ```python
+/// profile = "instagram" if platform == "threads" else platform
+/// encoding = getattr(config.video, f"encoding_{profile}", None)
+/// if encoding is None:
+///     return EncodingConfig()      # all-None defaults, NOT instagram's profile
+/// return encoding
+/// ```
+///
+/// So `threads` shares Instagram's profile, the four real profiles map to
+/// themselves, and every other destination (`facebook`, `rumble`, `bluesky`,
+/// an unknown name) gets an empty `EncodingConfig()` — no maxrate, no crf, no
+/// gop — rather than Instagram's or an error. The compliance probe still keys
+/// on Instagram for those platforms (`pipeline._compliance_platform`), which is
+/// why a compliant file passes through there.
+#[must_use]
+pub fn preflight_profile_for_platform(document: &ConfigValue, platform: &str) -> EncodingProfile {
+    let key = if platform == "threads" {
+        "instagram"
+    } else {
+        platform
+    };
+    match key {
+        "youtube" | "instagram" | "x" | "tiktok" => profile_for_key(document, key),
+        _ => EncodingProfile::default(),
+    }
+}
+
+/// The profile for one of the four real keys, from the shipped preset plus the
+/// file's `video.encoding.<key>` block.
+fn profile_for_key(document: &ConfigValue, key: &str) -> EncodingProfile {
     let mut profile = shipped_profile(key).unwrap_or_default();
     if let Some(block) = document
         .get("video")
@@ -179,7 +227,7 @@ pub fn profile_for_platform(
             profile = read_profile(&merged);
         }
     }
-    Ok(profile)
+    profile
 }
 
 impl EncodingProfile {
@@ -263,6 +311,7 @@ pub enum EncodeError {
     HdrTonemapUnavailable { name: String, ffmpeg: String },
     FfmpegFailed { stderr: String },
     EmptyOutput { path: PathBuf },
+    RemuxEmptyOutput { path: PathBuf },
     RemuxFailed { stderr: String },
     RemuxSpawn { message: String },
     Io { path: PathBuf, message: String },
@@ -283,6 +332,9 @@ impl fmt::Display for EncodeError {
             Self::FfmpegFailed { stderr } => write!(f, "FFmpeg encoding failed: {stderr}"),
             Self::EmptyOutput { path } => {
                 write!(f, "Encoded video is empty or too small: {}", path.display())
+            }
+            Self::RemuxEmptyOutput { path } => {
+                write!(f, "Remuxed video is empty or too small: {}", path.display())
             }
             Self::RemuxFailed { stderr } => write!(f, "Remux failed: {stderr}"),
             Self::RemuxSpawn { message } => write!(f, "Remux failed to run: {message}"),
@@ -1759,7 +1811,7 @@ impl Runner {
         }
         if !tmp_output.exists() || file_size(&tmp_output) < MIN_OUTPUT_BYTES {
             remove_file(&tmp_output);
-            return Err(EncodeError::EmptyOutput { path: tmp_output });
+            return Err(EncodeError::RemuxEmptyOutput { path: tmp_output });
         }
         fs::rename(&tmp_output, output).map_err(|error| EncodeError::Io {
             path: output.to_path_buf(),

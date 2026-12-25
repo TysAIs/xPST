@@ -4511,6 +4511,93 @@
     }
   ],
   "note": "Captured from the shipped Python engine (xpst.utils.video, xpst.media.loudness, xpst.media.pipeline, xpst.services.upload_service) by a throwaway script; the script is not committed. Every row is the real function's output, never hand-written.",
+  "pick_video_stream": [
+    {
+      "label": "mjpeg_no_disposition",
+      "picked": null,
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video"
+        }
+      ]
+    },
+    {
+      "label": "mjpeg_empty_disposition",
+      "picked": null,
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video",
+          "disposition": {}
+        }
+      ]
+    },
+    {
+      "label": "mjpeg_zero_disposition",
+      "picked": "mjpeg",
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video",
+          "disposition": {
+            "attached_pic": 0,
+            "default": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "mjpeg_attached_pic",
+      "picked": null,
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video",
+          "disposition": {
+            "attached_pic": 1
+          }
+        }
+      ]
+    },
+    {
+      "label": "h264_zero_disposition",
+      "picked": "h264",
+      "streams": [
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "disposition": {
+            "attached_pic": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "mjpeg_then_h264",
+      "picked": "h264",
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "codec_type": "video"
+        },
+        {
+          "codec_name": "h264",
+          "codec_type": "video"
+        }
+      ]
+    },
+    {
+      "label": "audio_only",
+      "picked": null,
+      "streams": [
+        {
+          "codec_name": "aac",
+          "codec_type": "audio"
+        }
+      ]
+    }
+  ],
   "plan_transform": [
     {
       "action": "passthrough",
@@ -6381,16 +6468,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6410,16 +6497,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6427,7 +6514,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mp4",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "transcode",
@@ -6438,16 +6525,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6455,7 +6542,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mp4",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "passthrough",
@@ -6466,16 +6553,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6495,16 +6582,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6512,7 +6599,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mov",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "transcode",
@@ -6523,16 +6610,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6540,7 +6627,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mov",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "remux",
@@ -6551,16 +6638,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6596,16 +6683,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6613,7 +6700,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mkv",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "transcode",
@@ -6624,16 +6711,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6641,7 +6728,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".mkv",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "remux",
@@ -6652,16 +6739,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6697,16 +6784,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6714,7 +6801,7 @@
       ],
       "remux_cmd": null,
       "suffix": ".webm",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "transcode",
@@ -6725,16 +6812,16 @@
         "bitrate": null,
         "bufsize": null,
         "color": "bt709",
-        "crf": 20,
-        "fps": 60,
-        "gop": 72,
+        "crf": null,
+        "fps": null,
+        "gop": null,
         "hw_encoder": null,
-        "level": "4.0",
-        "maxrate": "10M",
+        "level": null,
+        "maxrate": null,
         "passthrough": false,
         "pix_fmt": "yuv420p",
-        "profile": "high",
-        "resolution": 1920,
+        "profile": null,
+        "resolution": null,
         "two_pass": false
       },
       "reasons": [
@@ -6742,7 +6829,751 @@
       ],
       "remux_cmd": null,
       "suffix": ".webm",
-      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mp4 natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "rumble",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mov natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "rumble",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "remux",
+      "label": "compliant",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mkv not natively accepted \u2014 stream-copy to MP4 (no re-encode)"
+      ],
+      "remux_cmd": [
+        "ffmpeg",
+        "-y",
+        "-i",
+        "in.mkv",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-ignore_editlist",
+        "1",
+        "-movflags",
+        "+faststart",
+        "<in_mp4.mp4>"
+      ],
+      "suffix": ".mkv",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mkv",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "rumble",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mkv",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "remux",
+      "label": "compliant",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .webm not natively accepted \u2014 stream-copy to MP4 (no re-encode)"
+      ],
+      "remux_cmd": [
+        "ffmpeg",
+        "-y",
+        "-i",
+        "in.webm",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-ignore_editlist",
+        "1",
+        "-movflags",
+        "+faststart",
+        "<in_mp4.mp4>"
+      ],
+      "suffix": ".webm",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "rumble",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".webm",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "rumble",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".webm",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mp4 natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "bluesky",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mov natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "bluesky",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mov",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "remux",
+      "label": "compliant",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .mkv not natively accepted \u2014 stream-copy to MP4 (no re-encode)"
+      ],
+      "remux_cmd": [
+        "ffmpeg",
+        "-y",
+        "-i",
+        "in.mkv",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-ignore_editlist",
+        "1",
+        "-movflags",
+        "+faststart",
+        "<in_mp4.mp4>"
+      ],
+      "suffix": ".mkv",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mkv",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "bluesky",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mkv",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "remux",
+      "label": "compliant",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 1080x1920 within profile)",
+        "container .webm not natively accepted \u2014 stream-copy to MP4 (no re-encode)"
+      ],
+      "remux_cmd": [
+        "ffmpeg",
+        "-y",
+        "-i",
+        "in.webm",
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-ignore_editlist",
+        "1",
+        "-movflags",
+        "+faststart",
+        "<in_mp4.mp4>"
+      ],
+      "suffix": ".webm",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "violates",
+      "platform": "bluesky",
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec vp9 != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".webm",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "probe_error",
+      "platform": "bluesky",
+      "probe_error": "ffprobe exploded",
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "compliance probe failed (ffprobe exploded); defaulting to transcode"
+      ],
+      "remux_cmd": null,
+      "suffix": ".webm",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     },
     {
       "action": "passthrough",
@@ -6855,6 +7686,819 @@
       "remux_cmd": null,
       "suffix": ".mkv",
       "transcode_summary": null
+    }
+  ],
+  "preflight_transform": [
+    {
+      "action": "transcode",
+      "label": "compliant_mp4",
+      "platform": "youtube",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": "8M",
+        "bufsize": "12M",
+        "color": "bt709",
+        "crf": null,
+        "fps": 60,
+        "gop": 15,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: bitrate 115240576 exceeds 10M (+25% tolerance)"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 bitrate 8M, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "compliant_mp4",
+      "platform": "instagram",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": 72,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: bitrate 115240576 exceeds 10M (+25% tolerance)"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "compliant_mp4",
+      "platform": "x",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": "10M",
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": 60,
+        "gop": 90,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "12M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: bitrate 115240576 exceeds 12M (+25% tolerance)"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 bitrate 10M, maxrate 12M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "compliant_mp4",
+      "platform": "tiktok",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": "20M",
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": null,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: bitrate 115240576 exceeds 10M (+25% tolerance)"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "compliant_mp4",
+      "platform": "threads",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": 72,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: bitrate 115240576 exceeds 10M (+25% tolerance)"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant_mp4",
+      "platform": "facebook",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 640x480 within instagram profile)",
+        "container .mp4 natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": null
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant_mp4",
+      "platform": "rumble",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 640x480 within instagram profile)",
+        "container .mp4 natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": null
+    },
+    {
+      "action": "passthrough",
+      "label": "compliant_mp4",
+      "platform": "bluesky",
+      "probe": {
+        "format": {
+          "bit_rate": "115240576"
+        },
+        "streams": [
+          {
+            "avg_frame_rate": "30/1",
+            "bit_rate": "115240576",
+            "codec_name": "h264",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0
+            },
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "r_frame_rate": "30/1",
+            "width": 640
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "disposition": {
+              "attached_pic": 0
+            }
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams satisfy profile (h264/yuv420p 640x480 within instagram profile)",
+        "container .mp4 natively accepted"
+      ],
+      "remux_cmd": null,
+      "suffix": ".mp4",
+      "transcode_summary": null
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "youtube",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": "8M",
+        "bufsize": "12M",
+        "color": "bt709",
+        "crf": null,
+        "fps": 60,
+        "gop": 15,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 bitrate 8M, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "instagram",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": 72,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "x",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": "10M",
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": 60,
+        "gop": 90,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "12M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 bitrate 10M, maxrate 12M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "tiktok",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": "20M",
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": null,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "threads",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": 20,
+        "fps": 60,
+        "gop": 72,
+        "hw_encoder": null,
+        "level": "4.0",
+        "maxrate": "10M",
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": "high",
+        "resolution": 1920,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "facebook",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "rumble",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
+    },
+    {
+      "action": "transcode",
+      "label": "jpg",
+      "platform": "bluesky",
+      "probe": {
+        "format": {},
+        "streams": [
+          {
+            "avg_frame_rate": "25/1",
+            "codec_name": "mjpeg",
+            "codec_type": "video",
+            "disposition": {
+              "attached_pic": 0,
+              "default": 0
+            },
+            "height": 64,
+            "pix_fmt": "yuvj420p",
+            "r_frame_rate": "25/1",
+            "width": 64
+          }
+        ]
+      },
+      "probe_error": null,
+      "profile": {
+        "bitrate": null,
+        "bufsize": null,
+        "color": "bt709",
+        "crf": null,
+        "fps": null,
+        "gop": null,
+        "hw_encoder": null,
+        "level": null,
+        "maxrate": null,
+        "passthrough": false,
+        "pix_fmt": "yuv420p",
+        "profile": null,
+        "resolution": null,
+        "two_pass": false
+      },
+      "reasons": [
+        "streams violate profile: codec mjpeg != h264"
+      ],
+      "remux_cmd": null,
+      "suffix": ".jpg",
+      "transcode_summary": "H.264 long edge 1920, fps cap 60, yuv420p"
     }
   ],
   "profiles": {
@@ -7014,6 +8658,18 @@
       ],
       "source": "in.mkv",
       "tmp_output": "out.mp4.<TMP>.tmp.mp4"
+    }
+  ],
+  "remux_errors": [
+    {
+      "error_type": "RuntimeError",
+      "label": "empty_output",
+      "message": "Remuxed video is empty or too small: out.mp4.<TMP>.tmp.mp4"
+    },
+    {
+      "error_type": "RuntimeError",
+      "label": "missing_output",
+      "message": "Remuxed video is empty or too small: out.mp4.<TMP>.tmp.mp4"
     }
   ],
   "resolve_encoder": [

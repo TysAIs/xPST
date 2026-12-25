@@ -139,7 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   filter string, decision and error sentence is pinned against a capture of the
   shipped Python engine (`crates/xpst-media/tests/fixtures/encode_argv.json`), and
   the preflight's rendition decision now calls the same `xpst-media` code instead
-  of a second copy in `xpst-surface`.
+  of a second copy in `xpst-surface`. The preflight resolves its profile through
+  `post_preflight._encoding_config` (only `threads` shares Instagram's; `facebook`,
+  `rumble` and `bluesky` get an empty `EncodingConfig()`), which is a different
+  mapping from the upload service's, and the remux empty-output sentence is
+  Python's `Remuxed video is empty or too small: …`.
 - **The unified publish job model, and the plan it belongs to.** `docs/PUBLISHING-PLATFORM-PLAN.md`
   maps a best-in-class hosted cross-posting API's documented behaviour onto xPST build
   targets in priority order, with the five structural advantages xPST must hold as explicit
