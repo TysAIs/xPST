@@ -39,7 +39,6 @@ use xpst_core::preflight::{
 };
 use xpst_core::visibility;
 
-use crate::bootstrap;
 use crate::config_view::{self, ConfigView};
 
 /// `DEFAULT_CONFIG`'s `accounts.<platform>.enabled`, which is what Python's
@@ -503,7 +502,6 @@ impl<'a> Host<'a> {
 
     /// `_transform`: the rendition decision, or the conservative fallback.
     fn transform_for(&self, path: &str, platform: &str) -> TransformPlan {
-        let encoding = self.encoding_for(platform);
         // `VideoProcessor()` verifies the binary by running `ffmpeg -version`;
         // a failure makes `_get_processor` return None, which is the
         // "compliance not verified" branch.
@@ -524,58 +522,12 @@ impl<'a> Host<'a> {
                 "ffmpeg unavailable — compliance not verified",
             );
         }
-        plan_transform(path, platform, &encoding)
-    }
-
-    /// `_encoding_config`: `config.video.encoding_<platform>`, Threads → Instagram.
-    ///
-    /// `ConfigView`'s `sections` only carries the sections the local read
-    /// commands need, so the encoding block is read from the document and
-    /// completed from the shipped `DEFAULT_CONFIG` — which is what
-    /// `_merge_config` does field by field.
-    fn encoding_for(&self, platform: &str) -> Encoding {
-        let profile = if platform == "threads" {
-            "instagram"
-        } else {
-            platform
-        };
-        let file_block = self
-            .view
-            .document()
-            .get("video")
-            .and_then(|video| video.get("encoding"))
-            .and_then(|encoding| encoding.get(profile));
-        let default_block = default_encoding(profile);
-        let get = |key: &str| -> Option<YamlValue> {
-            file_block
-                .and_then(|block| block.get(key))
-                .cloned()
-                .or_else(|| default_block.and_then(|block| block.get(key)).cloned())
-        };
-        Encoding {
-            passthrough: get("passthrough").is_some_and(|value| config_view::truthy(&value)),
-            resolution: get("resolution").map(|value| config_view::python_str(&value)),
-            crf: get("crf").map(|value| config_view::python_str(&value)),
-            bitrate: get("bitrate").map(|value| config_view::python_str(&value)),
-            maxrate: get("maxrate").map(|value| config_view::python_str(&value)),
-            fps: get("fps").map(|value| config_view::python_str(&value)),
-            pix_fmt: get("pix_fmt").map(|value| config_view::python_str(&value)),
-        }
-    }
-}
-
-/// The shipped `DEFAULT_CONFIG`'s `video.encoding.<profile>` block.
-fn default_encoding(profile: &str) -> Option<&'static YamlValue> {
-    static DEFAULTS: std::sync::OnceLock<Option<YamlValue>> = std::sync::OnceLock::new();
-    DEFAULTS
-        .get_or_init(|| {
-            xpst_config::yaml::from_str(bootstrap::DEFAULT_CONFIG_YAML)
-                .ok()
-                .and_then(|document| document.get("video").cloned())
-                .and_then(|video| video.get("encoding").cloned())
+        let encoding =
+            xpst_media::encode::preflight_profile_for_platform(self.view.document(), platform);
+        xpst_media::encode::plan_transform(Path::new(path), platform, &encoding, &|candidate| {
+            xpst_media::specs::probe(candidate)
         })
-        .as_ref()
-        .and_then(|encoding| encoding.get(profile))
+    }
 }
 
 impl PreflightHost for Host<'_> {
@@ -768,275 +720,6 @@ fn load_quotas(view: &ConfigView, config_dir: &Path) -> Vec<QuotaRow> {
         }
     }
     rows
-}
-
-// ── The rendition decision ──────────────────────────────────────────────────
-
-/// The subset of `EncodingConfig` the decision reads.
-struct Encoding {
-    passthrough: bool,
-    resolution: Option<String>,
-    crf: Option<String>,
-    bitrate: Option<String>,
-    maxrate: Option<String>,
-    fps: Option<String>,
-    pix_fmt: Option<String>,
-}
-
-/// `_profile_summary()`.
-fn profile_summary(encoding: &Encoding) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(crf) = &encoding.crf {
-        parts.push(format!("crf {crf}"));
-    }
-    if let Some(bitrate) = &encoding.bitrate {
-        if !bitrate.is_empty() {
-            parts.push(format!("bitrate {bitrate}"));
-        }
-    }
-    if let Some(maxrate) = &encoding.maxrate {
-        if !maxrate.is_empty() {
-            parts.push(format!("maxrate {maxrate}"));
-        }
-    }
-    parts.push(format!(
-        "long edge {}",
-        encoding
-            .resolution
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .unwrap_or("1920")
-    ));
-    parts.push(format!(
-        "fps cap {}",
-        encoding
-            .fps
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .unwrap_or("60")
-    ));
-    parts.push(
-        encoding
-            .pix_fmt
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .unwrap_or("yuv420p")
-            .to_owned(),
-    );
-    format!("H.264 {}", parts.join(", "))
-}
-
-/// `_rate_to_bps()`: an ffmpeg rate string (`10M`, `3500k`) in bits per second.
-fn rate_to_bps(rate: &str) -> Option<i64> {
-    let trimmed = rate.trim();
-    let (number, suffix) = match trimmed.chars().last() {
-        Some(last) if last.is_ascii_alphabetic() => {
-            (&trimmed[..trimmed.len() - 1], last.to_ascii_lowercase())
-        }
-        _ => (trimmed, ' '),
-    };
-    let value: f64 = number.trim().parse().ok()?;
-    let multiplier = match suffix {
-        'k' => 1_000.0,
-        'm' => 1_000_000.0,
-        _ => 1.0,
-    };
-    Some((value * multiplier) as i64)
-}
-
-/// `VideoProcessor.is_platform_compliant()`.
-fn is_platform_compliant(
-    path: &str,
-    platform: &str,
-    encoding: &Encoding,
-) -> Result<(bool, String), String> {
-    let check_platform = if matches!(platform, "youtube" | "instagram" | "x" | "tiktok") {
-        platform
-    } else {
-        "instagram"
-    };
-    let info = xpst_media::specs::probe(Path::new(path))?;
-    let video = xpst_media::specs::pick_video_stream(&info.streams);
-    let audio = info
-        .streams
-        .iter()
-        .find(|stream| stream.codec_type.as_deref() == Some("audio"));
-    let Some(video) = video else {
-        return Ok((
-            false,
-            "no real video stream (cover art or audio only)".to_owned(),
-        ));
-    };
-    if video.codec_name.as_deref() != Some("h264") {
-        return Ok((
-            false,
-            format!(
-                "codec {} != h264",
-                video.codec_name.as_deref().unwrap_or("None")
-            ),
-        ));
-    }
-    let pix_fmt = encoding
-        .pix_fmt
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .unwrap_or("yuv420p");
-    if video.pix_fmt.as_deref() != Some(pix_fmt) {
-        return Ok((
-            false,
-            format!(
-                "pix_fmt {} != {pix_fmt}",
-                video.pix_fmt.as_deref().unwrap_or("None")
-            ),
-        ));
-    }
-    let width = json_int(video.width.as_ref());
-    let height = json_int(video.height.as_ref());
-    let long_edge_target = encoding
-        .resolution
-        .as_deref()
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(1920);
-    if width.max(height) > long_edge_target {
-        return Ok((
-            false,
-            format!("long edge {} > {long_edge_target}", width.max(height)),
-        ));
-    }
-    let fps_cap = encoding
-        .fps
-        .as_deref()
-        .and_then(|value| value.parse::<f64>().ok())
-        .unwrap_or(60.0);
-    let fps = xpst_media::specs::parse_frame_rate(
-        video
-            .avg_frame_rate
-            .as_deref()
-            .or(video.r_frame_rate.as_deref())
-            .unwrap_or(""),
-    );
-    if let Some(fps) = fps {
-        if fps > fps_cap + 0.1 {
-            return Ok((false, format!("fps {fps:.1} > cap {fps_cap:.0}")));
-        }
-    }
-    if let Some(maxrate) = encoding
-        .maxrate
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        let max_bps = rate_to_bps(maxrate);
-        let bit_rate = {
-            let from_stream = json_int(video.bit_rate.as_ref());
-            if from_stream != 0 {
-                from_stream
-            } else {
-                json_int(info.format.bit_rate.as_ref())
-            }
-        };
-        if let Some(max_bps) = max_bps {
-            if bit_rate as f64 > max_bps as f64 * 1.25 {
-                return Ok((
-                    false,
-                    format!("bitrate {bit_rate} exceeds {maxrate} (+25% tolerance)"),
-                ));
-            }
-        }
-    }
-    if let Some(audio) = audio {
-        if audio.codec_name.as_deref() != Some("aac") {
-            return Ok((
-                false,
-                format!(
-                    "audio {} != aac",
-                    audio.codec_name.as_deref().unwrap_or("None")
-                ),
-            ));
-        }
-    }
-    Ok((
-        true,
-        format!("h264/{pix_fmt} {width}x{height} within {check_platform} profile"),
-    ))
-}
-
-fn json_int(value: Option<&serde_json::Value>) -> i64 {
-    match value {
-        Some(serde_json::Value::Number(number)) => number
-            .as_i64()
-            .or_else(|| number.as_f64().map(|value| value as i64))
-            .unwrap_or(0),
-        Some(serde_json::Value::String(text)) => text.trim().parse::<i64>().unwrap_or(0),
-        _ => 0,
-    }
-}
-
-/// `plan_transform()`: passthrough vs remux vs transcode for one (file, platform).
-fn plan_transform(path: &str, platform: &str, encoding: &Encoding) -> TransformPlan {
-    let mut plan = TransformPlan::transcode(platform, "");
-    plan.reasons.clear();
-
-    if encoding.passthrough {
-        plan.action = "passthrough".to_owned();
-        plan.reasons
-            .push("passthrough configured in profile".to_owned());
-        return plan;
-    }
-
-    let compliant = match is_platform_compliant(path, platform, encoding) {
-        Ok(result) => result,
-        Err(error) => {
-            plan.reasons.push(format!(
-                "compliance probe failed ({error}); defaulting to transcode"
-            ));
-            plan.probe_error = Some(error);
-            plan.transcode_summary = Some(profile_summary(encoding));
-            return plan;
-        }
-    };
-    let (ok, reason) = compliant;
-    if !ok {
-        plan.reasons
-            .push(format!("streams violate profile: {reason}"));
-        plan.transcode_summary = Some(profile_summary(encoding));
-        return plan;
-    }
-    plan.reasons
-        .push(format!("streams satisfy profile ({reason})"));
-
-    let suffix = xpst_media::specs::normalize_suffix(path);
-    if xpst_core::plan::NATIVE_CONTAINERS.contains(&suffix.as_str()) {
-        plan.action = "passthrough".to_owned();
-        plan.reasons
-            .push(format!("container {suffix} natively accepted"));
-        return plan;
-    }
-    plan.action = "remux".to_owned();
-    plan.reasons.push(format!(
-        "container {suffix} not natively accepted — stream-copy to MP4 (no re-encode)"
-    ));
-    let stem = Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("");
-    plan.remux_cmd = Some(vec![
-        "ffmpeg".to_owned(),
-        "-y".to_owned(),
-        "-i".to_owned(),
-        path.to_owned(),
-        "-map".to_owned(),
-        "0:v:0".to_owned(),
-        "-map".to_owned(),
-        "0:a:0?".to_owned(),
-        "-c".to_owned(),
-        "copy".to_owned(),
-        "-ignore_editlist".to_owned(),
-        "1".to_owned(),
-        "-movflags".to_owned(),
-        "+faststart".to_owned(),
-        format!("<{stem}_mp4.mp4>"),
-    ]);
-    plan
 }
 
 // ── The payload ─────────────────────────────────────────────────────────────
@@ -1930,31 +1613,6 @@ fn truthy(value: Option<&serde_json::Value>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rate_strings_parse_like_python() {
-        assert_eq!(rate_to_bps("10M"), Some(10_000_000));
-        assert_eq!(rate_to_bps("3500k"), Some(3_500_000));
-        assert_eq!(rate_to_bps("12000000"), Some(12_000_000));
-        assert_eq!(rate_to_bps("nonsense"), None);
-    }
-
-    #[test]
-    fn the_profile_summary_matches_the_shipped_wording() {
-        let encoding = Encoding {
-            passthrough: false,
-            resolution: Some("1920".to_owned()),
-            crf: Some("20".to_owned()),
-            bitrate: None,
-            maxrate: Some("10M".to_owned()),
-            fps: Some("60".to_owned()),
-            pix_fmt: Some("yuv420p".to_owned()),
-        };
-        assert_eq!(
-            profile_summary(&encoding),
-            "H.264 crf 20, maxrate 10M, long edge 1920, fps cap 60, yuv420p"
-        );
-    }
 
     #[test]
     fn the_caption_ceiling_comes_from_the_content_table() {

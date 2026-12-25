@@ -13,6 +13,10 @@ publish = false
 # crate runs the probe and judges the result against them, so it depends on the
 # registry rather than restating it.
 xpst-core = { path = "../xpst-core" }
+# The encode runner reads the shipped encoding profiles from the captured
+# config model (`PYTHON_CONFIG_MODEL`, `class_defaults`) and renders Python
+# float spellings with the shared float writer.
+xpst-config = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]
