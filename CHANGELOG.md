@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Rust advisory gates are green again: RUSTSEC-2026-0724 (`zbus`) and the
+  yanked `field-offset` 0.3.6 are cleared by moving versions, not by ignoring
+  them.** Both findings landed in the RustSec DB / crates.io after the last green
+  run and reproduced on `main`'s lockfiles, so `Licence policy` and the
+  `cargo audit` step of `Rust engine (P0 scaffold)` were red on every PR. In
+  `src-tauri/Cargo.lock`, `zbus` 5.19.0 → 5.19.1 (`zbus_macros` likewise) and
+  `field-offset` 0.3.6 → 0.3.8. In the engine, `zbus` 4.4.0 came in only through
+  the optional `os-keyring` feature (`keyring` 3.6.3 → `secret-service` 4.0.0 →
+  `zbus ^4`, and there is no patched 4.x), so `keyring` moves to 4.2.0 with
+  `default-features = false, features = ["v1"]`: its Linux store is now
+  `zbus-secret-service-keyring-store` 1.0.1 → `secret-service` 5.2.0 → `zbus`
+  5.19.1. `keyring` 4.x keeps the `Entry`/`Error::NoEntry` surface
+  `xpst-auth::flow::keychain` uses, so the only source change is dropping an
+  unused `use super::*;` that `-D warnings` flagged once the feature was
+  compiled; the feature stays OFF by default, and the Linux store is pure Rust,
+  so the engine lockfile no longer carries `dbus-secret-service` /
+  `libdbus-sys` at all. `deny.toml`'s five unmaintained-crate ignores keep their
+  ids; the four zbus/GTK ones are re-argued for the new versions and re-dated
+  2026-12-28, and `docs/technical/security-advisories.md` records both rows.
 - **The Python vulnerability gate is green again, with the one unfixable advisory
   recorded rather than silenced.** `pip-audit` failed every PR and `main` on
   `pillow` 13.0.0 / CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9, published 2026-12-22):
