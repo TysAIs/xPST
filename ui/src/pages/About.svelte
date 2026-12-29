@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import Card from "../lib/components/Card.svelte";
+  import InstallCard from "../lib/components/InstallCard.svelte";
   import {
     checkForUpdates,
     describeUpdateResult,
@@ -87,6 +88,7 @@
       token or usage data. An update is verified against the release public key before it is installed.
     </p>
   </Card>
+  <InstallCard />
   <Card title="Capability truth" description="Provider readiness is shown separately from this product information.">
     <p class="xpst-card__description">Features blocked by provider review, missing credentials, or external approvals are never represented as ready.</p>
   </Card>

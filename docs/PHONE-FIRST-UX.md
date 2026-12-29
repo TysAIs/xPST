@@ -65,8 +65,12 @@ one screen each, in this order. A step may not be skipped by the client.
   (`xpst preflight`), the capability-driven format-route/envelope contract and any UI
   screen that renders it (PR #340) — the preview *screen* is *build*, the preview
   *service* is not.
-- There is **no** PWA manifest (*build*): `ui/public/` holds only `favicon.png`, and
-  the shell declares a favicon but no manifest, `theme-color` or apple-touch icon.
+- The PWA surface exists (*shipped*): `ui/public/manifest.webmanifest`, the
+  192/512 and maskable icons, `apple-touch-icon.png`, a shell-only `sw.js` and
+  the manifest / `theme-color` / apple-touch links in `ui/index.html`. The
+  install affordance is gated on a secure context and says "Installable over
+  HTTPS" over LAN HTTP; iOS gets the Add to Home Screen steps and the file
+  picker + clipboard instead of a share target.
 - The dry run reports the same target list for every video — every enabled
   destination — which is exactly the "implied set" the criteria step must remove
   (*build*; PR #340).
