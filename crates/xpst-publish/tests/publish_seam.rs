@@ -432,13 +432,13 @@ async fn a_lost_answer_is_unconfirmed_then_reconciled_to_exactly_one_post() {
     assert!(!state_text(&dir).contains("app.bsky.feed.post"));
 
     // A second run reconciles first: the record is found, so it is published
-    // with readback evidence and NO second createRecord.
+    // with readback evidence and NO second putRecord.
     let creates_before = publisher
         .provider()
         .transport()
         .calls()
         .iter()
-        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
         .count();
     let outcome = publish_live(&ctx, &text_request("lost answer"), &publisher).await;
     let LiveOutcome::Published { report, states, .. } = outcome else {
@@ -450,7 +450,7 @@ async fn a_lost_answer_is_unconfirmed_then_reconciled_to_exactly_one_post() {
         .transport()
         .calls()
         .iter()
-        .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+        .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
         .count();
     assert_eq!(
         creates_after, creates_before,
@@ -511,15 +511,15 @@ async fn a_duplicate_is_skipped_and_never_counted_as_a_post() {
             .transport()
             .calls()
             .iter()
-            .filter(|call| call.nsid() == "com.atproto.repo.createRecord")
+            .filter(|call| call.nsid() == "com.atproto.repo.putRecord")
             .count(),
         1,
-        "exactly one createRecord across both runs"
+        "exactly one putRecord across both runs"
     );
 }
 
 /// A duplicate across processes: the record key is already taken, so the PDS
-/// rewrites the SAME record instead of appending a second one.
+/// upserts the SAME record instead of appending a second one.
 ///
 /// This is the branch a *different process* takes when it re-posts identical
 /// content: the plan is fresh (no journal), so the pipeline calls the provider,

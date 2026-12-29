@@ -52,8 +52,9 @@ pub const LONG_FORM_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 
 /// `snippet.title` is capped at 100 characters by the API.
 pub const MAX_TITLE_CHARS: usize = 100;
-/// `snippet.description` is capped at 5 000 characters by the API. An
-/// over-length description is refused with that number, never truncated.
+/// `snippet.description` is capped at 5 000 UTF-8 bytes by the API (the
+/// provider measures bytes, not characters). An over-length description
+/// is refused with that number, never truncated.
 pub const MAX_DESCRIPTION_CHARS: usize = 5_000;
 /// `snippet.tags` allows at most 15 entries.
 pub const MAX_TAGS: usize = 15;

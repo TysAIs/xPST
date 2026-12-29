@@ -637,7 +637,7 @@ impl<'a> Pipeline<'a> {
                     plan.release(&platform, run.owner);
                     return Ok(());
                 }
-                ReconcileOutcome::Unknown { detail } => {
+                ReconcileOutcome::Unknown { detail, .. } => {
                     // The lease stays with this owner: nobody else may resolve
                     // the same ambiguous attempt.
                     plan.settle(

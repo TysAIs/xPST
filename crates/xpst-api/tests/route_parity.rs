@@ -121,6 +121,7 @@ fn the_implemented_set_is_the_documented_one() {
         "api_plan_get",
         "api_plan_publish",
         "api_plan_readback",
+        "api_post_delete",
         "api_preflight",
         "api_providers",
         "api_schedule_cancel",
@@ -148,8 +149,8 @@ fn the_served_route_count_is_the_documented_one() {
         .filter(|spec| !is_extension(spec.id) && spec.status.is_implemented())
         .count();
     assert_eq!(
-        served, 23,
-        "23 of the 57 Python routes are served; the other 34 answer a typed 501"
+        served, 24,
+        "24 of the 57 Python routes are served; the other 33 answer a typed 501"
     );
     assert_eq!(parity::python_routes().len(), 57);
 }

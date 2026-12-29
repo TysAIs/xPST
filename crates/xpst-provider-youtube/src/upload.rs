@@ -51,6 +51,17 @@
 //!   evidence of non-publication the answer is unconfirmed, never a silent
 //!   re-send of the whole file.
 //!
+//! * **C-04: the final byte changes everything.** Once
+//!   `sent_high_water == total_bytes`, a transport error on the final
+//!   chunk, and ANY failure of the finalise request (transport error,
+//!   5xx, or a truncated/unusable 2xx), settles through
+//!   [`Uploader::settle_final_byte`]: `Unconfirmed`, which enters the
+//!   caller's Reconciler path — never a retry and never a second
+//!   `videos.insert`.
+//!   A *received* error on a chunk PUT is different: it is a fact about
+//!   that chunk, and re-sending the chunk inside the same session cannot
+//!   create a second video, so chunk PUTs keep the retry path.
+//!
 //! # Metadata: refuse, never truncate
 //!
 //! YouTube caps `snippet.title` at 100 characters, `snippet.description` at
@@ -112,7 +123,24 @@ pub const CODE_DESCRIPTION_TOO_LONG: &str = "YOUTUBE_DESCRIPTION_TOO_LONG";
 pub const CODE_TOO_MANY_TAGS: &str = "YOUTUBE_TOO_MANY_TAGS";
 
 /// Body reasons that mean "the daily bucket is spent".
-const QUOTA_REASONS: [&str; 3] = ["quotaExceeded", "dailyLimitExceeded", "uploadLimitExceeded"];
+pub const CODE_TITLE_EMPTY: &str = "YOUTUBE_TITLE_EMPTY";
+pub const CODE_INVALID_CHARACTERS: &str = "YOUTUBE_INVALID_CHARACTERS";
+pub const CODE_TAGS_TOO_LONG: &str = "YOUTUBE_TAGS_TOO_LONG";
+pub const CODE_MEDIA_EMPTY: &str = "YOUTUBE_MEDIA_EMPTY";
+pub const CODE_MEDIA_TOO_LARGE: &str = "YOUTUBE_MEDIA_TOO_LARGE";
+/// Combined tag-string ceiling (chars, incl. quoting and separators).
+pub const MAX_TAGS_TOTAL_CHARS: usize = 500;
+/// Upload size ceiling: 256 GiB.
+pub const MAX_MEDIA_BYTES: u64 = 256 * 1024 * 1024 * 1024;
+/// Bounded 308 rewinds before the session is declared broken (H-05).
+pub const MAX_REWINDS: u32 = 5;
+
+const QUOTA_REASONS: [&str; 4] = [
+    "quotaExceeded",
+    "dailyLimitExceeded",
+    "dailyLimitExceededUnreg",
+    "uploadLimitExceeded",
+];
 
 /// Body reasons that are short-term throttling despite the 403.
 const THROTTLE_REASONS: [&str; 2] = ["rateLimitExceeded", "userRateLimitExceeded"];
@@ -223,6 +251,14 @@ pub fn classify_response(response: &HttpResponse, total_bytes: u64) -> ResponseK
                 .and_then(|value| parse_range_next_offset(value, total_bytes));
             ResponseKind::Incomplete(next)
         }
+        408 => ResponseKind::Retryable {
+            status,
+            message: format!(
+                "YouTube timed the request out (408): {}",
+                truncate(&response.body_text())
+            ),
+            retry_after,
+        },
         429 => ResponseKind::Throttled(retry_after),
         401 => ResponseKind::NeedsReauth {
             message:
@@ -292,6 +328,17 @@ fn classify_forbidden(response: &HttpResponse, retry_after: Option<RetryAfter>) 
     // for a body with no structured reason at all.
     let is_quota = is_quota_reason || (reasons.is_empty() && lowered.contains("quota"));
 
+    if reasons
+        .iter()
+        .any(|reason| reason == "authError" || reason == "insufficientPermissions")
+    {
+        return ResponseKind::NeedsReauth {
+            message: format!(
+                "YouTube refused the upload on authorisation grounds (403, reason {}):                  {api_text}. Run 'xpst auth youtube' to reconnect.",
+                reasons.join(", ")
+            ),
+        };
+    }
     if is_throttle && !is_quota {
         // 403 rate limiting is documented as short-term, so it is retried.
         return ResponseKind::Throttled(retry_after);
@@ -337,12 +384,19 @@ fn api_message(response: &HttpResponse) -> String {
 /// conversion is a named function with its own tests.
 #[must_use]
 pub fn parse_range_next_offset(value: &str, total: u64) -> Option<u64> {
-    let rest = value.trim().strip_prefix("bytes=")?;
+    let (unit, rest) = value.trim().split_once('=')?;
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return None;
+    }
     let (start, end) = rest.trim().split_once('-')?;
     let start: u64 = start.trim().parse().ok()?;
     let end: u64 = end.trim().parse().ok()?;
-    if end < start {
+    if start != 0 || end < start {
         return None;
+    }
+    if total > 0 && end >= total {
+        eprintln!("youtube upload: protocol anomaly: Range end {end} >= total {total}; clamping");
+        return Some(total);
     }
     Some(end.saturating_add(1).min(total))
 }
@@ -483,9 +537,9 @@ impl MetadataRefusal {
             measured,
             limit: MAX_DESCRIPTION_CHARS,
             message: format!(
-                "the description is {measured} characters and the limit is \
-                 {MAX_DESCRIPTION_CHARS}. xPST refuses rather than trimming your words — shorten \
-                 the description and post again."
+                "the description is {measured} UTF-8 bytes and the limit is \
+                 {MAX_DESCRIPTION_CHARS} bytes. xPST refuses rather than trimming your words — \
+                 shorten the description and post again."
             ),
         }
     }
@@ -501,6 +555,43 @@ impl MetadataRefusal {
                  rather than dropping tags silently — remove {} tag(s) or use fewer hashtags in \
                  the caption.",
                 measured.saturating_sub(MAX_TAGS)
+            ),
+        }
+    }
+}
+
+impl MetadataRefusal {
+    fn title_empty() -> Self {
+        Self {
+            code: CODE_TITLE_EMPTY,
+            field: "snippet.title",
+            measured: 0,
+            limit: 1,
+            message: "the title is empty. YouTube needs a real title; xPST refuses rather                       than fabricating one — give the video a title and post again."
+                .to_owned(),
+        }
+    }
+
+    fn invalid_characters(field: &'static str, measured: usize) -> Self {
+        Self {
+            code: CODE_INVALID_CHARACTERS,
+            field,
+            measured,
+            limit: 0,
+            message: format!(
+                "the text carries {measured} angle-bracket character(s) ('<' or '>'), which                  the YouTube Data API rejects with HTTP 400. Remove them and post again."
+            ),
+        }
+    }
+
+    fn tags_total(measured: usize) -> Self {
+        Self {
+            code: CODE_TAGS_TOO_LONG,
+            field: "snippet.tags",
+            measured,
+            limit: MAX_TAGS_TOTAL_CHARS,
+            message: format!(
+                "the tags total {measured} characters (counting quotes around multi-word                  tags and the commas between them) and the combined limit is                  {MAX_TAGS_TOTAL_CHARS}. Shorten or drop tags and post again."
             ),
         }
     }
@@ -559,21 +650,29 @@ impl VideoMetadata {
     /// cut: the Python adapter truncated, which silently published a different
     /// video than the one the user described.
     pub fn from_caption(caption: &str, mode: VideoMode) -> Result<Self, MetadataRefusal> {
+        // Strip CR before measuring or serialising anything: CRLF captions
+        // would otherwise smuggle invisible characters into the title and
+        // description and skew every length check below.
+        let caption = caption.replace('\r', "");
         let mut lines = caption.splitn(2, '\n');
         let first = lines.next().unwrap_or_default();
-        let title = if first.trim().is_empty() {
-            "New video".to_owned()
-        } else {
-            first.to_owned()
-        };
-        let description = lines.next().unwrap_or(caption).to_owned();
+        if first.trim().is_empty() {
+            return Err(MetadataRefusal::title_empty());
+        }
+        let title = first.to_owned();
+        let description = lines.next().unwrap_or(&caption).to_owned();
 
+        // H-10: no fabricated base tags. The adapter used to inject
+        // assorted invented tags into every upload regardless of the caption,
+        // publishing tags the user never wrote. Only the Shorts
+        // classification tag is added, and only in Shorts mode; every other
+        // tag comes from the caption's own hashtags.
         let base: &[&str] = match mode {
-            VideoMode::Shorts => &["Shorts", "AI", "tech", "video"],
-            VideoMode::Long => &["AI", "tech", "video"],
+            VideoMode::Shorts => &["Shorts"],
+            VideoMode::Long => &[],
         };
         let mut tags: Vec<String> = Vec::new();
-        for tag in hashtags(caption)
+        for tag in hashtags(&caption)
             .into_iter()
             .chain(base.iter().map(|tag| (*tag).to_owned()))
         {
@@ -623,17 +722,54 @@ impl VideoMetadata {
     /// [`VideoMetadata`] has public fields, so a caller can build one by hand;
     /// the plan and the driver both call this rather than trusting the struct.
     pub fn validate(&self, mode: VideoMode) -> Result<(), MetadataRefusal> {
+        if self.title.replace('\r', "").trim().is_empty() {
+            return Err(MetadataRefusal::title_empty());
+        }
+        let brackets = self
+            .title
+            .chars()
+            .filter(|c| *c == '<' || *c == '>')
+            .count();
+        if brackets > 0 {
+            return Err(MetadataRefusal::invalid_characters(
+                "snippet.title",
+                brackets,
+            ));
+        }
         let limit = title_limit(mode, has_shorts_marker(&self.title));
         let measured = self.title.chars().count();
         if measured > limit {
             return Err(MetadataRefusal::title(measured, limit));
         }
-        let measured = self.description.chars().count();
+        let brackets = self
+            .description
+            .chars()
+            .filter(|c| *c == '<' || *c == '>')
+            .count();
+        if brackets > 0 {
+            return Err(MetadataRefusal::invalid_characters(
+                "snippet.description",
+                brackets,
+            ));
+        }
+        // The description limit is in UTF-8 bytes, not characters: a
+        // description of 3 000 CJK characters is 9 000 bytes and YouTube
+        // counts the bytes.
+        let measured = self.description.len();
         if measured > MAX_DESCRIPTION_CHARS {
             return Err(MetadataRefusal::description(measured));
         }
         if self.tags.len() > MAX_TAGS {
             return Err(MetadataRefusal::tags(self.tags.len()));
+        }
+        // Combined 500-character tag cap, on top of the entry count:
+        // multi-word tags are quoted (2 extra chars) and entries are
+        // comma-separated (1 char each).
+        let mut total_chars: usize = self.tags.iter().map(|tag| tag.chars().count()).sum();
+        total_chars += self.tags.iter().filter(|tag| tag.contains(' ')).count() * 2;
+        total_chars += self.tags.len().saturating_sub(1);
+        if total_chars > MAX_TAGS_TOTAL_CHARS {
+            return Err(MetadataRefusal::tags_total(total_chars));
         }
         Ok(())
     }
@@ -666,7 +802,17 @@ impl VideoMetadata {
 /// Whether the title already carries the Shorts marker, case-insensitively.
 #[must_use]
 pub fn has_shorts_marker(title: &str) -> bool {
-    title.to_ascii_lowercase().contains("#shorts")
+    let lowered = title.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(found) = lowered[search_from..].find("#shorts") {
+        let after = search_from + found + "#shorts".len();
+        match lowered[after..].chars().next() {
+            None => return true,
+            Some(next) if !next.is_alphanumeric() => return true,
+            _ => search_from = after,
+        }
+    }
+    false
 }
 
 /// The character budget for a title.
@@ -736,6 +882,10 @@ pub enum PlanError {
          last must be, and Google rejects the request otherwise"
     )]
     ChunkNotAligned { chunk_size: u64, granularity: u64 },
+    #[error("{CODE_MEDIA_EMPTY}: the media is 0 bytes; there is nothing to upload")]
+    MediaEmpty,
+    #[error("{CODE_MEDIA_TOO_LARGE}: the media is {bytes} bytes and the limit is {MAX_MEDIA_BYTES} bytes (256 GiB)")]
+    MediaTooLarge { bytes: u64 },
 }
 
 /// Everything the driver needs to send one video.
@@ -746,6 +896,24 @@ pub struct UploadPlan {
     pub content_type: String,
     pub total_bytes: u64,
     pub chunk_size: u64,
+}
+
+/// The `Content-Type` for a media file name, from its extension. Unknown or
+/// missing extensions keep the historical MP4 default.
+#[must_use]
+pub fn content_type_for_name(name: &str) -> &'static str {
+    let extension = name
+        .rsplit('.')
+        .next()
+        .filter(|_| name.contains('.'))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        _ => "video/mp4",
+    }
 }
 
 impl UploadPlan {
@@ -790,7 +958,23 @@ impl UploadPlan {
         self.validate(capability)
     }
 
+    /// Derive `content_type` from a media file name's extension instead of
+    /// assuming every upload is an MP4.
+    #[must_use]
+    pub fn with_media_name(mut self, name: &str) -> Self {
+        self.content_type = content_type_for_name(name).to_owned();
+        self
+    }
+
     fn validate(self, capability: Capability) -> Result<Self, PlanError> {
+        if self.total_bytes == 0 {
+            return Err(PlanError::MediaEmpty);
+        }
+        if self.total_bytes > MAX_MEDIA_BYTES {
+            return Err(PlanError::MediaTooLarge {
+                bytes: self.total_bytes,
+            });
+        }
         if self.chunk_size == 0 {
             return Err(PlanError::ChunkEmpty);
         }
@@ -846,7 +1030,15 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Exponential backoff with a cap.
+    /// Exponential backoff with a cap and jitter (H-02): the returned
+    /// delay lies in `[exponential * 0.75, exponential * 1.25]`, capped at
+    /// `max_delay`. Deterministic backoff makes every client that was
+    /// throttled at the same moment retry in lockstep; jitter spreads
+    /// them. The default entropy source is the OS CSPRNG via `getrandom`;
+    /// tests inject a deterministic source through
+    /// [`RetryPolicy::backoff_with`] / `Uploader::with_jitter`. At the cap
+    /// the delay is exactly `max_delay`: jitter never extends past the
+    /// policy ceiling.
     #[must_use]
     pub fn backoff(&self, failed_attempts: u32) -> Duration {
         let exponent = failed_attempts.saturating_sub(1).min(16);
@@ -854,7 +1046,70 @@ impl RetryPolicy {
             .base_delay
             .checked_mul(1u32 << exponent)
             .unwrap_or(self.max_delay);
-        scaled.min(self.max_delay)
+        let capped = scaled.min(self.max_delay);
+        if capped >= self.max_delay || capped.is_zero() {
+            return capped;
+        }
+        jittered_delay(capped, getrandom_permille())
+    }
+}
+
+fn getrandom_permille_source(_failed_attempts: u32) -> u64 {
+    getrandom_permille()
+}
+
+/// An injectable jitter source: given the failed-attempt count, returns a
+/// permille in `0..=1000` that [`jittered_delay`] maps onto ±25%.
+pub type JitterFn = fn(u32) -> u64;
+
+/// Deterministic jitter sources for tests: the bottom, middle and top of
+/// the ±25% band.
+pub fn jitter_min(_failed_attempts: u32) -> u64 {
+    0
+}
+
+/// See [`jitter_min`].
+pub fn jitter_mid(_failed_attempts: u32) -> u64 {
+    500
+}
+
+/// See [`jitter_min`].
+pub fn jitter_max(_failed_attempts: u32) -> u64 {
+    1000
+}
+
+/// One OS-CSPRNG permille in `0..=1000`. Falls back to the band middle if
+/// the OS refuses, so a backoff is never delayed by an entropy failure.
+fn getrandom_permille() -> u64 {
+    let mut bytes = [0u8; 8];
+    if getrandom::fill(&mut bytes).is_ok() {
+        u64::from_le_bytes(bytes) % 1001
+    } else {
+        500
+    }
+}
+
+/// Apply a permille to a base delay: `0` → 75%, `500` → 100%, `1000` → 125%.
+fn jittered_delay(base: Duration, permille: u64) -> Duration {
+    let factor_milli = 750 + (permille % 1001) / 2;
+    Duration::from_nanos((base.as_nanos() * u128::from(factor_milli) / 1000) as u64)
+}
+
+impl RetryPolicy {
+    /// [`RetryPolicy::backoff`] with an injected jitter source, so a test
+    /// can pin the exact delay instead of asserting a band.
+    #[must_use]
+    pub fn backoff_with(&self, failed_attempts: u32, jitter: JitterFn) -> Duration {
+        let exponent = failed_attempts.saturating_sub(1).min(16);
+        let scaled = self
+            .base_delay
+            .checked_mul(1u32 << exponent)
+            .unwrap_or(self.max_delay);
+        let capped = scaled.min(self.max_delay);
+        if capped >= self.max_delay || capped.is_zero() {
+            return capped;
+        }
+        jittered_delay(capped, jitter(failed_attempts))
     }
 }
 
@@ -1156,6 +1411,8 @@ pub struct Uploader<'a, T, K, S, R = NoReconciler> {
     sleeper: &'a S,
     reconciler: &'a R,
     policy: RetryPolicy,
+    endpoint_override: Option<String>,
+    jitter: JitterFn,
 }
 
 impl<'a, T, K, S> Uploader<'a, T, K, S, NoReconciler> {
@@ -1169,6 +1426,8 @@ impl<'a, T, K, S> Uploader<'a, T, K, S, NoReconciler> {
             sleeper,
             reconciler: &NO_RECONCILER,
             policy: RetryPolicy::default(),
+            endpoint_override: None,
+            jitter: getrandom_permille_source,
         }
     }
 
@@ -1185,6 +1444,8 @@ impl<'a, T, K, S> Uploader<'a, T, K, S, NoReconciler> {
             sleeper: self.sleeper,
             reconciler,
             policy: self.policy,
+            endpoint_override: self.endpoint_override,
+            jitter: self.jitter,
         }
     }
 }
@@ -1199,6 +1460,21 @@ where
     #[must_use]
     pub fn with_policy(mut self, policy: RetryPolicy) -> Self {
         self.policy = policy;
+        self
+    }
+
+    /// Override the upload endpoint (tests, proxies) instead of the
+    /// capability declaration's `UPLOAD_ENDPOINT` (L-02).
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint_override = Some(endpoint.into());
+        self
+    }
+
+    /// Inject a deterministic jitter source for backoff (H-02 tests).
+    #[must_use]
+    pub fn with_jitter(mut self, jitter: JitterFn) -> Self {
+        self.jitter = jitter;
         self
     }
 
@@ -1229,7 +1505,7 @@ where
             .validate(plan.mode)
             .map_err(|refusal| UploadFailure::refused(&refusal))?;
 
-        let token = self
+        let mut token = self
             .tokens
             .access_token()
             .await
@@ -1241,6 +1517,14 @@ where
 
         let mut offset: u64 = 0;
         let mut failures: u32 = 0;
+        // H-05: rewinds have their own budget, separate from `failures`:
+        // a rewind is the server exercising its authority over the offset,
+        // not a failed attempt, and progress past the highest confirmed
+        // offset is the only thing that earns the budget back.
+        let mut rewinds: u32 = 0;
+        let mut high_confirmed_offset: u64 = 0;
+        // H-06: a 401 earns exactly one force-refresh + retry per upload.
+        let mut auth_refreshed = false;
         // The highest content byte this adapter has put on the wire for the
         // current session, and whether any of those requests went unanswered.
         // Together they are what decides whether a lost session may be
@@ -1293,9 +1577,11 @@ where
                         // No response arrived, so nobody can say whether the
                         // session closed and published the video. That is not a
                         // status, and it is not retryable: re-sending the
-                        // finalise could create a second video. Report the
-                        // unknown and stop.
-                        return Err(UploadFailure::unconfirmed_failure(
+                        // finalise could create a second video. C-04: settle
+                        // unconfirmed (the caller's reconcile path probes the
+                        // reconciler exactly once); never open a second
+                        // session (`videos.insert`) for this upload.
+                        return Err(self.settle_final_byte(
                             format!(
                                 "no response arrived for the final `Content-Range: bytes */{}` \
                                  request ({error}); the server may have closed the session and \
@@ -1304,6 +1590,23 @@ where
                                  a second video.",
                                 plan.total_bytes
                             ),
+                            None,
+                            requests,
+                        ));
+                    }
+                    if plan.total_bytes > 0 && sent_high_water >= plan.total_bytes {
+                        // C-04: the chunk that just failed carried the final
+                        // byte (sent_high_water == total_bytes). It may have
+                        // landed and published, so this is not a retryable
+                        // chunk error: settle unconfirmed.
+                        return Err(self.settle_final_byte(
+                            format!(
+                                "no response arrived for the chunk carrying the final byte \
+                                     ({error}); every byte of {} had already gone out on the wire, \
+                                     so the server may have published the video.",
+                                plan.total_bytes
+                            ),
+                            None,
                             requests,
                         ));
                     }
@@ -1334,7 +1637,35 @@ where
 
             match classify_response(&response, plan.total_bytes) {
                 ResponseKind::Complete(body) => {
-                    return finish(&body, plan, requests);
+                    match finish(&body, plan, requests) {
+                        Ok(outcome) => return Ok(outcome),
+                        Err(failure) => {
+                            if attempt == Attempt::Finalise
+                                && plan.total_bytes > 0
+                                && sent_high_water >= plan.total_bytes
+                            {
+                                // C-04: a 2xx to the FINALISE request whose
+                                // body cannot settle the outcome (truncated
+                                // or unusable) — the session may have closed
+                                // and published. Settle unconfirmed, never a
+                                // second insert. (A
+                                // chunk PUT answered 2xx with an unusable id
+                                // keeps the older unverified settlement: the
+                                // response was received, so it is a fact.)
+                                return Err(self.settle_final_byte(
+                                    format!(
+                                        "the upload answered HTTP {} with a body that did \
+                                             not settle the outcome ({}) after the final byte \
+                                             had gone out",
+                                        response.status, failure.message
+                                    ),
+                                    Some(response.status),
+                                    requests,
+                                ));
+                            }
+                            return Err(failure);
+                        }
+                    }
                 }
                 ResponseKind::Incomplete(next) => {
                     let next = next.unwrap_or(0);
@@ -1357,11 +1688,33 @@ where
                         ));
                     }
                     if next > offset {
+                        if next > high_confirmed_offset {
+                            high_confirmed_offset = next;
+                            rewinds = 0;
+                        }
                         failures = 0;
                         offset = next;
                     } else if next < offset {
                         // The server reports holding less than we thought: it is
                         // the authority on what landed, so follow it back.
+                        // H-05: bounded by its own counter (MAX_REWINDS),
+                        // never by the shared failures budget — a session
+                        // that keeps rewinding would otherwise loop here
+                        // forever, re-sending the same bytes.
+                        rewinds += 1;
+                        if rewinds > MAX_REWINDS {
+                            return Err(UploadFailure::retryable_failure(
+                                CODE_PROTOCOL_ERROR,
+                                format!(
+                                    "the upload session rewound to byte {next} {rewinds} \
+                                     times without passing the highest confirmed offset \
+                                     {high_confirmed_offset} (max {MAX_REWINDS} rewinds)"
+                                ),
+                                None,
+                                None,
+                                requests,
+                            ));
+                        }
                         offset = next;
                     } else {
                         // Nothing moved. Count it, so a session that answers 308
@@ -1400,6 +1753,27 @@ where
                     message,
                     retry_after,
                 } => {
+                    if attempt == Attempt::Finalise
+                        && plan.total_bytes > 0
+                        && sent_high_water >= plan.total_bytes
+                    {
+                        // C-04: a 5xx on the FINALISE request cannot be
+                        // retried like a mid-upload error: the request may
+                        // have completed server-side and closed the session.
+                        // Settle unconfirmed; never a second insert. (A 5xx
+                        // on a chunk PUT is a received fact
+                        // about that chunk and a same-session resend cannot
+                        // create a second video, so chunks keep the retry
+                        // path below.)
+                        return Err(self.settle_final_byte(
+                            format!(
+                                "YouTube answered HTTP {status} after the final byte \
+                                     had gone out: {message}"
+                            ),
+                            Some(status),
+                            requests,
+                        ));
+                    }
                     self.wait_before_retry(
                         retry_after,
                         &mut failures,
@@ -1431,6 +1805,8 @@ where
                     {
                         SessionLoss::NothingPublished => {
                             failures = 0;
+                            rewinds = 0;
+                            high_confirmed_offset = 0;
                             offset = 0;
                             sent_high_water = 0;
                             unanswered_send = false;
@@ -1455,6 +1831,25 @@ where
                     }
                 }
                 ResponseKind::NeedsReauth { message } => {
+                    // H-06: one force-refresh and one retry of the same
+                    // request with the refreshed token. A received 401 is a
+                    // refusal — nothing completed — so re-sending even the
+                    // final chunk cannot duplicate a video, and the C-04
+                    // unanswered-send guards (which cover *unanswered*
+                    // sends) are untouched. A second 401 settles
+                    // NeedsReauth immediately.
+                    if !auth_refreshed {
+                        auth_refreshed = true;
+                        match self.tokens.force_refresh().await {
+                            Ok(refreshed) => {
+                                token = refreshed;
+                                continue;
+                            }
+                            Err(error) => {
+                                return Err(UploadFailure::from_token(error, requests));
+                            }
+                        }
+                    }
                     return Err(UploadFailure::needs_reauth_failure(message, requests));
                 }
                 ResponseKind::Permanent {
@@ -1485,13 +1880,17 @@ where
         plan: &UploadPlan,
         requests: &mut u32,
     ) -> Result<String, UploadFailure> {
-        let endpoint = capability().map_or(UPLOAD_ENDPOINT, |capability| capability.endpoint);
+        let endpoint: &str = self.endpoint_override.as_deref().unwrap_or_else(|| {
+            capability().map_or(UPLOAD_ENDPOINT, |capability| capability.endpoint)
+        });
         let mut failures: u32 = 0;
+        let mut current = token.clone();
+        let mut refreshed = false;
         loop {
             *requests += 1;
             let response = match self
                 .transport
-                .send(initiate_request(endpoint, token, plan))
+                .send(initiate_request(endpoint, &current, plan))
                 .await
             {
                 Ok(response) => response,
@@ -1570,6 +1969,19 @@ where
                     })?;
                 }
                 ResponseKind::NeedsReauth { message } => {
+                    // H-06: one force-refresh + retry; a second 401 is final.
+                    if !refreshed {
+                        refreshed = true;
+                        match self.tokens.force_refresh().await {
+                            Ok(token) => {
+                                current = token;
+                                continue;
+                            }
+                            Err(error) => {
+                                return Err(UploadFailure::from_token(error, *requests));
+                            }
+                        }
+                    }
                     return Err(UploadFailure::needs_reauth_failure(message, *requests));
                 }
                 ResponseKind::Permanent {
@@ -1613,6 +2025,29 @@ where
                 }
             }
         }
+    }
+
+    /// C-04 settlement for a failure that arrives after the final byte is
+    /// already on the wire (`sent_high_water == total_bytes`): the upload may
+    /// have published, and no second `videos.insert` (a new session) may ever
+    /// be opened for it, so the answer at this layer is `Unconfirmed` and
+    /// nothing is retried. The probe itself deliberately does NOT happen
+    /// here: the caller's reconcile path owns the [`Reconciler`] seam and
+    /// asks it exactly once for the attempt (the `xpst-publish` contract
+    /// pins that count), so a provider-side probe would double-ask and
+    /// short-circuit the caller's settlement. `status` is `Some` only when
+    /// a response was actually received (a 5xx or a truncated 2xx on the
+    /// finalise); a transport error quotes none, because no status was
+    /// ever seen.
+    fn settle_final_byte(
+        &self,
+        detail: String,
+        status: Option<u16>,
+        requests: u32,
+    ) -> UploadFailure {
+        let mut failure = UploadFailure::unconfirmed_failure(detail, requests);
+        failure.status = status;
+        failure
     }
 
     /// Decide what a lost session means, before any byte is re-sent.
@@ -1672,6 +2107,18 @@ where
         requests: u32,
     ) -> Result<(), UploadFailure> {
         *failures += 1;
+        // C3: a `Retry-After: 0` (or an HTTP date already past) is floored
+        // to the policy backoff — sleeping zero would spin straight back
+        // into the throttle. The effective delay is computed before the
+        // budget check so the final failure can preserve it (below).
+        let effective_hint = hint.map(|value| {
+            let delay = value.delay(SystemTime::now());
+            if delay.is_zero() {
+                self.policy.backoff_with(*failures, self.jitter)
+            } else {
+                delay
+            }
+        });
         if *failures >= self.policy.max_attempts {
             return Err(UploadFailure::retryable_failure(
                 code,
@@ -1680,13 +2127,16 @@ where
                     self.policy.max_attempts
                 ),
                 None,
-                None,
+                // C3: preserve the final Retry-After. Dropping it here
+                // threw away the server's wait exactly when the caller
+                // most needs it to schedule the next attempt.
+                effective_hint,
                 requests,
             ));
         }
         let delay = match hint {
             Some(value) => {
-                let delay = value.delay(SystemTime::now());
+                let delay = effective_hint.unwrap_or_default();
                 if delay > self.policy.max_retry_after {
                     return Err(UploadFailure::retryable_failure(
                         code,
@@ -1704,7 +2154,7 @@ where
                 }
                 delay
             }
-            None => self.policy.backoff(*failures),
+            None => self.policy.backoff_with(*failures, self.jitter),
         };
         self.sleeper.sleep(delay).await;
         Ok(())

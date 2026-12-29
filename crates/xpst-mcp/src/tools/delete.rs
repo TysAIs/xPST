@@ -11,14 +11,20 @@
 //! — a delete reaches a real account exactly as a publish does. A `dry_run` call
 //! contacts nothing, so it needs neither.
 //!
-//! **What is ported and what is not.** The record resolution, the guard, the dry
-//! run and the refusal documents are ported. The per-provider delete call is
-//! not: only Bluesky has a delete in this tree
-//! (`xpst_provider_bluesky::BlueskyProvider::delete`), and there is no
-//! credential-to-adapter path for it on this surface yet, so a live delete
-//! reports the honest `DELETE_NOT_IMPLEMENTED` per destination rather than
-//! claiming a removal it did not perform. The local record is left untouched in
-//! that case — a delete that did not happen must not look like one that did.
+//! **What is ported and what is not.** Everything, as of C10b: the record
+//! resolution (shared through `xpst_state::resolve_record`, anchored
+//! matching only), the guard, the dry run, the refusal documents, and the
+//! per-provider delete call itself — built from the credential store by
+//! `xpst_publish::live::build_live_deleter` and settled through the shared
+//! `xpst_publish::delete` orchestration, platform outcome and local outcome
+//! reported separately. A destination with no credential reports
+//! `DELETE_NOT_CONFIGURED` and its local record is left untouched.
+//!
+//! **Confirmation.** A live delete needs the explicit `confirm: true`
+//! argument, unless `dry_run` (C10's confirmation flag). Without it the
+//! delete is refused with `DELETE_CONFIRMATION_REQUIRED` before any
+//! adapter is built — the safer refuse-without-flag reading, since this
+//! surface has no interactive prompt.
 //!
 //! **The tool is `Consent::Mutating`** because the live half removes real posts;
 //! the consent tier is a property of the tool, not of one call.
@@ -67,6 +73,10 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         .get("dry_run")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let confirmed = arguments
+        .get("confirm")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     let view = ctx.config()?;
     let config_dir = ctx.paths.config_dir().to_path_buf();
@@ -89,7 +99,7 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
 
     // ── The record ─────────────────────────────────────────────────────────
     let state = xpst_state::status::effective_state(&config_dir);
-    let Some((record_id, record)) = resolve_record(&state, &video_id) else {
+    let Some((record_id, record)) = xpst_state::resolve_record(&state, &video_id) else {
         let message = format!(
             "No record for {video_id:?} in state.json. Pass xPST's internal id, a platform post \
              id, or a full post URL."
@@ -134,64 +144,260 @@ pub fn run(ctx: &ToolContext, arguments: &Value) -> Result<Value, ToolError> {
         }));
     }
 
+    // ── The confirmation flag ──────────────────────────────────────────
+    if let Some(message) = xpst_publish::confirmation_refusal(confirmed, dry_run) {
+        return Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(&json!({
+                "ok": false,
+                "status": "refused",
+                "error": { "code": xpst_publish::DELETE_CONFIRMATION_REQUIRED, "message": message },
+                "blockers": [message],
+            })),
+        });
+    }
+
     // ── The live delete ────────────────────────────────────────────────────
     //
-    // No provider adapter is wired for a delete yet, so every destination
-    // reports the honest `DELETE_NOT_IMPLEMENTED` and the local record is left
-    // alone. Reporting a removal that did not happen is the one thing a delete
-    // must never do.
-    let rows: Vec<Value> = requested
-        .iter()
-        .map(|name| {
-            json!({
-                "platform": name,
-                "outcome": "unsupported",
-                "message": format!(
-                    "deleting a published post on {name} is not ported to this engine yet: the \
-                     provider delete call is not wired to this surface, so nothing was removed and \
-                     the local record is unchanged."
-                ),
-                "code": DELETE_NOT_IMPLEMENTED,
-            })
-        })
-        .collect();
+    // Per destination: build the adapter from the credential store, call
+    // the provider delete, settle the local record through the shared
+    // orchestration.
+    let live = block_on_delete(
+        view,
+        &config_dir,
+        &record_id,
+        &record,
+        &requested,
+        soft,
+        visibility.as_deref(),
+    );
+    let settled = live.deleted.len() + live.soft_hidden.len();
+    let ok = settled == requested.len();
     let payload = json!({
-        "ok": false,
+        "ok": ok,
         "video_id": record_id,
         "soft": soft,
-        "destinations": rows,
-        "deleted": [],
-        "pending": [],
-        "unsupported": requested,
+        "destinations": live.rows,
+        "deleted": live.deleted,
+        "soft_hidden": live.soft_hidden,
+        "pending": live.pending,
+        "unsupported": live.unsupported,
+        "refused": live.refused,
     });
-    // Nothing was removed, so this is an ERROR result: an agent that only checks
-    // `isError` must not read a delete that did not happen as one that did. The
-    // document is served verbatim as the error body.
-    Err(ToolError::Reported {
-        message: xpst_config::output::python_pretty_json(&payload),
-    })
+    if ok {
+        Ok(payload)
+    } else {
+        // A delete that did not fully happen is an ERROR result: an agent
+        // that only checks `isError` must not read it as a successful one.
+        Err(ToolError::Reported {
+            message: xpst_config::output::python_pretty_json(&payload),
+        })
+    }
 }
 
-/// The record a `video_id` names: the internal id, a platform post id, or a post
-/// URL.
-fn resolve_record(state: &Value, video_id: &str) -> Option<(String, Value)> {
-    let videos = state.get("posted_videos")?.as_object()?;
-    let wanted = video_id.trim();
-    if let Some(record) = videos.get(wanted) {
-        return Some((wanted.to_owned(), record.clone()));
+/// The rows and per-class destination lists one live delete produced.
+struct LiveDeleteRows {
+    rows: Vec<Value>,
+    deleted: Vec<String>,
+    soft_hidden: Vec<String>,
+    pending: Vec<String>,
+    unsupported: Vec<String>,
+    refused: Vec<String>,
+}
+
+/// Drive the async delete from the synchronous handler, with the same
+/// runtime rule as `xpst_post`'s `block_on_publish`: the MCP server
+/// dispatches from inside its own runtime, so the nested runtime runs
+/// under `block_in_place`; outside a runtime the plain `block_on` is used.
+#[allow(clippy::too_many_arguments)]
+fn block_on_delete(
+    view: &xpst_surface::config_view::ConfigView,
+    config_dir: &std::path::Path,
+    record_id: &str,
+    record: &Value,
+    requested: &[String],
+    soft: bool,
+    visibility: Option<&str>,
+) -> LiveDeleteRows {
+    let run = || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a current-thread runtime");
+        runtime.block_on(run_live_delete(
+            view, config_dir, record_id, record, requested, soft, visibility,
+        ))
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(_) => tokio::task::block_in_place(run),
+        Err(_) => run(),
     }
-    for (key, record) in videos {
-        let Some(posted) = record.get("posted_to").and_then(Value::as_object) else {
+}
+
+/// The live half of `xpst_delete`, async because the adapters are.
+#[allow(clippy::too_many_arguments)]
+async fn run_live_delete(
+    view: &xpst_surface::config_view::ConfigView,
+    config_dir: &std::path::Path,
+    record_id: &str,
+    record: &Value,
+    requested: &[String],
+    soft: bool,
+    visibility: Option<&str>,
+) -> LiveDeleteRows {
+    let mut out = LiveDeleteRows {
+        rows: Vec::new(),
+        deleted: Vec::new(),
+        soft_hidden: Vec::new(),
+        pending: Vec::new(),
+        unsupported: Vec::new(),
+        refused: Vec::new(),
+    };
+    let mut manager: Option<xpst_state::StateManager> = None;
+    for name in requested {
+        let entry = record
+            .get("posted_to")
+            .and_then(|posted| posted.get(name))
+            .cloned()
+            .unwrap_or(Value::Null);
+        if soft {
+            let target = visibility.unwrap_or("private");
+            if manager.is_none() {
+                match xpst_state::StateManager::open(config_dir) {
+                    Ok(opened) => manager = Some(opened),
+                    Err(error) => {
+                        out.rows.push(json!({
+                    "platform": name,
+                    "outcome": "refused",
+                    "local_outcome": "untouched",
+                    "message": format!("the local state could not be opened, so nothing was deleted: {error}"),
+                    "code": "DELETE_STATE_UNAVAILABLE",
+                }));
+                        out.refused.push(name.clone());
+                        continue;
+                    }
+                }
+            }
+            match manager
+                .as_mut()
+                .expect("manager opened above")
+                .set_visibility(record_id, name, target)
+            {
+                Ok(true) => {
+                    out.rows.push(json!({
+                        "platform": name,
+                        "outcome": "soft_hidden",
+                        "local_outcome": "soft_hidden",
+                        "message": format!("{record_id} was unpublished on {name} (visibility {target}); the platform post itself was not deleted."),
+                    }));
+                    out.soft_hidden.push(name.clone());
+                }
+                _ => {
+                    out.rows.push(json!({
+                        "platform": name,
+                        "outcome": "refused",
+                        "local_outcome": "untouched",
+                        "message": format!("no live {name} entry on {record_id} to unpublish."),
+                        "code": "DELETE_NO_RECORD",
+                    }));
+                    out.refused.push(name.clone());
+                }
+            }
+            continue;
+        }
+        let post_id = xpst_state::PostEntry::value_post_id(&entry);
+        if post_id.is_empty() {
+            out.rows.push(json!({
+                "platform": name,
+                "outcome": "refused",
+                "local_outcome": "untouched",
+                "message": format!("the record for {record_id} carries no {name} post id, so there is nothing to ask {name} to delete."),
+                "code": "DELETE_NO_RECORD",
+            }));
+            out.refused.push(name.clone());
+            continue;
+        }
+        let Some(deleter) = xpst_publish::live::build_live_deleter(view, config_dir, name) else {
+            out.rows.push(json!({
+                "platform": name,
+                "outcome": "unsupported",
+                "local_outcome": "untouched",
+                "message": format!("no credential is configured for {name}, so no delete was attempted and the local record is unchanged."),
+                "code": xpst_publish::DELETE_NOT_CONFIGURED,
+            }));
+            out.unsupported.push(name.clone());
             continue;
         };
-        for entry in posted.values() {
-            let id = xpst_state::PostEntry::value_post_id(entry);
-            if !id.is_empty() && (id == wanted || wanted.ends_with(&id)) {
-                return Some((key.clone(), record.clone()));
+        if manager.is_none() {
+            match xpst_state::StateManager::open(config_dir) {
+                Ok(opened) => manager = Some(opened),
+                Err(error) => {
+                    out.rows.push(json!({
+                    "platform": name,
+                    "outcome": "refused",
+                    "local_outcome": "untouched",
+                    "message": format!("the local state could not be opened, so nothing was deleted: {error}"),
+                    "code": "DELETE_STATE_UNAVAILABLE",
+                }));
+                    out.refused.push(name.clone());
+                    continue;
+                }
+            }
+        }
+        match xpst_publish::delete_and_settle(
+            &*deleter,
+            manager.as_mut().expect("manager opened above"),
+            record_id,
+            name,
+            &post_id,
+        )
+        .await
+        {
+            Ok((outcome, local)) => {
+                use xpst_publish::{CanonicalDeleteOutcome, DeleteRefusal};
+                let detail = outcome.detail().to_owned();
+                let message = if detail.is_empty() {
+                    match &outcome {
+                        CanonicalDeleteOutcome::Deleted { already_absent } => {
+                            if *already_absent {
+                                format!("{record_id} was already gone on {name}.")
+                            } else {
+                                format!("{record_id} was deleted on {name}.")
+                            }
+                        }
+                        _ => format!("{record_id} on {name}: {}", outcome.word()),
+                    }
+                } else {
+                    detail
+                };
+                out.rows.push(json!({
+                    "platform": name,
+                    "outcome": outcome.word(),
+                    "local_outcome": local.word(),
+                    "message": message,
+                }));
+                match &outcome {
+                    CanonicalDeleteOutcome::Deleted { .. } => out.deleted.push(name.clone()),
+                    CanonicalDeleteOutcome::Unconfirmed { .. } => out.pending.push(name.clone()),
+                    CanonicalDeleteOutcome::Refused {
+                        reason: DeleteRefusal::UnsupportedByPlatform,
+                        ..
+                    } => out.unsupported.push(name.clone()),
+                    CanonicalDeleteOutcome::Refused { .. } => out.refused.push(name.clone()),
+                }
+            }
+            Err(error) => {
+                out.rows.push(json!({
+                    "platform": name,
+                    "outcome": "pending",
+                    "local_outcome": "untouched",
+                    "message": format!("the local record could not be settled for {name}: {error}"),
+                    "code": "DELETE_STATE_ERROR",
+                }));
+                out.pending.push(name.clone());
             }
         }
     }
-    None
+    out
 }
 
 /// The destinations a record says are live.
@@ -238,6 +444,11 @@ pub fn schema() -> Value {
                 "description": "Show what would be deleted without contacting any platform",
                 "default": false,
             },
+            "confirm": {
+                "type": "boolean",
+                "description": "Explicit confirmation for a live delete; a live call without it is refused (not needed for dry_run)",
+                "default": false,
+            },
         },
         "required": ["video_id"],
         "additionalProperties": false,
@@ -255,7 +466,7 @@ mod tests {
     #[test]
     fn an_internal_id_resolves_directly() {
         let state = state_with(json!({ "posted_to": {} }));
-        let (id, _) = resolve_record(&state, "tiktok:111").expect("the record");
+        let (id, _) = xpst_state::resolve_record(&state, "tiktok:111").expect("the record");
         assert_eq!(id, "tiktok:111");
     }
 
@@ -264,14 +475,14 @@ mod tests {
         let state = state_with(json!({
             "posted_to": { "youtube": { "id": "abc123XYZ" } }
         }));
-        let (id, _) = resolve_record(&state, "abc123XYZ").expect("the record");
+        let (id, _) = xpst_state::resolve_record(&state, "abc123XYZ").expect("the record");
         assert_eq!(id, "tiktok:111");
     }
 
     #[test]
     fn an_unknown_id_resolves_to_nothing() {
         let state = state_with(json!({ "posted_to": {} }));
-        assert!(resolve_record(&state, "nope").is_none());
+        assert!(xpst_state::resolve_record(&state, "nope").is_none());
     }
 
     #[test]

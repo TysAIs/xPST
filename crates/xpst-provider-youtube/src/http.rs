@@ -82,8 +82,10 @@ impl<A: HttpAdapter + Sync> Transport for HttpTransport<A> {
         // method, a URL, headers and a body.
         let prepared = PreparedRequest {
             method: match request.method {
+                Method::Get => HttpMethod::Get,
                 Method::Post => HttpMethod::Post,
                 Method::Put => HttpMethod::Put,
+                Method::Delete => HttpMethod::Delete,
             },
             url: request.url,
             headers: request.headers,

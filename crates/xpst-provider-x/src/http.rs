@@ -104,6 +104,7 @@ pub fn prepare(request: &Request) -> PreparedRequest {
     let method = match request.method {
         Method::Get => HttpMethod::Get,
         Method::Post => HttpMethod::Post,
+        Method::Delete => HttpMethod::Delete,
     };
     let mut prepared = PreparedRequest {
         method,

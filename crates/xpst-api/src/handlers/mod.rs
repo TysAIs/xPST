@@ -5,6 +5,7 @@
 //! never decides whether the route exists (that is [`crate::registry`]).
 
 pub mod analytics;
+pub mod delete;
 pub mod pairing;
 pub mod plans;
 pub mod preflight;
@@ -41,6 +42,7 @@ pub async fn handle(handler: Handler, context: RequestContext<'_>) -> Response {
         Handler::PlanConfirm => plans::confirm(&context),
         Handler::PlanPublish => plans::publish(&context).await,
         Handler::PlanReadback => plans::readback(&context),
+        Handler::PostDelete => delete::post_delete(&context).await,
         Handler::Pair => pairing::pair(&context),
         Handler::Devices => pairing::devices(&context),
         Handler::DeviceRevoke => pairing::revoke(&context),

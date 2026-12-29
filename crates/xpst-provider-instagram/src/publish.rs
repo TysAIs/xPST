@@ -547,6 +547,54 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         })
     }
 
+    /// Known-id readback (M1.3 chunk C6): async
+    /// `GET /{media_id}?fields=id,permalink`. 200 with a matching `id`
+    /// -> `Found { post_id, url: permalink }`; Graph code `100` with
+    /// subcode `33` -> `Absent`; everything else (401/403/429/5xx,
+    /// transport failure, malformed body, mismatched id, invalid id,
+    /// incomplete credentials) -> `Unknown`, never `Absent`.
+    pub async fn readback_media(&self, media_id: &str) -> crate::readback::Readback {
+        use crate::readback::Readback;
+        if !crate::readback::is_valid_media_id(media_id) {
+            return Readback::Unknown {
+                detail: format!("invalid media id: {media_id:?}"),
+            };
+        }
+        if !self.credentials.is_complete() {
+            return Readback::Unknown {
+                detail: "instagram credentials are incomplete, so no readback was attempted"
+                    .to_owned(),
+            };
+        }
+        let request = HttpRequest::get(
+            format!("{}/{media_id}", self.endpoints.graph),
+            vec![
+                ("fields".to_string(), "id,permalink".to_string()),
+                (
+                    "access_token".to_string(),
+                    self.credentials.access_token.clone(),
+                ),
+            ],
+        );
+        match self.transport.send(&request).await {
+            Ok(response) => {
+                crate::readback::classify_readback(response.status, &response.body, media_id)
+            }
+            Err(error) => Readback::Unknown {
+                detail: format!("transport failed: {error}"),
+            },
+        }
+    }
+
+    /// Delete published media (M1.3 chunk C6, `H-15`): the Graph API
+    /// does not support it, so this sends **zero** HTTP requests and
+    /// returns the honest `Unsupported` outcome. The local tombstone
+    /// is written separately by the delete orchestration (chunk C10).
+    pub fn delete_media(&self, media_id: &str) -> crate::readback::DeleteOutcome {
+        let _ = media_id;
+        crate::readback::unsupported_delete()
+    }
+
     async fn publish_video(
         &self,
         caption: &str,

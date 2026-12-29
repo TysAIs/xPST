@@ -456,9 +456,10 @@ fn a_delete_dry_run_needs_no_switch_and_contacts_nothing() {
 }
 
 #[test]
-fn an_unpaused_delete_with_the_switch_reports_the_honest_not_implemented() {
-    // The provider delete call is not wired to the CLI yet, so a live delete must
-    // say so per destination and leave the record alone — never claim a removal.
+fn an_unpaused_delete_with_the_switch_but_no_confirmation_refuses() {
+    // C10b: a live delete needs the explicit confirmation flag (`--yes`) on
+    // top of LiveGuard. Without it the delete is refused before any adapter
+    // is built, and the record is left alone.
     let profile = seeded("delete-live");
     let before = tree(&profile);
     let (code, stdout) = run(
@@ -466,8 +467,28 @@ fn an_unpaused_delete_with_the_switch_reports_the_honest_not_implemented() {
         &["delete", "tiktok:111", "--json"],
         &[("XPST_ALLOW_LIVE_PUBLISH", "1")],
     );
-    assert_eq!(code, 1, "an unported delete exits 1: {stdout}");
-    assert!(stdout.contains("DELETE_NOT_IMPLEMENTED"), "{stdout}");
+    assert_eq!(code, 1, "an unconfirmed delete exits 1: {stdout}");
+    assert!(stdout.contains("DELETE_CONFIRMATION_REQUIRED"), "{stdout}");
+    assert_eq!(tree(&profile), before, "a refused delete rewrote state");
+}
+
+#[test]
+fn a_confirmed_delete_reaches_the_adapter_path_and_reports_no_credential() {
+    // C10b: with the switch AND `--yes`, the delete reaches the
+    // credential-to-adapter path. The seeded profile carries no YouTube
+    // credential, so the destination honestly reports DELETE_NOT_CONFIGURED
+    // and the record stays untouched — the stub's DELETE_NOT_IMPLEMENTED is
+    // gone because the wiring now exists.
+    let profile = seeded("delete-live-confirmed");
+    let before = tree(&profile);
+    let (code, stdout) = run(
+        &profile,
+        &["delete", "tiktok:111", "--yes", "--json"],
+        &[("XPST_ALLOW_LIVE_PUBLISH", "1")],
+    );
+    assert_eq!(code, 1, "a delete that removed nothing exits 1: {stdout}");
+    assert!(stdout.contains("DELETE_NOT_CONFIGURED"), "{stdout}");
+    assert!(!stdout.contains("DELETE_NOT_IMPLEMENTED"), "{stdout}");
     assert_eq!(
         tree(&profile),
         before,

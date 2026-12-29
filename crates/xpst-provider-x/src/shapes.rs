@@ -55,6 +55,15 @@ pub const ENDPOINT_SHAPES: &[EndpointShape] = &[
     },
     EndpointShape {
         provider: "x",
+        endpoint: "2/tweets/{id}",
+        // GET readback (200, data.id) and DELETE (200, data.deleted) both
+        // answer a JSON object; non-2xx answers are not shape-checked.
+        success_statuses: &[200],
+        body: BodyShape::JsonObject,
+        required_headers: &[],
+    },
+    EndpointShape {
+        provider: "x",
         endpoint: "2/tweets",
         success_statuses: &[200, 201],
         body: BodyShape::JsonObject,
@@ -96,6 +105,11 @@ pub fn shape_for(request: &crate::transport::Request) -> Option<&'static Endpoin
     }
     if path.ends_with("/tweets") {
         return find("2/tweets");
+    }
+    if let Some((_, last)) = path.rsplit_once("/tweets/") {
+        if !last.is_empty() && !last.contains('/') {
+            return find("2/tweets/{id}");
+        }
     }
     None
 }

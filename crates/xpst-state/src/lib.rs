@@ -59,7 +59,7 @@ pub mod store;
 pub mod summary;
 
 pub use journal::JsonDocument;
-pub use manager::{Duplicate, PostedPost, StateManager};
+pub use manager::{anchored_url_match, resolve_record, Duplicate, PostedPost, StateManager};
 pub use model::{
     FailureRecord, Health, PlatformHealth, PostEntry, SourceHealth, State, VideoRecord,
     CANONICAL_POST_ID_KEY, DEFAULT_PLATFORMS, LEGACY_POST_ID_KEY, SCHEMA_VERSION,

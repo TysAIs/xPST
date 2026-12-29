@@ -155,6 +155,8 @@ pub enum RefusalCode {
     ImageTooLarge,
     /// One image is not a type the PDS accepts.
     ImageUnsupportedType,
+    /// One image carries zero bytes (`M-02`).
+    EmptyImage,
     /// Video was requested, and video is not a record this adapter writes.
     VideoNeedsVideoService,
 }
@@ -170,6 +172,7 @@ impl RefusalCode {
             Self::TooManyImages => "too_many_images",
             Self::ImageTooLarge => "image_too_large",
             Self::ImageUnsupportedType => "image_unsupported_type",
+            Self::EmptyImage => "empty_image",
             Self::VideoNeedsVideoService => "video_needs_video_service",
         }
     }
@@ -353,7 +356,34 @@ pub fn mime_for_filename(filename: &str) -> Option<&'static str> {
 ///
 /// Returns the MIME type to upload it as. Both checks happen before any network
 /// call, so a refused image never becomes a half-published post.
+/// The MIME type the bytes' magic numbers declare, when they declare
+/// one of the four supported formats (`M-02` sniffing).
+#[must_use]
+pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else {
+        None
+    }
+}
+
 pub fn check_image(filename: &str, bytes: &[u8]) -> Result<&'static str, Refusal> {
+    // A zero-byte image is refused before anything else (`M-02`):
+    // uploading it would mint a blob no reader can render.
+    if bytes.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::EmptyImage,
+            format!("BLUESKY_EMPTY_IMAGE: {filename} is 0 bytes; there is no image to upload."),
+            Some(0),
+            None,
+        ));
+    }
     let Some(mime) = mime_for_filename(filename) else {
         let extension = filename
             .rsplit_once('.')
@@ -384,7 +414,143 @@ pub fn check_image(filename: &str, bytes: &[u8]) -> Result<&'static str, Refusal
             Some(MAX_IMAGE_BYTES),
         ));
     }
+    // Magic-byte rule (`M-02`, §4.3.2 literal text): refuse when the
+    // bytes match NONE of the four supported formats, or contradict
+    // the format the filename claims. Bytes matching no signature used
+    // to pass here and fail late at the PDS; the refuse-early doctrine
+    // says the refusal belongs before any upload.
+    match sniff_mime(bytes) {
+        None => {
+            return Err(Refusal::new(
+                RefusalCode::ImageUnsupportedType,
+                format!(
+                    "BLUESKY_IMAGE_REJECTED: {filename} is named as {mime} but its bytes \
+                     match none of the formats Bluesky accepts (JPG, PNG, WEBP or GIF). \
+                     Convert it to a real image in one of those formats and try again."
+                ),
+                None,
+                None,
+            ));
+        }
+        Some(sniffed) if sniffed != mime => {
+            return Err(Refusal::new(
+                RefusalCode::ImageUnsupportedType,
+                format!(
+                    "BLUESKY_IMAGE_REJECTED: {filename} is named as {mime} but its bytes \
+                     are {sniffed}. Rename it to match its real format and try again."
+                ),
+                None,
+                None,
+            ));
+        }
+        Some(_) => {}
+    }
     Ok(mime)
+}
+
+/// Pixel dimensions parsed from an image's own header (§4.3.1):
+/// PNG `IHDR`, JPEG `SOF0`/`SOF1`/`SOF2`, GIF logical screen
+/// descriptor, WebP `VP8X`/`VP8L`/lossy `VP8 `. `None` when the header
+/// cannot be parsed — the caller omits `aspectRatio` rather than
+/// guessing.
+#[must_use]
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let dims = if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+            return None;
+        }
+        (
+            u32::from_be_bytes(bytes[16..20].try_into().ok()?),
+            u32::from_be_bytes(bytes[20..24].try_into().ok()?),
+        )
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        if bytes.len() < 10 {
+            return None;
+        }
+        (
+            u32::from(u16::from_le_bytes(bytes[6..8].try_into().ok()?)),
+            u32::from(u16::from_le_bytes(bytes[8..10].try_into().ok()?)),
+        )
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        if bytes.len() < 30 {
+            return None;
+        }
+        match &bytes[12..16] {
+            b"VP8X" => (
+                1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]),
+                1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]),
+            ),
+            b"VP8L" => {
+                if bytes[20] != 0x2f {
+                    return None;
+                }
+                let b = &bytes[21..25];
+                (
+                    1 + (u32::from(b[0]) | ((u32::from(b[1]) & 0x3f) << 8)),
+                    1 + ((u32::from(b[1]) >> 6)
+                        | (u32::from(b[2]) << 2)
+                        | ((u32::from(b[3]) & 0x0f) << 10)),
+                )
+            }
+            b"VP8 " => {
+                if bytes.len() < 30 || bytes[23..26] != [0x9d, 0x01, 0x2a] {
+                    return None;
+                }
+                (
+                    u32::from(u16::from_le_bytes(bytes[26..28].try_into().ok()?) & 0x3fff),
+                    u32::from(u16::from_le_bytes(bytes[28..30].try_into().ok()?) & 0x3fff),
+                )
+            }
+            _ => return None,
+        }
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return jpeg_dimensions(bytes);
+    } else {
+        return None;
+    };
+    if dims.0 > 0 && dims.1 > 0 {
+        Some(dims)
+    } else {
+        None
+    }
+}
+
+/// Scan JPEG segments for a start-of-frame marker carrying dimensions.
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut pos = 2usize;
+    while pos + 4 <= bytes.len() {
+        if bytes[pos] != 0xFF {
+            return None;
+        }
+        let marker = bytes[pos + 1];
+        if marker == 0xFF {
+            pos += 1;
+            continue;
+        }
+        // Standalone markers carry no length field.
+        if marker == 0x01 || (0xD0..=0xD9).contains(&marker) {
+            pos += 2;
+            continue;
+        }
+        let len = usize::from(u16::from_be_bytes(bytes[pos + 2..pos + 4].try_into().ok()?));
+        if len < 2 {
+            return None;
+        }
+        if matches!(marker, 0xC0..=0xC2) {
+            if pos + 9 > bytes.len() {
+                return None;
+            }
+            let height = u32::from(u16::from_be_bytes(bytes[pos + 5..pos + 7].try_into().ok()?));
+            let width = u32::from(u16::from_be_bytes(bytes[pos + 7..pos + 9].try_into().ok()?));
+            return if width > 0 && height > 0 {
+                Some((width, height))
+            } else {
+                None
+            };
+        }
+        pos += 2 + len;
+    }
+    None
 }
 
 /// The refusal a video request gets, naming the service that would have to do
