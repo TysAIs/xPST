@@ -1,0 +1,685 @@
+{
+  "delete": {
+    "calls": [
+      {
+        "method": "delete",
+        "params": {
+          "access_token": "threads-token"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"success\": true}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": null,
+      "outcome": "deleted",
+      "post_id": "media-1",
+      "post_url": null,
+      "retryable": null,
+      "success": null
+    }
+  },
+  "health": {
+    "calls": [
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "id,username,threads_profile_picture_url,threads_biography"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"17841400000000000\", \"username\": \"example_user\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": true,
+      "details": {
+        "id": "17841400000000000",
+        "username": "example_user"
+      },
+      "error": null,
+      "metadata": null,
+      "outcome": null,
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": null
+    }
+  },
+  "text_401": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "media_type": "TEXT",
+          "text": "hello"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"error\": {\"message\": \"Invalid OAuth access token\", \"code\": 190}}",
+        "status": 401
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_AUTH_EXPIRED: Access token expired. {\"error\": {\"message\": \"Invalid OAuth access token\", \"code\": 190}}",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    }
+  },
+  "text_429": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "media_type": "TEXT",
+          "text": "hello"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"error\": {\"message\": \"Rate limit\", \"code\": 4}}",
+        "status": 429
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_RATE_LIMITED: Rate limit exceeded (250 posts/24h). Try again later.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    }
+  },
+  "text_empty": {
+    "calls": [],
+    "responses": [],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_TEXT_EMPTY: a text post cannot be empty.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "text_post": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "media_type": "TEXT",
+          "text": "Hello from xPST & friends"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "creation_id": "container-1"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads_publish"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "permalink"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"media-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"permalink\": \"https://www.threads.net/@u/post/media-1\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "container_id": "container-1",
+        "content_type": "text",
+        "media_type": "TEXT",
+        "text_length": 25
+      },
+      "outcome": "published",
+      "post_id": "media-1",
+      "post_url": "https://www.threads.net/@u/post/media-1",
+      "retryable": null,
+      "success": true
+    }
+  },
+  "text_too_long": {
+    "calls": [],
+    "responses": [],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_TEXT_TOO_LONG: 501 characters exceeds the 500-character limit for threads; xPST will not truncate a post. Shorten the text.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "video_401": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"error\": {\"message\": \"Invalid OAuth access token\", \"code\": 190}}",
+        "status": 401
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_AUTH_EXPIRED: Access token expired. {\"error\": {\"message\": \"Invalid OAuth access token\", \"code\": 190}}",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    }
+  },
+  "video_429": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"error\": {\"message\": \"Rate limit\", \"code\": 4}}",
+        "status": 429
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_RATE_LIMITED: Rate limit exceeded (250 posts/24h). Try again later.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    }
+  },
+  "video_caption_too_long": {
+    "calls": [],
+    "responses": [],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_CAPTION_TOO_LONG: 501 characters exceeds the 500-character limit for Threads. Shorten the caption.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "video_error": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"ERROR\", \"error_message\": \"FAILED_DOWNLOADING_VIDEO\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_CONTAINER_ERROR: Meta reported the container as ERROR: FAILED_DOWNLOADING_VIDEO (container container-1)",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "video_expired": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"EXPIRED\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_CONTAINER_EXPIRED: Meta reported the container as EXPIRED: no error_message reported (container container-1)",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "video_finished": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      },
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "creation_id": "container-1"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads_publish"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "permalink"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"FINISHED\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"media-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"permalink\": \"https://www.threads.net/@u/post/media-1\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 7,
+        "container_id": "container-1",
+        "media_type": "VIDEO"
+      },
+      "outcome": "published",
+      "post_id": "media-1",
+      "post_url": "https://www.threads.net/@u/post/media-1",
+      "retryable": null,
+      "success": true
+    }
+  },
+  "video_in_progress_then_finished": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      },
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "creation_id": "container-1"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads_publish"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "permalink"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"IN_PROGRESS\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"FINISHED\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"media-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"permalink\": \"https://www.threads.net/@u/post/media-1\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 7,
+        "container_id": "container-1",
+        "media_type": "VIDEO"
+      },
+      "outcome": "published",
+      "post_id": "media-1",
+      "post_url": "https://www.threads.net/@u/post/media-1",
+      "retryable": null,
+      "success": true
+    }
+  },
+  "video_local_file": {
+    "calls": [],
+    "responses": [],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": "THREADS_NEEDS_URL: Threads has no upload endpoint: its API fetches your media from a public server, and xPST is a local tool with no server to host a file for it. A local file cannot be published to Threads, and xPST cannot deliver a media URL either yet \u2014 post this content from the Threads app instead.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    }
+  },
+  "video_permalink_fallback": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      },
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "creation_id": "container-1"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads_publish"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "permalink"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"FINISHED\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"media-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"error\": {\"message\": \"nope\"}}",
+        "status": 500
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 7,
+        "container_id": "container-1",
+        "media_type": "VIDEO"
+      },
+      "outcome": "published",
+      "post_id": "media-1",
+      "post_url": "https://www.threads.net/@17841400000000000/post/media-1",
+      "retryable": null,
+      "success": true
+    }
+  },
+  "video_published_status": {
+    "calls": [
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "caption": "caption",
+          "media_type": "VIDEO",
+          "video_url": "https://cdn.example.com/clip.mp4"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "status,error_message"
+        },
+        "url": "https://graph.threads.net/v1.0/container-1"
+      },
+      {
+        "method": "post",
+        "params": {
+          "access_token": "threads-token",
+          "creation_id": "container-1"
+        },
+        "url": "https://graph.threads.net/v1.0/17841400000000000/threads_publish"
+      },
+      {
+        "method": "get",
+        "params": {
+          "access_token": "threads-token",
+          "fields": "permalink"
+        },
+        "url": "https://graph.threads.net/v1.0/media-1"
+      }
+    ],
+    "responses": [
+      {
+        "body": "{\"id\": \"container-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"container-1\", \"status\": \"PUBLISHED\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"id\": \"media-1\"}",
+        "status": 200
+      },
+      {
+        "body": "{\"permalink\": \"https://www.threads.net/@u/post/media-1\"}",
+        "status": 200
+      }
+    ],
+    "result": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 7,
+        "container_id": "container-1",
+        "media_type": "VIDEO"
+      },
+      "outcome": "published",
+      "post_id": "media-1",
+      "post_url": "https://www.threads.net/@u/post/media-1",
+      "retryable": null,
+      "success": true
+    }
+  }
+}
