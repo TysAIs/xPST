@@ -274,7 +274,7 @@ pub enum Reconciliation {
     /// The Graph API gives a Page post no client idempotency key and no
     /// container to poll, so the only way to settle a lost answer is to list
     /// the Page's own feed (`GET /<page-id>/feed`) and match the post by its
-    /// caption and creation time.
+    /// caption.
     ReadPageFeed {
         /// The Page whose feed to read.
         page_id: String,
