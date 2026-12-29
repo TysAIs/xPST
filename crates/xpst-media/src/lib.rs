@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 
 /// The binaries the engine can use, in the order `media status` reports them.
+pub mod encode;
 pub mod loudness;
 pub mod specs;
 

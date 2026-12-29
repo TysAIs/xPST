@@ -73,7 +73,7 @@ developer tooling — the shipped binary has no Python runtime dependency.
 crates/xpst-cli      command tree, exit-code contract, P0 read-only commands
 crates/xpst-config   config read path: YAML, masking, validation, typed account sections
 crates/xpst-state    state.json v2 + schedule read path
-crates/xpst-media    ffmpeg/ffprobe discovery (no execution)
+crates/xpst-media    ffmpeg/ffprobe discovery, probe, loudness measurement and the encode runner
 crates/xpst-jobs     the unified publish job: request validation, state machine, daily caps, ledger
 xtask                release-binary size report
 ```

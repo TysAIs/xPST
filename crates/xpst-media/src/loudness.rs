@@ -1,9 +1,10 @@
 //! EBU R128 loudness measurement, ported from `xpst/media/loudness.py`.
 //!
-//! Only the *measurement* pass is ported — the one `verify_media` needs to
+//! This module is the *measurement* pass — the one `verify_media` needs to
 //! answer "is this file off-target for the destination?". The normalisation
-//! pass (`build_loudnorm_filter`, the linear-mode second pass) belongs to the
-//! encoder, which is not part of this slice.
+//! pass (`build_loudnorm_filter`, the linear-mode second pass, the one-pass
+//! dynamic fallback and the `-af` injection) lives in [`crate::encode`], which
+//! executes the rendition plan as ffmpeg child processes.
 //!
 //! The command line is Python's, verbatim: a different filter string would
 //! measure a different thing, and the check compares the measured number
