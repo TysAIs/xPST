@@ -47,9 +47,11 @@
 //! `<config dir>/credentials/`.
 //!
 //! The OS keychain is an **opt-in Cargo feature** (`os-keyring`, OFF by
-//! default) that compiles [`flow::keychain`]. On Linux the keychain means
-//! `libdbus-sys`, so leaving it on by default would put a system-package
-//! requirement on every build of the workspace — and on every CI runner.
+//! default) that compiles [`flow::keychain`]. On Linux the keychain is
+//! `keyring` 4.x's `v1` store — `zbus-secret-service-keyring-store` over
+//! `zbus` 5, pure Rust — so it needs no `libdbus-1` development package, but it
+//! does need a D-Bus session at run time; leaving it on by default would put a
+//! D-Bus stack on every build of the workspace — and on every CI runner.
 //!
 //! ## Scope
 //!

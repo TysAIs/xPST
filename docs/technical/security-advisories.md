@@ -67,6 +67,16 @@ ignore; the counts above hold again.
 The last two engine vulnerabilities were the rmcp pair; they cleared when the
 MCP SDK moved 0.11.0 → 3.11.0 (see the rmcp row below for what a client sees).
 
+On 2026-12-28 two findings published after the last green run turned both gates
+red again, neither caused by a PR's diff: RUSTSEC-2026-0724 (`zbus` 4.4.0 in the
+engine lockfile, 5.19.0 in the shell) and the yanked `field-offset` 0.3.6 in the
+shell. Both were cleared by moving versions — `zbus` 5.19.0 → 5.19.1 and
+`field-offset` 0.3.6 → 0.3.8 in `src-tauri/Cargo.lock`, and `keyring` 3.6.3 →
+4.2.0 in the engine, which moves its Linux store from `secret-service` 4.0.0
+(`zbus ^4`) to `zbus-secret-service-keyring-store` 1.0.1 (`zbus ^5`, 5.19.1).
+The engine's `os-keyring` feature is still OFF by default; the lockfile move is
+what clears `cargo audit`, which scans the lockfile regardless of features.
+
 ### Cleared by replacing the crate
 
 An unmaintained notice has no fixed release to move to, so the only way it
@@ -93,6 +103,8 @@ leaves this table is by the crate leaving the graph.
 | RUSTSEC-2026-0462 | `rmcp` 0.11.0 | unbounded response buffering in the Streamable HTTP **clients**; fixed in 3.9.0 | same move |
 | RUSTSEC-2026-0592 | `url` 2.5.8 | `Url::origin()` recursed into nested `blob:` URLs with no depth limit, so a crafted URL aborts the process with a stack overflow that `catch_unwind()` cannot catch; fixed in 2.5.9 | `url` 2.5.8 → 2.5.9 in **both** lockfiles, which requires `form_urlencoded` 1.2.2 → 1.2.3 (`url` 2.5.9 declares `^1.2.3`). |
 | RUSTSEC-2026-0594 | `cookie` 0.18.2 | private-cookie AEAD nonces can repeat across a `fork()`: the nonce counter is copied into each child, so two processes can encrypt under the same key/nonce pair; fixed in 0.18.3 | `cookie` 0.18.2 → 0.18.3 in `src-tauri/Cargo.lock`. It is reached only through `tauri` 2.12.7 — the shell has no direct `cookie` dependency and no `PrivateJar`/`cookie::` reference in `src-tauri/src/`, so the affected `PrivateJar::add`/`add_original` were never called here. The patch exists, so the version moved instead of an ignore being argued. |
+| RUSTSEC-2026-0724 | `zbus` 4.4.0 (engine) and 5.19.0 (shell) | a message header with an unknown field code stops the connection reading, cutting a program off from D-Bus (denial of service); fixed in 5.19.1 and 6.9.0 | Shell: `zbus` 5.19.0 → 5.19.1 (`zbus_macros` 5.19.0 → 5.19.1) in `src-tauri/Cargo.lock`, reached via `tauri-plugin-single-instance` 2.5.5 → `zbus ^5.9`. Engine: `keyring` 3.6.3 → 4.2.0 (`default-features = false`, `features = ["v1"]`), which replaces `secret-service` 4.0.0 (`zbus ^4`) with `zbus-secret-service-keyring-store` 1.0.1 → `secret-service` 5.2.0 → `zbus` 5.19.1. `keyring` 4.x keeps the `Entry::new`/`get_password`/`set_password`/`delete_credential`/`Error::NoEntry` surface `flow::keychain` uses, so no code change was needed; the Linux store is pure Rust (no `libdbus-sys`), and the `os-keyring` feature stays OFF by default. |
+| (yanked) | `field-offset` 0.3.6 | yanked release | → 0.3.8 in `src-tauri/Cargo.lock` (reached via `muda` → Tauri plugins; 0.3.8 drops the `rustc_version` build dependency). |
 
 The shell movement is one change: `tauri` 2.11.5 → 2.12.7 with its first-party
 plugins (`tauri-plugin-updater` 2.14.1, `tauri-plugin-single-instance` 2.5.5,
@@ -103,16 +115,18 @@ stack, and `rust-version` moved 1.77 → 1.90 because the new plugins declare 1.
 
 Five entries remain, and none of them is a vulnerability: every one is an
 unmaintained-crate notice, and none has a release that would remove it today.
-Four are shell-only (the `zbus` 5 chain and a GTK3 proc-macro); one is the
-engine's single surviving ignore.
+The `zbus` 5 chain is now in both lockfiles — the shell through
+`tauri-plugin-single-instance`, the engine through the optional `os-keyring`
+feature (`keyring` 4.2's `v1` store) — and the GTK3 proc-macro is shell-only.
+The engine's other surviving ignore is `chrono`.
 
 | Advisory | Crate | Kind | Why it cannot bite | Removal trigger |
 |----------|-------|------|--------------------|-----------------|
 | RUSTSEC-2026-0543 | `chrono` 0.4.45 | unmaintained (all versions) | Unmaintained ≠ vulnerable; there is no fixed release. This workspace no longer calls it — the three direct uses (rendering `scheduled_time_local`, parsing rate-limit cooldown timestamps, credential expiry checks) were replaced with `jiff` — so what remains is a third-party edge: `atrium-api` (Bluesky record timestamps), `schemars` and `rmcp`. No `chrono` type appears in an API of ours, and the advisory DB's concern is maintenance rather than a reachable defect. | `atrium-api`, `rmcp` or `schemars` dropping it |
 | RUSTSEC-2024-0370 | `proc-macro-error` 1.0.4 | unmaintained | Proc-macro dependency of `glib-macros`/`gtk3-macros` (Tauri's GTK3 stack): it executes at **compile time** and is not linked into the shipped binary. | gtk-rs beyond 0.18 upstream in Tauri |
-| RUSTSEC-2026-0370 | `zvariant` 5.15.0 | unmaintained | Merged into `zbus` 6, but `tauri-plugin-single-instance` 2.5.5 — the newest 2.x — pins `zbus ^5.9`. No vulnerable code, only a maintenance statement. | `tauri-plugin-single-instance` 3.x |
-| RUSTSEC-2026-0371 | `zbus_names` 4.3.4 | unmaintained | Same `zbus` 5 chain, same upstream pin. | Same |
-| RUSTSEC-2026-0372 | `zvariant_derive` 5.15.0 | unmaintained | Same chain; a derive macro, compile time only. | Same |
+| RUSTSEC-2026-0370 | `zvariant` 5.15.1 (engine), 5.15.0 (shell) | unmaintained | Merged into `zbus` 6, but `tauri-plugin-single-instance` 2.5.5 — the newest 2.x — pins `zbus ^5.9`, and `keyring` 4.2's `v1` store (`zbus-secret-service-keyring-store` 1.0.1) pins `zbus ^5`. No vulnerable code, only a maintenance statement. | `tauri-plugin-single-instance` 3.x and a keyring store on `zbus` 6 |
+| RUSTSEC-2026-0371 | `zbus_names` 4.3.5 (engine), 4.3.4 (shell) | unmaintained | Same `zbus` 5 chain, same upstream pins. | Same |
+| RUSTSEC-2026-0372 | `zvariant_derive` 5.15.1 (engine), 5.15.0 (shell) | unmaintained | Same chain; a derive macro, compile time only. | Same |
 
 Both halves of that follow-up are done. The MCP SDK move below cleared the two
 rmcp advisories, and replacing `chrono`/`chrono-tz` and `serde_yaml` cleared the
