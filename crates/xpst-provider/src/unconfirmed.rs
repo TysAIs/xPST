@@ -105,6 +105,11 @@ pub enum Operation {
     UploadVideo,
     /// `POST /rest/posts` — LinkedIn's versioned Posts API.
     CreateLinkedInPost,
+    /// `POST /<page-id>/videos` (or `/photos`, `/feed`) — a Facebook Page post.
+    ///
+    /// The Graph API has no idempotency key and no container to poll, so a lost
+    /// answer is reconciled by reading the Page's feed back.
+    CreatePagePost,
 }
 
 impl Operation {
@@ -116,6 +121,7 @@ impl Operation {
             Self::CreatePost => "create_post",
             Self::UploadVideo => "upload_video",
             Self::CreateLinkedInPost => "create_linkedin_post",
+            Self::CreatePagePost => "create_page_post",
         }
     }
 
@@ -127,6 +133,7 @@ impl Operation {
             Self::CreatePost => "POST /2/tweets",
             Self::UploadVideo => "videos.insert",
             Self::CreateLinkedInPost => "POST /rest/posts",
+            Self::CreatePagePost => "POST /<page-id>/{videos,photos,feed}",
         }
     }
 }
@@ -151,6 +158,9 @@ pub enum CandidateKind {
     VideoId,
     /// A LinkedIn post URN (`urn:li:share:…` / `urn:li:ugcPost:…`).
     PostUrn,
+    /// A Facebook Page id — the feed a lost Page-post answer is reconciled
+    /// against, because the post id itself is server-generated and unknown.
+    PageId,
 }
 
 impl CandidateKind {
@@ -162,6 +172,7 @@ impl CandidateKind {
             Self::PostId => "post_id",
             Self::VideoId => "video_id",
             Self::PostUrn => "post_urn",
+            Self::PageId => "page_id",
         }
     }
 }
@@ -215,6 +226,14 @@ impl Candidate {
             kind: CandidateKind::PostUrn,
         }
     }
+
+    /// A Facebook Page whose feed may hold the post.
+    pub fn page(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: CandidateKind::PageId,
+        }
+    }
 }
 
 /// How to find out whether the request landed.
@@ -250,6 +269,18 @@ pub enum Reconciliation {
         /// The concrete `GET` to make.
         url: String,
     },
+    /// Read a Facebook Page's feed back and look for the post.
+    ///
+    /// The Graph API gives a Page post no client idempotency key and no
+    /// container to poll, so the only way to settle a lost answer is to list
+    /// the Page's own feed (`GET /<page-id>/feed`) and match the post by its
+    /// caption and creation time.
+    ReadPageFeed {
+        /// The Page whose feed to read.
+        page_id: String,
+        /// The concrete `GET` to make.
+        url: String,
+    },
     /// The platform offers no readback this client may use, so a human has to
     /// look.
     ///
@@ -276,6 +307,7 @@ impl Reconciliation {
             Self::ReadContainerStatus { url, .. } => format!("a `GET {url}`"),
             Self::ReadPost { url, .. } => format!("a `GET {url}`"),
             Self::ReadVideo { url, .. } => format!("a `GET {url}`"),
+            Self::ReadPageFeed { url, .. } => format!("a `GET {url}`"),
             Self::ManualVerification { url, reason } => {
                 format!("a manual check at {url} ({reason})")
             }
@@ -474,6 +506,37 @@ mod tests {
         assert_eq!(CandidateKind::PostId.as_str(), "post_id");
         assert_eq!(CandidateKind::VideoId.as_str(), "video_id");
         assert_eq!(CandidateKind::PostUrn.as_str(), "post_urn");
+        assert_eq!(Operation::CreatePagePost.as_str(), "create_page_post");
+        assert_eq!(CandidateKind::PageId.as_str(), "page_id");
+    }
+
+    /// The Facebook Page seam: a lost Page-post answer names the Page whose feed
+    /// settles it, and the reconciliation describes the `GET` to make.
+    #[test]
+    fn a_page_feed_reconciliation_names_the_page_and_its_request() {
+        let reconciliation = Reconciliation::ReadPageFeed {
+            page_id: "111111111111111".to_owned(),
+            url: "https://graph.facebook.com/v26.0/111111111111111/feed?fields=id,message,created_time&limit=25"
+                .to_owned(),
+        };
+        assert!(!reconciliation.is_manual());
+        assert!(reconciliation
+            .describe()
+            .contains("GET https://graph.facebook.com"));
+        let unconfirmed = Unconfirmed::new(
+            Platform::Meta,
+            Operation::CreatePagePost,
+            vec![Candidate::page("111111111111111")],
+            reconciliation,
+            "the answer was lost",
+        );
+        assert_eq!(unconfirmed.container_id(), None);
+        assert_eq!(unconfirmed.primary_candidate(), Some("111111111111111"));
+        assert_eq!(unconfirmed.candidates[0].kind, CandidateKind::PageId);
+        let message = unconfirmed.user_message();
+        assert!(message.contains("Facebook"), "{message}");
+        assert!(message.contains("POST /<page-id>"), "{message}");
+        assert!(!message.contains("could not be sent"), "{message}");
     }
 
     /// `L-03`: the documented non-empty `candidates` invariant is enforced, not
