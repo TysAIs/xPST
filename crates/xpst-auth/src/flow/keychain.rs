@@ -1,12 +1,13 @@
 //! The OS keychain backend, behind a trait so the unavailable path is testable.
 //!
 //! **Opt-in.** This module is compiled only with the `os-keyring` Cargo feature,
-//! which is OFF by default. The feature pulls in the `keyring` crate, and on
-//! Linux that means `dbus-secret-service` → `libdbus-sys` → a `libdbus-1`
-//! development package at build time and a D-Bus session at run time. A headless
-//! box (SSH, a container, a build agent) has neither, so making it the default
-//! would put a system-package requirement on every build of the workspace — and
-//! did, until M0.6 removed it.
+//! which is OFF by default. The feature pulls in the `keyring` crate (4.x, its
+//! `v1` feature), whose Linux store is `zbus-secret-service-keyring-store` →
+//! `secret-service` → `zbus` — pure Rust, so no `libdbus-1` development package
+//! is needed at build time. It still needs a D-Bus session at run time. A
+//! headless box (SSH, a container, a build agent) has neither a session bus nor
+//! a keychain daemon, so making it the default would put a D-Bus stack on every
+//! build of the workspace — and did, until M0.6 removed it.
 //!
 //! `keyring` decides the real backend per target: Secret Service over D-Bus on
 //! Linux, Keychain on macOS, Credential Locker on Windows. On Linux the Secret
@@ -22,8 +23,6 @@
 
 #[cfg(feature = "os-keyring")]
 mod backend {
-    use super::*;
-
     /// Minimal keychain surface. Tests implement this to simulate a headless Linux
     /// box without touching the real keychain (or prompting for an unlock).
     pub trait KeychainBackend: Send + Sync {

@@ -11,10 +11,11 @@ publish = false
 [features]
 default = []
 # The OS keychain backend (`flow::keychain`). OFF by default on purpose: on Linux
-# `keyring` pulls `dbus-secret-service` -> `libdbus-sys`, which needs a
-# `libdbus-1` development package at build time and a D-Bus session at run time.
-# A headless box has neither, so a default-on keychain would make every build of
-# this workspace require a system package (it did, until M0.6). The profile-path
+# `keyring` 4.x's `v1` feature pulls `zbus-secret-service-keyring-store` ->
+# `secret-service` -> `zbus` (pure Rust, no `libdbus-1` development package), but
+# it still needs a D-Bus session at run time. A headless box has neither a
+# session bus nor a keychain daemon, so a default-on keychain would make every
+# build of this workspace carry a D-Bus stack it never uses. The profile-path
 # store is Fernet files and needs none of it.
 os-keyring = ["dep:keyring"]
 
@@ -70,20 +71,14 @@ xpst-config = { path = "../xpst-config" }
 # live beside the probes.
 xpst-provider = { version = "1.3.0", path = "../xpst-provider" }
 
-# The OS keychain, behind `os-keyring`. Per-OS features because `keyring`'s
-# backends are per-OS: Secret Service over D-Bus on Linux, Keychain on macOS,
-# Credential Locker on Windows.
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", features = [
-    "sync-secret-service",
-    "crypto-rust",
-], optional = true }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "3.6.3", features = ["apple-native"], optional = true }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-keyring = { version = "3.6.3", features = ["windows-native"], optional = true }
+# The OS keychain, behind `os-keyring`. `keyring` 4.x's `v1` feature selects the
+# platform store itself: Secret Service over zbus on Linux, Keychain on macOS,
+# Credential Locker on Windows. The Linux store is
+# `zbus-secret-service-keyring-store` (zbus 5, pure Rust), so the feature no
+# longer pulls `dbus-secret-service` / `libdbus-sys` and needs no `libdbus-1`
+# development package. `default-features = false` keeps the `cli` feature (and
+# its extra stores) out of the graph.
+keyring = { version = "4.2", default-features = false, features = ["v1"], optional = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

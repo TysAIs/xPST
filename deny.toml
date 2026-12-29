@@ -28,12 +28,15 @@ ignore = [
     # Unmaintained, not vulnerable: no upstream fix exists for any version, so an
     # upgrade cannot clear them. Each is transitive or used narrowly.
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (no safe upgrade; every version is affected). This workspace no longer calls it: the direct uses were replaced with jiff, and the only remaining graph edge is third-party — atrium-api (Bluesky record timestamps), schemars and rmcp. No chrono type appears in any API of ours. Reviewed 2026-11-18. Removed when atrium-api/rmcp/schemars drop it." },
-    # Tauri shell (src-tauri/): all three are upstream-bound, none is reachable
-    # from xPST code, and none has a fixed release to move to.
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is a proc-macro dependency of glib-macros/gtk3-macros (Tauri's GTK3 stack): it runs at compile time and is never linked into the shipped binary. Blocked on gtk-rs > 0.18 upstream. Reviewed 2026-11-18." },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained: merged into zbus 6, but tauri-plugin-single-instance 2.5.5 (newest 2.x) pins zbus ^5.9. Upstream-bound, no vulnerable code. Reviewed 2026-11-18." },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained: merged into zbus 6, same upstream blocker (tauri-plugin-single-instance pins zbus ^5.9). Reviewed 2026-11-18." },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: merged into zbus 6, same upstream blocker. Compile-time derive only. Reviewed 2026-11-18." },
+    # The zbus 5 chain is upstream-bound in both lockfiles: the Tauri shell's
+    # tauri-plugin-single-instance 2.5.5 (newest 2.x) pins zbus ^5.9, and the
+    # engine's optional os-keyring feature reaches zbus 5 through keyring 4.2's
+    # v1 store (zbus-secret-service-keyring-store 1.0.1 pins zbus ^5). None is
+    # reachable from xPST code, and none has a fixed release to move to.
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is a proc-macro dependency of glib-macros/gtk3-macros (Tauri's GTK3 stack): it runs at compile time and is never linked into the shipped binary. Blocked on gtk-rs > 0.18 upstream. Reviewed 2026-12-28." },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained: merged into zbus 6, but tauri-plugin-single-instance 2.5.5 (newest 2.x) pins zbus ^5.9 and keyring 4.2's v1 store (zbus-secret-service-keyring-store 1.0.1) pins zbus ^5. Upstream-bound, no vulnerable code. Reviewed 2026-12-28." },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained: merged into zbus 6, same upstream blockers (tauri-plugin-single-instance pins zbus ^5.9; keyring 4.2's v1 store pins zbus ^5). Reviewed 2026-12-28." },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained: merged into zbus 6, same upstream blockers. Compile-time derive only. Reviewed 2026-12-28." },
 ]
 
 [licenses]
