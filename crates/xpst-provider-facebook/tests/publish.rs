@@ -1012,6 +1012,92 @@ async fn a_private_url_is_refused_before_any_request() {
     assert_eq!(transport.request_count(), 0);
 }
 
+#[tokio::test]
+async fn identity_without_credentials_is_not_configured_before_any_request() {
+    for (page_id, token) in [
+        ("", "EAAG-page-token-not-a-real-secret"),
+        ("111111111111111", ""),
+        ("", ""),
+        ("   ", "   "),
+    ] {
+        let transport = FakeTransport::new(Vec::new());
+        let credentials = Credentials::new(page_id, token);
+        let publisher = Publisher::new(&transport, &credentials);
+
+        let error = publisher
+            .identity()
+            .await
+            .expect_err("an incomplete credential must be refused");
+        assert_eq!(error.code(), "FACEBOOK_NOT_CONFIGURED");
+        assert!(
+            matches!(error, PublishError::Refused(_)),
+            "a refusal, not a transport failure: {error:?}"
+        );
+        assert_eq!(
+            transport.request_count(),
+            0,
+            "no request may be sent for page_id={page_id:?} token_empty={}",
+            token.is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn delete_without_credentials_is_pending_not_configured_before_any_request() {
+    for (page_id, token) in [
+        ("", "EAAG-page-token-not-a-real-secret"),
+        ("111111111111111", ""),
+        ("", ""),
+    ] {
+        let transport = FakeTransport::new(Vec::new());
+        let credentials = Credentials::new(page_id, token);
+        let publisher = Publisher::new(&transport, &credentials);
+
+        let report = publisher.delete("post-1").await;
+        assert_eq!(report.outcome, DeleteOutcome::Pending);
+        assert_eq!(report.post_id, "post-1");
+        assert!(
+            report
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.starts_with("FACEBOOK_NOT_CONFIGURED")),
+            "detail names the refusal: {:?}",
+            report.detail
+        );
+        assert_eq!(
+            transport.request_count(),
+            0,
+            "no request may be sent for page_id={page_id:?} token_empty={}",
+            token.is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn reconcile_without_credentials_is_not_configured_before_any_request() {
+    let transport = FakeTransport::new(Vec::new());
+    let credentials = Credentials::new("111111111111111", "");
+    let publisher = Publisher::new(&transport, &credentials);
+    let unconfirmed = Unconfirmed::new(
+        xpst_provider::Platform::Meta,
+        xpst_provider::Operation::CreatePagePost,
+        vec![xpst_provider::Candidate::page("111111111111111")],
+        xpst_provider::Reconciliation::ReadPageFeed {
+            page_id: "111111111111111".to_string(),
+            url: "https://graph.facebook.com/v26.0/111111111111111/feed".to_string(),
+        },
+        "the answer was lost",
+    );
+
+    let error = publisher
+        .reconcile(&unconfirmed, "hello page")
+        .await
+        .expect_err("an incomplete credential must be refused");
+    assert_eq!(error.code(), "FACEBOOK_NOT_CONFIGURED");
+    assert!(matches!(error, PublishError::Refused(_)), "{error:?}");
+    assert_eq!(transport.request_count(), 0);
+}
+
 // ── Capability declaration ──────────────────────────────────────────────────
 
 #[test]

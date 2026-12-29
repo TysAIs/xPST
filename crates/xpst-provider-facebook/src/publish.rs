@@ -381,11 +381,7 @@ impl<'a, T: Transport> Publisher<'a, T> {
     /// was made.
     pub fn preflight(&self, post: &PagePost) -> Result<(), Refusal> {
         if !self.credentials.is_complete() {
-            return Err(Refusal::new(
-                "FACEBOOK_NOT_CONFIGURED",
-                "FACEBOOK_NOT_CONFIGURED: a Facebook Page id and Page access token are required. \
-                 Run `xpst auth facebook` (BYO Meta app, Facebook Login for Business).",
-            ));
+            return Err(Self::not_configured());
         }
         match post {
             PagePost::Video {
@@ -502,14 +498,31 @@ impl<'a, T: Transport> Publisher<'a, T> {
         Ok(pages)
     }
 
+    /// The refusal for a missing Page id or Page token — one sentence shared by
+    /// every entry point, so `preflight`, `identity`, `delete` and `reconcile`
+    /// all refuse identically *before* anything is dialled.
+    fn not_configured() -> Refusal {
+        Refusal::new(
+            "FACEBOOK_NOT_CONFIGURED",
+            "FACEBOOK_NOT_CONFIGURED: a Facebook Page id and Page access token are required. \
+             Run `xpst auth facebook` (BYO Meta app, Facebook Login for Business).",
+        )
+    }
+
     /// `GET /<page-id>?fields=id,name,category,link,username,followers_count` —
     /// the Page identity, for health.
     ///
     /// # Errors
     ///
+    /// * `FACEBOOK_NOT_CONFIGURED` — no Page id or Page token; refused before
+    ///   any request, exactly as the Python `check_health` returns without
+    ///   dialling when `_credentials()` raises.
     /// * [`PublishError::PageMismatch`] — the token belongs to a different Page
     ///   than the configured one.
     pub async fn identity(&self) -> Result<PageIdentity, PublishError> {
+        if !self.credentials.is_complete() {
+            return Err(Self::not_configured().into());
+        }
         let request = HttpRequest::get(
             format!("{}/{}", self.endpoints.graph, self.credentials.page_id),
             vec![
@@ -728,7 +741,14 @@ impl<'a, T: Transport> Publisher<'a, T> {
     /// A 2xx or a 404 is `Deleted` (404 is the same fact: the post is gone). A
     /// 401, a 429, a 5xx or a transport failure is `Pending` — the post may
     /// still be live, so the local record must not be tombstoned as gone.
+    ///
+    /// With no Page id or Page token the delete is refused locally as
+    /// `Pending` with `FACEBOOK_NOT_CONFIGURED` and no request is sent — the
+    /// Python `delete` returns `PENDING` from `_credentials()` without dialling.
     pub async fn delete(&self, post_id: &str) -> DeleteReport {
+        if !self.credentials.is_complete() {
+            return DeleteReport::pending(post_id, Self::not_configured().message);
+        }
         let request = HttpRequest::delete(
             format!("{}/{}", self.endpoints.graph, post_id),
             vec![(
@@ -781,6 +801,9 @@ impl<'a, T: Transport> Publisher<'a, T> {
                     unconfirmed.platform.label()
                 ),
             });
+        }
+        if !self.credentials.is_complete() {
+            return Err(Self::not_configured().into());
         }
         let page_id = unconfirmed
             .candidates
