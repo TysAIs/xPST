@@ -26,6 +26,7 @@ members = [
     "crates/xpst-provider-instagram",
     "crates/xpst-provider-tiktok",
     "crates/xpst-provider-threads",
+    "crates/xpst-provider-facebook",
     "crates/xpst-provider-bluesky",
     "crates/xpst-source",
     "crates/xpst-media",

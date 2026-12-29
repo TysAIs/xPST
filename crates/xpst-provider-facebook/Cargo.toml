@@ -1,0 +1,33 @@
+[package]
+name = "xpst-provider-facebook"
+description = "Facebook Page destination (M4): Meta Pages Graph API publishing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["live-http"]
+# The reqwest-backed transport in [`http`]. On by default so the workspace gate
+# builds and tests it; `--no-default-features` keeps the protocol-only graph.
+live-http = ["xpst-provider/live-http"]
+
+[dependencies]
+# The multipart boundary is 16 bytes from the OS CSPRNG, not a clock stamp.
+# `getrandom` is the same crate `xpst-provider` and `xpst-provider-x` already
+# use, so this adds no new dependency tree.
+getrandom = "0.4"
+serde_json = { workspace = true }
+xpst-core = { path = "../xpst-core" }
+xpst-provider = { path = "../xpst-provider" }
+
+[dev-dependencies]
+# `#[tokio::test]` needs the macro and a runtime; `rt-multi-thread` because the
+# live transport's client is `Send` and the tests drive it the way the engine
+# does.
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
