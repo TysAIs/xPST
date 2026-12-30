@@ -40,11 +40,14 @@
 //! `video/init` creates the publish container and returns its `publish_id`.
 //! From that moment the publish exists on TikTok's side: a lost answer to the
 //! upload `PUT` or to the status poll may leave a post behind. That is
-//! [`PublishError::Unconfirmed`], carrying the `publish_id` and the
-//! `status/fetch` read-back, and [`Publisher::reconcile`] settles it before
-//! anything is retried. A lost answer to `video/init` itself has no
-//! `publish_id` to reconcile against and cannot have published anything (no
-//! bytes were sent), so it is a plain [`PublishError::Transport`].
+//! [`PublishError::Unconfirmed`], carrying the `publish_id`, the `Operation`
+//! that was in flight (`PublishVideo` for Direct Post, `UploadDraft` for an
+//! inbox draft — the message names `video/init/` or `video/upload/` and never
+//! claims a draft publishes) and the `status/fetch` read-back, and
+//! [`Publisher::reconcile`] settles it before anything is retried. A lost
+//! answer to `video/init` itself has no `publish_id` to reconcile against and
+//! cannot have published anything (no bytes were sent), so it is a plain
+//! [`PublishError::Transport`].
 
 use std::fmt;
 use std::time::{Duration, Instant};
