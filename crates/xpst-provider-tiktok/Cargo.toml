@@ -1,6 +1,6 @@
 [package]
 name = "xpst-provider-tiktok"
-description = "TikTok destination, drafts first (P3)."
+description = "TikTok destination (M4): Content Posting API v2 inbox drafts and audited Direct Post."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,28 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+default = ["live-http"]
+# The reqwest-backed transport in [`http`]. On by default so the workspace gate
+# builds and tests it; `--no-default-features` keeps the protocol-only graph.
+live-http = ["xpst-provider/live-http"]
+
+[dependencies]
+serde_json = { workspace = true }
+# The publishing sequence is async: the status poll is a cancellable
+# `tokio::time::sleep`, and a local video is streamed from a held
+# `tokio::fs::File` one chunk at a time rather than read whole into memory.
+# `time` and `fs` are the two halves of that; `rt` is what a
+# `tokio::time::sleep` needs to exist at all.
+tokio = { version = "1", features = ["time", "fs", "io-util", "rt"] }
+xpst-core = { path = "../xpst-core" }
+xpst-provider = { path = "../xpst-provider" }
+
+[dev-dependencies]
+# `#[tokio::test]` needs the macro and a runtime; `rt-multi-thread` because the
+# live transport's client is `Send` and the tests drive it the way the engine
+# does.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs"] }
+
 [lints]
 workspace = true
-
