@@ -36,7 +36,15 @@ fn credentials() -> Credentials {
 }
 
 fn temp_clip() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("xpst-tiktok-live-{}", std::process::id()));
+    // A per-call directory: the tests in this file run in parallel, and a
+    // shared path lets one test's write truncate the file another is reading.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "xpst-tiktok-live-{}-{sequence}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("clip.mp4");
     std::fs::write(&path, vec![0u8; 1024]).expect("write clip");
