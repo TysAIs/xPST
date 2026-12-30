@@ -144,7 +144,16 @@ pub enum PublishError {
     MalformedBody { stage: Stage, detail: String },
     /// The upload endpoint refused the bytes (a non-2xx `PUT` answer that is
     /// not an auth or throttle refusal).
-    UploadRejected { detail: String, retriable: bool },
+    ///
+    /// `stage` is [`Stage::Upload`] for a Direct Post and [`Stage::DraftUpload`]
+    /// for an inbox draft, so the code names the route that failed
+    /// (`TIKTOK_UPLOAD_ERROR` vs `TIKTOK_DRAFT_UPLOAD_ERROR` — the Python
+    /// reference's own two tokens).
+    UploadRejected {
+        stage: Stage,
+        detail: String,
+        retriable: bool,
+    },
     /// A local file could not be read, sized or streamed.
     ///
     /// Its own variant because it is the one failure that is entirely local: the
@@ -190,7 +199,10 @@ impl PublishError {
                 _ => "TIKTOK_MISSING_FIELD",
             },
             Self::MalformedBody { .. } => "TIKTOK_MALFORMED_BODY",
-            Self::UploadRejected { .. } => "TIKTOK_UPLOAD_ERROR",
+            Self::UploadRejected { stage, .. } => match stage {
+                Stage::DraftUpload => "TIKTOK_DRAFT_UPLOAD_ERROR",
+                _ => "TIKTOK_UPLOAD_ERROR",
+            },
             Self::MediaIo { .. } => "TIKTOK_MEDIA_IO",
             Self::PublishFailed { .. } => "TIKTOK_PUBLISH_FAILED",
             Self::PublishUnverified { .. } => "TIKTOK_PUBLISH_UNVERIFIED",
@@ -273,12 +285,16 @@ impl fmt::Display for PublishError {
                 formatter,
                 "TikTok answered at {stage} with a body that is not JSON."
             ),
-            Self::UploadRejected { detail, .. } => {
-                write!(
+            Self::UploadRejected { stage, detail, .. } => match stage {
+                Stage::DraftUpload => write!(
+                    formatter,
+                    "TikTok's draft upload endpoint refused the video: {detail}"
+                ),
+                _ => write!(
                     formatter,
                     "TikTok's upload endpoint refused the video: {detail}"
-                )
-            }
+                ),
+            },
             Self::MediaIo { detail } => {
                 write!(
                     formatter,

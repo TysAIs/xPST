@@ -9,7 +9,7 @@
 //!
 //! # Recorded divergences
 //!
-//! Seven outcomes differ from the Python reference on purpose, and each is
+//! Eight outcomes differ from the Python reference on purpose, and each is
 //! asserted here rather than hidden:
 //!
 //! * **A status still processing is `Unconfirmed`, not a one-shot `PENDING`.**
@@ -41,6 +41,14 @@
 //!   which the Display API does not return (it nests them under `data.user`).
 //!   The Rust crate calls the documented `/v2/user/info/` and reads
 //!   `data.user`; the `fields` list and the `Authorization` header match.
+//! * **A draft upload refusal is `TIKTOK_DRAFT_UPLOAD_ERROR`, not
+//!   `TIKTOK_UPLOAD_ERROR`.** The Python reference names the draft route's
+//!   upload failure `TIKTOK_DRAFT_UPLOAD_ERROR`; the Rust crate's
+//!   `UploadRejected` carries the stage (`Stage::DraftUpload` for a draft,
+//!   `Stage::Upload` for a Direct Post) and its `code()` returns the matching
+//!   token. The captured `draft_upload` scenario succeeds, so this divergence
+//!   is pinned by `publish::a_draft_upload_refusal_is_the_draft_upload_error_code`
+//!   rather than by a fixture row.
 //!
 //! Everything else — the endpoint paths, the `post_info`/`source_info` bodies,
 //! the `title` cut at 150 characters, the `privacy_level` chosen from

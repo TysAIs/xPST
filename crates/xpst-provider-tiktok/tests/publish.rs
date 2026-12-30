@@ -562,6 +562,36 @@ async fn the_status_poll_follows_the_backoff_ladder_until_published() {
 }
 
 #[tokio::test]
+async fn a_published_status_reports_the_token_tiktok_returned() {
+    // TikTok's published tokens are SUCCESS, PUBLISH_COMPLETE, PUBLISHED and
+    // COMPLETED. The receipt must carry the token the platform actually sent,
+    // never a normalised one.
+    for token in ["SUCCESS", "PUBLISHED", "COMPLETED"] {
+        let transport = FakeTransport::new(vec![
+            creator_info(&["PUBLIC_TO_EVERYONE"]),
+            init_ok(),
+            put_ok(),
+            status_ok(
+                token,
+                json!({
+                    "publicaly_available_post_id": ["7000000000000000001"],
+                    "publicaly_available_post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000001",
+                }),
+            ),
+        ]);
+        let clock = FakeClock::default();
+        let credentials = credentials();
+        let publisher = Publisher::new(&transport, &clock, &credentials);
+
+        let receipt = publisher.publish(request("hi")).await.expect("publishes");
+        assert_eq!(
+            receipt.status, token,
+            "the receipt must report the status token TikTok returned"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_status_fail_is_terminal_with_the_platform_reason() {
     let transport = FakeTransport::new(vec![
         creator_info(&["PUBLIC_TO_EVERYONE"]),
@@ -710,6 +740,123 @@ async fn an_inbox_draft_refuses_a_requested_visibility_with_zero_requests() {
     assert_eq!(error.code(), "TIKTOK_VISIBILITY_REFUSED");
     assert!(error.to_string().contains("draft"));
     assert_eq!(transport.request_count(), 0);
+}
+
+#[tokio::test]
+async fn a_lost_answer_on_a_draft_upload_is_unconfirmed_as_an_upload_draft() {
+    let transport = FakeTransport::with_steps(vec![
+        Ok(json(
+            200,
+            r#"{"data":{"publish_id":"v_pub_draft_1","upload_url":"https://open-upload.tiktokapis.com/upload/draft-1"},"error":{"code":"ok","message":"","log_id":"1"}}"#,
+        )),
+        Err(TransportError::new(
+            TransportErrorKind::Timeout,
+            "no answer inside 300 s",
+        )),
+    ]);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .upload_draft(request("draft caption"))
+        .await
+        .expect_err("the draft upload answer is lost");
+    match &error {
+        PublishError::Unconfirmed(unconfirmed) => {
+            assert_eq!(
+                unconfirmed.operation,
+                xpst_provider_tiktok::Operation::UploadDraft,
+                "a lost draft answer is an UploadDraft, not a Direct Post"
+            );
+            assert_eq!(unconfirmed.primary_candidate(), Some("v_pub_draft_1"));
+            assert_eq!(
+                unconfirmed.reconciliation,
+                xpst_provider_tiktok::Reconciliation::ReadPublishStatus {
+                    publish_id: "v_pub_draft_1".to_string(),
+                    url: "https://open.tiktokapis.com/v2/post/publish/status/fetch/".to_string(),
+                }
+            );
+        }
+        other => panic!("expected Unconfirmed, got {other:?}"),
+    }
+    let message = error.to_string();
+    assert!(
+        message.contains("POST /v2/post/publish/video/upload/"),
+        "the message must name the draft endpoint: {message}"
+    );
+    assert!(
+        !message.contains("publish the video"),
+        "a draft publishes nothing: {message}"
+    );
+    assert!(
+        !message.contains("video/init/"),
+        "a draft never calls video/init/: {message}"
+    );
+    assert_eq!(error.code(), "TIKTOK_PUBLISH_UNCONFIRMED");
+    assert!(!error.is_retryable());
+}
+
+#[tokio::test]
+async fn a_draft_upload_refusal_is_the_draft_upload_error_code() {
+    let transport = FakeTransport::new(vec![
+        json(
+            200,
+            r#"{"data":{"publish_id":"v_pub_draft_1","upload_url":"https://open-upload.tiktokapis.com/upload/draft-1"},"error":{"code":"ok","message":"","log_id":"1"}}"#,
+        ),
+        json(
+            400,
+            r#"{"error":{"code":"invalid_params","message":"bad chunk"}}"#,
+        ),
+    ]);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .upload_draft(request("draft caption"))
+        .await
+        .expect_err("the draft upload is refused");
+    assert_eq!(error.code(), "TIKTOK_DRAFT_UPLOAD_ERROR");
+    assert!(matches!(
+        error,
+        PublishError::UploadRejected {
+            stage: Stage::DraftUpload,
+            retriable: false,
+            ..
+        }
+    ));
+    assert!(error.to_string().contains("draft upload endpoint"));
+}
+
+#[tokio::test]
+async fn a_pre_send_failure_on_a_draft_upload_is_stage_draft_upload() {
+    let transport = FakeTransport::with_steps(vec![
+        Ok(json(
+            200,
+            r#"{"data":{"publish_id":"v_pub_draft_1","upload_url":"https://open-upload.tiktokapis.com/upload/draft-1"},"error":{"code":"ok","message":"","log_id":"1"}}"#,
+        )),
+        Err(TransportError::new(
+            TransportErrorKind::PreSend,
+            "connection refused",
+        )),
+    ]);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .upload_draft(request("draft caption"))
+        .await
+        .expect_err("the draft upload never connected");
+    assert!(matches!(
+        error,
+        PublishError::Transport {
+            stage: Stage::DraftUpload,
+            ..
+        }
+    ));
+    assert_eq!(error.code(), "TIKTOK_NETWORK_ERROR");
 }
 
 // ── error classification ────────────────────────────────────────────────────
@@ -1039,6 +1186,11 @@ async fn a_lost_answer_on_the_upload_is_unconfirmed_with_the_publish_id() {
         .expect_err("lost upload");
     match &error {
         PublishError::Unconfirmed(unconfirmed) => {
+            assert_eq!(
+                unconfirmed.operation,
+                xpst_provider_tiktok::Operation::PublishVideo,
+                "a lost Direct Post answer is a PublishVideo"
+            );
             assert_eq!(unconfirmed.primary_candidate(), Some("v_pub_file_1"));
             assert_eq!(
                 unconfirmed.reconciliation,
@@ -1052,6 +1204,15 @@ async fn a_lost_answer_on_the_upload_is_unconfirmed_with_the_publish_id() {
     }
     assert_eq!(error.code(), "TIKTOK_PUBLISH_UNCONFIRMED");
     assert!(!error.is_retryable());
+    let message = error.to_string();
+    assert!(
+        message.contains("POST /v2/post/publish/video/init/"),
+        "a Direct Post names the init endpoint: {message}"
+    );
+    assert!(
+        message.contains("may publish the video"),
+        "a Direct Post may publish: {message}"
+    );
 }
 
 #[tokio::test]

@@ -338,6 +338,9 @@ pub enum PublishStatus {
     Processing { raw: String },
     /// Published (`SUCCESS`, `PUBLISH_COMPLETE`, `PUBLISHED`, `COMPLETED`).
     Published {
+        /// The raw status token TikTok returned, verbatim (`SUCCESS`,
+        /// `PUBLISH_COMPLETE`, `PUBLISHED`, `COMPLETED`) — never normalised.
+        status: String,
         post_id: Option<String>,
         post_url: Option<String>,
     },
@@ -605,8 +608,14 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             MediaSource::LocalFile(path) => path.clone(),
             MediaSource::PublicUrl(_) => unreachable!("preflight refused a URL"),
         };
-        self.upload_file(&upload_url, &plan, &publish_id, &path)
-            .await?;
+        self.upload_file(
+            &upload_url,
+            &plan,
+            &publish_id,
+            &path,
+            Operation::PublishVideo,
+        )
+        .await?;
 
         // Step 3: poll the status.
         let status = self.poll_status(&publish_id).await?;
@@ -616,7 +625,11 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             Route::Api,
         );
         match status {
-            PublishStatus::Published { post_id, post_url } => {
+            PublishStatus::Published {
+                status,
+                post_id,
+                post_url,
+            } => {
                 if post_id.is_none() && post_url.is_none() {
                     return Err(PublishError::PublishUnverified {
                         publish_id,
@@ -630,7 +643,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                     post_id,
                     post_url,
                     privacy_level,
-                    status: "PUBLISH_COMPLETE".to_string(),
+                    status,
                     visibility,
                 })
             }
@@ -638,6 +651,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 Err(PublishError::PublishFailed { publish_id, detail })
             }
             PublishStatus::Processing { raw } => Err(self.unconfirmed(
+                Operation::PublishVideo,
                 &publish_id,
                 format!(
                     "publish {publish_id} was still {raw} when the polling budget ran out; it \
@@ -713,8 +727,14 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         let publish_id = required_string(&value, "publish_id", Stage::DraftInit)?;
         let upload_url = required_string(&value, "upload_url", Stage::DraftInit)?;
 
-        self.upload_file(&upload_url, &plan, &publish_id, &path)
-            .await?;
+        self.upload_file(
+            &upload_url,
+            &plan,
+            &publish_id,
+            &path,
+            Operation::UploadDraft,
+        )
+        .await?;
         Ok(DraftReceipt {
             publish_id,
             status: "DRAFT_UPLOADED",
@@ -846,7 +866,9 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
 
         let status = self.fetch_status(&publish_id).await?;
         match status {
-            PublishStatus::Published { post_id, post_url } => match post_id {
+            PublishStatus::Published {
+                post_id, post_url, ..
+            } => match post_id {
                 Some(post_id) => Ok(ReconcileOutcome::Found {
                     post_id,
                     url: post_url,
@@ -916,15 +938,21 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
     /// The descriptor is held open for the whole upload and read one chunk at a
     /// time, so a 1 GiB video is a 64 MiB buffer rather than a 1 GiB
     /// allocation. A lost answer on a chunk is [`PublishError::Unconfirmed`]
-    /// carrying the `publish_id`: TikTok may have received the bytes and may
-    /// publish the video.
+    /// carrying the `publish_id` and the `operation` this upload belongs to —
+    /// a Direct Post (`Operation::PublishVideo`, which may publish the video)
+    /// or an inbox draft (`Operation::UploadDraft`, which publishes nothing
+    /// and may leave a draft in the creator's inbox). The stage of a transport
+    /// or upload failure follows the same route (`Stage::Upload` vs
+    /// `Stage::DraftUpload`).
     async fn upload_file(
         &self,
         upload_url: &str,
         plan: &limits::ChunkPlan,
         publish_id: &str,
         path: &std::path::Path,
+        operation: Operation,
     ) -> Result<(), PublishError> {
+        let stage = upload_stage(operation);
         let mut file =
             tokio::fs::File::open(path)
                 .await
@@ -949,18 +977,20 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                 Ok(response) => response,
                 Err(error) if error.kind.is_pre_send() => {
                     return Err(PublishError::Transport {
-                        stage: Stage::Upload,
+                        stage,
                         detail: error.message,
                     })
                 }
                 Err(error) => {
                     return Err(self.unconfirmed(
+                        operation,
                         publish_id,
                         format!(
                             "the upload of chunk {index} was written and no answer came back ({}: \
-                             {}). TikTok may have received the bytes and may publish the video.",
+                             {}). {}",
                             error.kind.as_str(),
-                            error.message
+                            error.message,
+                            lost_answer_consequence(operation)
                         ),
                     ))
                 }
@@ -972,6 +1002,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             if !outcome.is_success() {
                 if outcome.is_transient() {
                     return Err(PublishError::UploadRejected {
+                        stage,
                         detail: format!("{}: {}", outcome.label(), outcome.user_message()),
                         retriable: true,
                     });
@@ -988,6 +1019,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                     });
                 }
                 return Err(PublishError::UploadRejected {
+                    stage,
                     detail: format!("HTTP {}: {}", response.status, head(&response.body)),
                     retriable: false,
                 });
@@ -1030,7 +1062,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                         self.policy.poll.max_total_ms / 1000
                     )
                 };
-                return Err(self.unconfirmed(publish_id, detail));
+                return Err(self.unconfirmed(Operation::PublishVideo, publish_id, detail));
             }
             self.clock.sleep_ms(delay).await;
             delay = self.policy.poll.next_delay(delay);
@@ -1050,11 +1082,18 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
         Ok(read_publish_status(&value))
     }
 
-    /// The `Unconfirmed` outcome for a publish that may have landed.
-    fn unconfirmed(&self, publish_id: &str, detail: String) -> PublishError {
+    /// The `Unconfirmed` outcome for a request that may have landed.
+    ///
+    /// `operation` is the call whose answer was lost: `Operation::PublishVideo`
+    /// for a Direct Post (`video/init/`), `Operation::UploadDraft` for an inbox
+    /// draft (`video/upload/`). The reconciliation is the same `status/fetch`
+    /// read-back for both — it is the only read-back the API offers — but the
+    /// operation names the endpoint that was actually called, so the message
+    /// never tells a draft operator that a video may have been published.
+    fn unconfirmed(&self, operation: Operation, publish_id: &str, detail: String) -> PublishError {
         PublishError::Unconfirmed(Unconfirmed::new(
             Platform::TikTok,
-            Operation::PublishVideo,
+            operation,
             vec![Candidate::publish_id(publish_id)],
             Reconciliation::ReadPublishStatus {
                 publish_id: publish_id.to_string(),
@@ -1102,6 +1141,28 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
             });
         }
         Ok(value)
+    }
+}
+
+/// The stage an upload failure belongs to, for the operation that owns it.
+fn upload_stage(operation: Operation) -> Stage {
+    match operation {
+        Operation::UploadDraft => Stage::DraftUpload,
+        _ => Stage::Upload,
+    }
+}
+
+/// What a lost upload answer means for the operation that was in flight.
+///
+/// A Direct Post's bytes may become a published video; a draft's bytes may
+/// become a draft in the creator's inbox and publish nothing.
+fn lost_answer_consequence(operation: Operation) -> &'static str {
+    match operation {
+        Operation::UploadDraft => {
+            "TikTok may have received the draft bytes; the draft may be waiting in the creator's \
+             TikTok inbox (nothing is published until the creator finishes it in the app)."
+        }
+        _ => "TikTok may have received the bytes and may publish the video.",
     }
 }
 
@@ -1187,7 +1248,11 @@ pub fn read_publish_status(value: &Value) -> PublishStatus {
                 "post_url",
             ],
         );
-        return PublishStatus::Published { post_id, post_url };
+        return PublishStatus::Published {
+            status: raw,
+            post_id,
+            post_url,
+        };
     }
     PublishStatus::Processing { raw }
 }
