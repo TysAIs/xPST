@@ -859,6 +859,80 @@ async fn a_pre_send_failure_on_a_draft_upload_is_stage_draft_upload() {
     assert_eq!(error.code(), "TIKTOK_NETWORK_ERROR");
 }
 
+#[tokio::test]
+async fn a_401_on_a_draft_upload_is_stage_draft_upload() {
+    let transport = FakeTransport::new(vec![
+        json(
+            200,
+            r#"{"data":{"publish_id":"v_pub_draft_1","upload_url":"https://open-upload.tiktokapis.com/upload/draft-1"},"error":{"code":"ok","message":"","log_id":"1"}}"#,
+        ),
+        json(
+            401,
+            r#"{"error":{"code":"access_token_invalid","message":"The access_token is invalid or has expired.","log_id":"1"}}"#,
+        ),
+    ]);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .upload_draft(request("draft caption"))
+        .await
+        .expect_err("the draft upload is refused with 401");
+    assert_eq!(error.code(), "TIKTOK_AUTH_EXPIRED");
+    assert!(
+        matches!(
+            error,
+            PublishError::Response {
+                stage: Stage::DraftUpload,
+                outcome: ResponseOutcome::AuthExpired { .. },
+            }
+        ),
+        "a draft upload's 401 must carry Stage::DraftUpload, got {error:?}"
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("upload the inbox draft"),
+        "the sentence must name the draft upload: {message}"
+    );
+    assert!(
+        !message.contains("upload the video"),
+        "a draft upload never uploads a Direct Post video: {message}"
+    );
+}
+
+#[tokio::test]
+async fn a_401_on_a_direct_post_upload_is_stage_upload() {
+    let transport = FakeTransport::new(vec![
+        creator_info(&["PUBLIC_TO_EVERYONE"]),
+        init_ok(),
+        json(
+            401,
+            r#"{"error":{"code":"access_token_invalid","message":"The access_token is invalid or has expired.","log_id":"1"}}"#,
+        ),
+    ]);
+    let clock = FakeClock::default();
+    let credentials = credentials();
+    let publisher = Publisher::new(&transport, &clock, &credentials);
+
+    let error = publisher
+        .publish(request("hi"))
+        .await
+        .expect_err("the Direct Post upload is refused with 401");
+    assert_eq!(error.code(), "TIKTOK_AUTH_EXPIRED");
+    assert!(
+        matches!(
+            error,
+            PublishError::Response {
+                stage: Stage::Upload,
+                outcome: ResponseOutcome::AuthExpired { .. },
+            }
+        ),
+        "a Direct Post upload's 401 must carry Stage::Upload, got {error:?}"
+    );
+    assert!(error.to_string().contains("upload the video"));
+}
+
 // ── error classification ────────────────────────────────────────────────────
 
 #[tokio::test]

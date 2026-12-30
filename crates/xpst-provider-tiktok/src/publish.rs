@@ -1016,10 +1016,7 @@ impl<'a, T: Transport, C: Clock> Publisher<'a, T, C> {
                         | ResponseOutcome::RateLimited { .. }
                         | ResponseOutcome::PermissionDenied { .. }
                 ) {
-                    return Err(PublishError::Response {
-                        stage: Stage::Upload,
-                        outcome,
-                    });
+                    return Err(PublishError::Response { stage, outcome });
                 }
                 return Err(PublishError::UploadRejected {
                     stage,

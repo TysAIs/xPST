@@ -9,7 +9,7 @@
 //!
 //! # Recorded divergences
 //!
-//! Eight outcomes differ from the Python reference on purpose, and each is
+//! Seven outcomes differ from the Python reference on purpose, and each is
 //! asserted here rather than hidden:
 //!
 //! * **A status still processing is `Unconfirmed`, not a one-shot `PENDING`.**
