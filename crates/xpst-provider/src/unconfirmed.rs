@@ -105,6 +105,18 @@ pub enum Operation {
     UploadVideo,
     /// `POST /rest/posts` — LinkedIn's versioned Posts API.
     CreateLinkedInPost,
+    /// `POST /v2/post/publish/video/init/` — a TikTok Direct Post.
+    ///
+    /// The init call creates the publish container (`publish_id`); the bytes
+    /// are uploaded to the returned `upload_url` and TikTok then processes and
+    /// publishes the video. A lost answer after init is reconciled by reading
+    /// the publish status back.
+    PublishVideo,
+    /// `POST /v2/post/publish/video/upload/` — a TikTok inbox draft.
+    ///
+    /// Nothing is published: the draft is delivered to the creator's TikTok
+    /// inbox and finished by hand in the app.
+    UploadDraft,
 }
 
 impl Operation {
@@ -116,6 +128,8 @@ impl Operation {
             Self::CreatePost => "create_post",
             Self::UploadVideo => "upload_video",
             Self::CreateLinkedInPost => "create_linkedin_post",
+            Self::PublishVideo => "publish_video",
+            Self::UploadDraft => "upload_draft",
         }
     }
 
@@ -127,6 +141,8 @@ impl Operation {
             Self::CreatePost => "POST /2/tweets",
             Self::UploadVideo => "videos.insert",
             Self::CreateLinkedInPost => "POST /rest/posts",
+            Self::PublishVideo => "POST /v2/post/publish/video/init/",
+            Self::UploadDraft => "POST /v2/post/publish/video/upload/",
         }
     }
 }
@@ -151,6 +167,9 @@ pub enum CandidateKind {
     VideoId,
     /// A LinkedIn post URN (`urn:li:share:…` / `urn:li:ugcPost:…`).
     PostUrn,
+    /// A TikTok `publish_id` — the handle a lost init/upload answer is
+    /// reconciled against through `POST /v2/post/publish/status/fetch/`.
+    PublishId,
 }
 
 impl CandidateKind {
@@ -162,6 +181,7 @@ impl CandidateKind {
             Self::PostId => "post_id",
             Self::VideoId => "video_id",
             Self::PostUrn => "post_urn",
+            Self::PublishId => "publish_id",
         }
     }
 }
@@ -215,6 +235,14 @@ impl Candidate {
             kind: CandidateKind::PostUrn,
         }
     }
+
+    /// A TikTok publish id whose status settles whether the post landed.
+    pub fn publish_id(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            kind: CandidateKind::PublishId,
+        }
+    }
 }
 
 /// How to find out whether the request landed.
@@ -250,6 +278,17 @@ pub enum Reconciliation {
         /// The concrete `GET` to make.
         url: String,
     },
+    /// Read a TikTok publish's status back by `publish_id`.
+    ///
+    /// TikTok's Content Posting API has no `GET` for a publish: the read-back
+    /// is a `POST /v2/post/publish/status/fetch/` carrying the `publish_id`.
+    /// `url` is the endpoint; the body is `{"publish_id": "<id>"}`.
+    ReadPublishStatus {
+        /// The `publish_id` the init call returned.
+        publish_id: String,
+        /// The concrete endpoint to `POST` to.
+        url: String,
+    },
     /// The platform offers no readback this client may use, so a human has to
     /// look.
     ///
@@ -276,6 +315,7 @@ impl Reconciliation {
             Self::ReadContainerStatus { url, .. } => format!("a `GET {url}`"),
             Self::ReadPost { url, .. } => format!("a `GET {url}`"),
             Self::ReadVideo { url, .. } => format!("a `GET {url}`"),
+            Self::ReadPublishStatus { url, .. } => format!("a `POST {url}`"),
             Self::ManualVerification { url, reason } => {
                 format!("a manual check at {url} ({reason})")
             }
@@ -474,6 +514,42 @@ mod tests {
         assert_eq!(CandidateKind::PostId.as_str(), "post_id");
         assert_eq!(CandidateKind::VideoId.as_str(), "video_id");
         assert_eq!(CandidateKind::PostUrn.as_str(), "post_urn");
+        assert_eq!(Operation::PublishVideo.as_str(), "publish_video");
+        assert_eq!(Operation::UploadDraft.as_str(), "upload_draft");
+        assert_eq!(CandidateKind::PublishId.as_str(), "publish_id");
+    }
+
+    /// The TikTok seam: a lost publish answer names the `publish_id` whose
+    /// status settles it, and the reconciliation describes the `POST` to make.
+    #[test]
+    fn a_publish_status_reconciliation_names_the_publish_id_and_its_request() {
+        let reconciliation = Reconciliation::ReadPublishStatus {
+            publish_id: "v_pub_file_1".to_owned(),
+            url: "https://open.tiktokapis.com/v2/post/publish/status/fetch/".to_owned(),
+        };
+        assert!(!reconciliation.is_manual());
+        assert_eq!(
+            reconciliation.describe(),
+            "a `POST https://open.tiktokapis.com/v2/post/publish/status/fetch/`"
+        );
+        let unconfirmed = Unconfirmed::new(
+            Platform::TikTok,
+            Operation::PublishVideo,
+            vec![Candidate::publish_id("v_pub_file_1")],
+            reconciliation,
+            "the answer was lost",
+        );
+        assert_eq!(unconfirmed.container_id(), None);
+        assert_eq!(unconfirmed.primary_candidate(), Some("v_pub_file_1"));
+        assert_eq!(unconfirmed.candidates[0].kind, CandidateKind::PublishId);
+        let message = unconfirmed.user_message();
+        assert!(message.contains("TikTok"), "{message}");
+        assert!(
+            message.contains("POST /v2/post/publish/video/init/"),
+            "{message}"
+        );
+        assert!(message.contains("status/fetch"), "{message}");
+        assert!(!message.contains("could not be sent"), "{message}");
     }
 
     /// `L-03`: the documented non-empty `candidates` invariant is enforced, not

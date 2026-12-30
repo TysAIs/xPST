@@ -1,0 +1,1802 @@
+{
+  "direct_post_401": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_AUTH_EXPIRED: Access token expired or invalid. {\"error\":{\"code\":\"access_token_invalid\",\"message\":\"The access_token is invalid or has expired.\",\"log_id\":\"2026110412000000000000\"}}",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"error\":{\"code\":\"access_token_invalid\",\"message\":\"The access_token is invalid or has expired.\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "131",
+          "content-type": "application/json"
+        },
+        "status": 401
+      }
+    ]
+  },
+  "direct_post_429_body_hint": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_RATE_LIMITED: Rate limit exceeded (6 req/min). Try again later. (Retry-After: 120)",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Too many requests. Retry after 120 seconds.\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "130",
+          "content-type": "application/json"
+        },
+        "status": 429
+      }
+    ]
+  },
+  "direct_post_429_header": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_RATE_LIMITED: Rate limit exceeded (6 req/min). Try again later. (Retry-After: 900)",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Too many requests. Please try again later.\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "129",
+          "content-type": "application/json",
+          "retry-after": "900"
+        },
+        "status": 429
+      }
+    ]
+  },
+  "direct_post_caption_too_long": {
+    "calls": [],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_CAPTION_TOO_LONG: 2201 characters exceeds the 2200-character limit for tiktok; xPST will not truncate it. Shorten the caption, or give tiktok its own with --caption-for tiktok='…' (MCP: overrides).",
+      "metadata": {
+        "caption_length": 2201,
+        "limit": 2200
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": []
+  },
+  "direct_post_creator_info_fail_open": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000005",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000005",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"error\":{\"code\":\"unknown_endpoint\"}}",
+        "headers": {
+          "content-length": "37",
+          "content-type": "application/json"
+        },
+        "status": 404
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000005\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000005\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_default_downgrade": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "SELF_ONLY",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "SELF_ONLY",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "SELF_ONLY",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000003",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000003",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"SELF_ONLY\"},{\"privacy_level\":\"MUTUAL_FOLLOW_FRIENDS\"}]}}",
+        "headers": {
+          "content-length": "108",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000003\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000003\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_default_public": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000004",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000004",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"},{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "105",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000004\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000004\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_init_error_envelope": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_INIT_ERROR: Too many posts.",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{},\"error\":{\"code\":\"spam_risk_too_many_posts\",\"message\":\"Too many posts.\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "117",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_private": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "SELF_ONLY",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "SELF_ONLY",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "SELF_ONLY",
+          "requested": "private",
+          "route": "api",
+          "source": "request"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000002",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000002",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"},{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "105",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000002\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000002\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_private_not_offered": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_VISIBILITY_REFUSED: requested visibility private needs privacy_level SELF_ONLY, which creator_info/query does not offer this client (offered: PUBLIC_TO_EVERYONE). Nothing was uploaded — xPST refuses rather than publishing at a different level. Drop --visibility private to let xPST pick a permitted level, or get the TikTok client audited for this level.",
+      "metadata": {
+        "offered_privacy_levels": [
+          "PUBLIC_TO_EVERYONE"
+        ],
+        "privacy_level": "SELF_ONLY",
+        "refused_visibility": true,
+        "state": "refused_visibility",
+        "visibility": {
+          "enforced": "refuse",
+          "honoured": false,
+          "level": "SELF_ONLY",
+          "note": "TikTok Direct Post writes post_info.privacy_level: private is SELF_ONLY and public is PUBLIC_TO_EVERYONE. TikTok has no unlisted level, and the level is validated against creator_info/query — a level the client may not use is refused, never downgraded.",
+          "requested": "private",
+          "route": "api"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_public": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": "public",
+          "route": "api",
+          "source": "request"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000001",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000001",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"},{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "105",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000001\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000001\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_public_not_offered": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_VISIBILITY_REFUSED: requested visibility public needs privacy_level PUBLIC_TO_EVERYONE, which creator_info/query does not offer this client (offered: SELF_ONLY). Nothing was uploaded — xPST refuses rather than publishing at a different level. Drop --visibility public to let xPST pick a permitted level, or get the TikTok client audited for this level.",
+      "metadata": {
+        "offered_privacy_levels": [
+          "SELF_ONLY"
+        ],
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "refused_visibility": true,
+        "state": "refused_visibility",
+        "visibility": {
+          "enforced": "refuse",
+          "honoured": false,
+          "level": "PUBLIC_TO_EVERYONE",
+          "note": "TikTok Direct Post writes post_info.privacy_level: private is SELF_ONLY and public is PUBLIC_TO_EVERYONE. TikTok has no unlisted level, and the level is validated against creator_info/query — a level the client may not use is refused, never downgraded.",
+          "requested": "public",
+          "route": "api"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "66",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_status_fail": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_PUBLISH_FAILED: video_pull_failed",
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "FAIL",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"FAIL\",\"fail_reason\":\"video_pull_failed\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "129",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_status_processing": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_PUBLISH_PENDING: status=PROCESSING_UPLOAD",
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PROCESSING_UPLOAD",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "pending",
+      "post_id": null,
+      "post_url": null,
+      "retryable": true,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PROCESSING_UPLOAD\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "108",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_status_success_no_id": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_PUBLISH_UNVERIFIED: SUCCESS response did not contain a published post ID or public URL",
+      "metadata": {
+        "caption_length": 12,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "SUCCESS",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"SUCCESS\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "98",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_title_truncated": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/1"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "publish_id": "v_pub_file_1"
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": {
+        "caption_length": 200,
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "publish_id": "v_pub_file_1",
+        "sandbox": false,
+        "status": "PUBLISH_COMPLETE",
+        "visibility": {
+          "honoured": true,
+          "level": "PUBLIC_TO_EVERYONE",
+          "requested": null,
+          "route": "api",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "published",
+      "post_id": "7000000000000000006",
+      "post_url": "https://www.tiktok.com/@xpst-fixture/video/7000000000000000006",
+      "retryable": null,
+      "success": true
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"}]}}",
+        "headers": {
+          "content-length": "75",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_file_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      },
+      {
+        "body": "{\"data\":{\"status\":\"PUBLISH_COMPLETE\",\"publicaly_available_post_id\":[\"7000000000000000006\"],\"publicaly_available_post_url\":\"https://www.tiktok.com/@xpst-fixture/video/7000000000000000006\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "257",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_unaudited_403": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_VISIBILITY_REFUSED: requested visibility public needs privacy_level PUBLIC_TO_EVERYONE, which creator_info/query does not offer this client (offered: SELF_ONLY). Nothing was uploaded — xPST refuses rather than publishing at a different level. Drop --visibility public to let xPST pick a permitted level, or get the TikTok client audited for this level.",
+      "metadata": {
+        "offered_privacy_levels": [
+          "SELF_ONLY"
+        ],
+        "privacy_level": "PUBLIC_TO_EVERYONE",
+        "refused_visibility": true,
+        "state": "refused_visibility",
+        "visibility": {
+          "enforced": "refuse",
+          "honoured": false,
+          "level": "PUBLIC_TO_EVERYONE",
+          "note": "TikTok Direct Post writes post_info.privacy_level: private is SELF_ONLY and public is PUBLIC_TO_EVERYONE. TikTok has no unlisted level, and the level is validated against creator_info/query — a level the client may not use is refused, never downgraded.",
+          "requested": "public",
+          "route": "api"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "66",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "direct_post_unaudited_403_fail_open": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      },
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "post_info": {
+            "disable_comment": false,
+            "disable_duet": false,
+            "disable_stitch": false,
+            "privacy_level": "PUBLIC_TO_EVERYONE",
+            "title": "hello tiktok"
+          },
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/init/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_HTTP_ERROR: {\"error\":{\"code\":\"unaudited_client_can_only_post_to_private_accounts\",\"message\":\"Unaudited client can only post to private accounts.\",\"log_id\":\"2026110412000000000000\"}}",
+      "metadata": {},
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"error\":{\"code\":\"unknown_endpoint\"}}",
+        "headers": {
+          "content-length": "37",
+          "content-type": "application/json"
+        },
+        "status": 404
+      },
+      {
+        "body": "{\"error\":{\"code\":\"unaudited_client_can_only_post_to_private_accounts\",\"message\":\"Unaudited client can only post to private accounts.\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "169",
+          "content-type": "application/json"
+        },
+        "status": 403
+      }
+    ]
+  },
+  "direct_post_unlisted_refused": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "post",
+        "params": {},
+        "url": "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_VISIBILITY_REFUSED: tiktok cannot honour --visibility unlisted on this route: TikTok Direct Post writes post_info.privacy_level: private is SELF_ONLY and public is PUBLIC_TO_EVERYONE. TikTok has no unlisted level, and the level is validated against creator_info/query — a level the client may not use is refused, never downgraded. The request is refused rather than posting publicly; drop --visibility unlisted (the post is public there) or use a route that can honour it.",
+      "metadata": {
+        "refused_visibility": true,
+        "route": "api",
+        "state": "refused_visibility",
+        "visibility": {
+          "enforced": "refuse",
+          "honoured": false,
+          "level": null,
+          "note": "TikTok Direct Post writes post_info.privacy_level: private is SELF_ONLY and public is PUBLIC_TO_EVERYONE. TikTok has no unlisted level, and the level is validated against creator_info/query — a level the client may not use is refused, never downgraded.",
+          "requested": "unlisted",
+          "route": "api"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"privacy_level_options\":[{\"privacy_level\":\"PUBLIC_TO_EVERYONE\"},{\"privacy_level\":\"SELF_ONLY\"}]}}",
+        "headers": {
+          "content-length": "105",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "draft_refuses_visibility": {
+    "calls": [],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_VISIBILITY_REFUSED: tiktok cannot honour --visibility private on this route: An inbox draft is finished by hand in the TikTok app, so xPST never publishes it and cannot honour a visibility for it. The request is refused rather than posting publicly; drop --visibility private (the post is public there) or use a route that can honour it.",
+      "metadata": {
+        "refused_visibility": true,
+        "route": "inbox_draft",
+        "state": "refused_visibility",
+        "visibility": {
+          "enforced": "refuse",
+          "honoured": false,
+          "level": null,
+          "note": "An inbox draft is finished by hand in the TikTok app, so xPST never publishes it and cannot honour a visibility for it.",
+          "requested": "private",
+          "route": "inbox_draft"
+        }
+      },
+      "outcome": "failed",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": []
+  },
+  "draft_upload": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret",
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "json": {
+          "source_info": {
+            "chunk_size": 1024,
+            "source": "FILE_UPLOAD",
+            "total_chunk_count": 1,
+            "video_size": 1024
+          }
+        },
+        "method": "post",
+        "params": {
+          "draft": "true",
+          "upload_mode": "FILE_UPLOAD"
+        },
+        "url": "https://open.tiktokapis.com/v2/post/publish/video/upload/"
+      },
+      {
+        "content_length": 1024,
+        "headers": {
+          "content-length": "1024",
+          "content-range": "bytes 0-1023/1024"
+        },
+        "json": null,
+        "method": "put",
+        "params": {},
+        "url": "https://open-upload.tiktokapis.com/upload/draft-1"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": "TIKTOK_DRAFT_PENDING: video uploaded as an inbox draft — finish the post in the TikTok app to publish it",
+      "metadata": {
+        "caption_length": 12,
+        "draft_mode": true,
+        "publish_id": "v_pub_draft_1",
+        "sandbox": false,
+        "status": "DRAFT_UPLOADED",
+        "visibility": {
+          "honoured": false,
+          "level": null,
+          "requested": null,
+          "route": "inbox_draft",
+          "source": "creator_info"
+        }
+      },
+      "outcome": "pending",
+      "post_id": null,
+      "post_url": null,
+      "retryable": false,
+      "success": false
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"publish_id\":\"v_pub_draft_1\",\"upload_url\":\"https://open-upload.tiktokapis.com/upload/draft-1\"},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "173",
+          "content-type": "application/json"
+        },
+        "status": 200
+      },
+      {
+        "body": "{}",
+        "headers": {
+          "content-length": "2",
+          "content-type": "application/json"
+        },
+        "status": 201
+      }
+    ]
+  },
+  "followers": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "get",
+        "params": {
+          "fields": "follower_count"
+        },
+        "url": "https://open.tiktokapis.com/user/info/"
+      }
+    ],
+    "outcome": {
+      "authenticated": null,
+      "details": null,
+      "error": null,
+      "metadata": null,
+      "outcome": null,
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": null
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"user\":{\"follower_count\":42}},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "108",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "health": {
+    "calls": [
+      {
+        "headers": {
+          "authorization": "Bearer tiktok-token-not-a-real-secret"
+        },
+        "json": null,
+        "method": "get",
+        "params": {
+          "fields": "open_id,display_name,follower_count"
+        },
+        "url": "https://open.tiktokapis.com/user/info/"
+      }
+    ],
+    "outcome": {
+      "authenticated": false,
+      "details": {},
+      "error": "No user data returned — token may be invalid",
+      "metadata": null,
+      "outcome": null,
+      "post_id": null,
+      "post_url": null,
+      "retryable": null,
+      "success": null
+    },
+    "responses": [
+      {
+        "body": "{\"data\":{\"user\":{\"open_id\":\"open-id-fixture\",\"display_name\":\"xPST Fixture\",\"follower_count\":42}},\"error\":{\"code\":\"ok\",\"message\":\"\",\"log_id\":\"2026110412000000000000\"}}",
+        "headers": {
+          "content-length": "166",
+          "content-type": "application/json"
+        },
+        "status": 200
+      }
+    ]
+  },
+  "manifest": {
+    "calls": [],
+    "outcome": {
+      "content": [
+        "video"
+      ],
+      "display_name": "TikTok",
+      "max_caption_length": 2200,
+      "name": "tiktok",
+      "provider": "local",
+      "publish_mode": "auto",
+      "rate_limit_per_min": 6,
+      "routes": [
+        "official-direct-post",
+        "tiktok_browser",
+        "inbox-draft"
+      ]
+    },
+    "responses": []
+  }
+}
