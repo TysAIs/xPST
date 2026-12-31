@@ -514,13 +514,17 @@ def test_post_routes_a_single_image_to_the_image_path(tmp_path: Path) -> None:
     post path hard-rejects. It now reaches ``post_manual_image`` — not
     ``post_manual`` — so nothing is ever handed to the video encoder.
     """
+    # Session mode: the Graph API path refuses a local feed image before the
+    # tap (IG_GRAPH_API_IMAGE_NEEDS_URL), so the routing test uses the auth
+    # path that can upload a local image.
+    session = tmp_path / "ig-session.json"
+    session.write_text("{}", encoding="utf-8")
     config_dir = _post_config(
         tmp_path,
         instagram={
             "enabled": True,
-            "auth_mode": "graph_api",
-            "graph_access_token": "fixture-token",
-            "graph_ig_user_id": "1",
+            "auth_mode": "session",
+            "session_file": str(session),
         },
     )
     engine = FakeEngine(succeeds=["instagram"])
