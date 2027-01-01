@@ -3938,6 +3938,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "xpst-provider-rumble"
+version = "1.3.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde_json",
+ "tokio",
+ "xpst-config",
+ "xpst-core",
+ "xpst-provider",
+]
+
+[[package]]
 name = "xpst-provider-threads"
 version = "1.3.0"
 

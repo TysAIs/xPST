@@ -1,0 +1,38 @@
+[package]
+name = "xpst-provider-rumble"
+description = "Rumble destination (M4): partner API POST when keyed, honest manual_handoff export otherwise."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["live-http"]
+# The reqwest-backed transport in [`http`]. On by default so the workspace gate
+# builds and tests it; `--no-default-features` keeps the protocol-only graph.
+live-http = ["xpst-provider/live-http"]
+
+[dependencies]
+# The multipart boundary is 16 bytes from the OS CSPRNG, not a clock stamp.
+# `getrandom` is the same crate `xpst-provider` and `xpst-provider-facebook`
+# already use, so this adds no new dependency tree.
+getrandom = "0.4"
+serde_json = { workspace = true }
+# The handoff record is written with Python's `json.dumps(record, indent=2)`
+# spelling and the unverified-payload sentence quotes Python's `repr()`; both
+# renderers live in `xpst-config` (`python_style_json_pretty`, `float::json`),
+# so this crate does not keep a second copy of either.
+xpst-config = { path = "../xpst-config" }
+xpst-core = { path = "../xpst-core" }
+xpst-provider = { path = "../xpst-provider" }
+
+[dev-dependencies]
+# `#[tokio::test]` needs the macro and a runtime; `rt-multi-thread` because the
+# live transport's client is `Send` and the tests drive it the way the engine
+# does.
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true
