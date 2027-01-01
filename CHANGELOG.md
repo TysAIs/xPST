@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The Rust advisory gates are green again: RUSTSEC-2026-0752 (`zbus` 5.19.1)
+  is cleared by moving versions, not by ignoring it.** The advisory was published
+  2026-12-31 and reproduced on `main`'s lockfiles, so `Licence policy` and the
+  `cargo audit` step of `Rust engine (P0 scaffold)` were red on every PR. `zbus`
+  5.19.1 → 5.19.3 (`zbus_macros` likewise) in both `Cargo.lock` and
+  `src-tauri/Cargo.lock`, with `zvariant` 5.15.1 → 5.15.3 (engine) and 5.15.0 →
+  5.15.3 (shell) and `zvariant_utils` 4.2.0 → 4.2.2, which `zvariant` 5.15.3
+  declares. No ignore was added, no manifest or source changed, and the
+  unrelated lockfile edges `cargo update` re-pointed were reverted and proven
+  valid with `cargo metadata --locked` and `cargo fetch --locked`.
+  `docs/technical/security-advisories.md` records the row.
 - **The Rust advisory gates are green again: RUSTSEC-2026-0724 (`zbus`) and the
   yanked `field-offset` 0.3.6 are cleared by moving versions, not by ignoring
   them.** Both findings landed in the RustSec DB / crates.io after the last green

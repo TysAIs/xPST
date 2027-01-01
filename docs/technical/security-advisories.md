@@ -77,6 +77,14 @@ shell. Both were cleared by moving versions — `zbus` 5.19.0 → 5.19.1 and
 The engine's `os-keyring` feature is still OFF by default; the lockfile move is
 what clears `cargo audit`, which scans the lockfile regardless of features.
 
+On 2026-12-31 RUSTSEC-2026-0752 (`zbus` 5.19.1 in both lockfiles, a deadlock
+that stops a D-Bus service answering calls) turned both gates red again, again
+pre-existing on `main` rather than caused by any PR. It has a fixed release, so
+it was cleared by moving versions — `zbus` 5.19.1 → 5.19.3 (`zbus_macros`
+likewise), `zvariant` 5.15.1 → 5.15.3 (engine) and 5.15.0 → 5.15.3 (shell), and
+`zvariant_utils` 4.2.0 → 4.2.2, which `zvariant` 5.15.3 requires. No ignore was
+added and no source changed.
+
 ### Cleared by replacing the crate
 
 An unmaintained notice has no fixed release to move to, so the only way it
@@ -105,6 +113,7 @@ leaves this table is by the crate leaving the graph.
 | RUSTSEC-2026-0594 | `cookie` 0.18.2 | private-cookie AEAD nonces can repeat across a `fork()`: the nonce counter is copied into each child, so two processes can encrypt under the same key/nonce pair; fixed in 0.18.3 | `cookie` 0.18.2 → 0.18.3 in `src-tauri/Cargo.lock`. It is reached only through `tauri` 2.12.7 — the shell has no direct `cookie` dependency and no `PrivateJar`/`cookie::` reference in `src-tauri/src/`, so the affected `PrivateJar::add`/`add_original` were never called here. The patch exists, so the version moved instead of an ignore being argued. |
 | RUSTSEC-2026-0724 | `zbus` 4.4.0 (engine) and 5.19.0 (shell) | a message header with an unknown field code stops the connection reading, cutting a program off from D-Bus (denial of service); fixed in 5.19.1 and 6.9.0 | Shell: `zbus` 5.19.0 → 5.19.1 (`zbus_macros` 5.19.0 → 5.19.1) in `src-tauri/Cargo.lock`, reached via `tauri-plugin-single-instance` 2.5.5 → `zbus ^5.9`. Engine: `keyring` 3.6.3 → 4.2.0 (`default-features = false`, `features = ["v1"]`), which replaces `secret-service` 4.0.0 (`zbus ^4`) with `zbus-secret-service-keyring-store` 1.0.1 → `secret-service` 5.2.0 → `zbus` 5.19.1. `keyring` 4.x keeps the `Entry::new`/`get_password`/`set_password`/`delete_credential`/`Error::NoEntry` surface `flow::keychain` uses, so no code change was needed; the Linux store is pure Rust (no `libdbus-sys`), and the `os-keyring` feature stays OFF by default. |
 | (yanked) | `field-offset` 0.3.6 | yanked release | → 0.3.8 in `src-tauri/Cargo.lock` (reached via `muda` → Tauri plugins; 0.3.8 drops the `rustc_version` build dependency). |
+| RUSTSEC-2026-0752 | `zbus` 5.19.1 (both lockfiles) | a deadlock can stop a D-Bus service from answering calls: a service that registers, unregisters or looks up objects while it answers a call can wait forever on the object tree; fixed in 5.19.3 and 6.12.0 | `zbus` 5.19.1 → 5.19.3 and `zbus_macros` 5.19.1 → 5.19.3 in **both** lockfiles, with `zvariant` 5.15.1 → 5.15.3 (engine) and 5.15.0 → 5.15.3 (shell) and `zvariant_utils` 4.2.0 → 4.2.2, which `zvariant` 5.15.3 declares. Same graph edges as RUSTSEC-2026-0740: the engine's optional `os-keyring` feature (`keyring` 4.2 → `zbus-secret-service-keyring-store` 1.0.1 → `secret-service` 5.2.0 → `zbus ^5`) and the shell's `tauri-plugin-single-instance` 2.5.5 (`zbus ^5.9`). |
 
 The shell movement is one change: `tauri` 2.11.5 → 2.12.7 with its first-party
 plugins (`tauri-plugin-updater` 2.14.1, `tauri-plugin-single-instance` 2.5.5,
@@ -124,7 +133,7 @@ The engine's other surviving ignore is `chrono`.
 |----------|-------|------|--------------------|-----------------|
 | RUSTSEC-2026-0543 | `chrono` 0.4.45 | unmaintained (all versions) | Unmaintained ≠ vulnerable; there is no fixed release. This workspace no longer calls it — the three direct uses (rendering `scheduled_time_local`, parsing rate-limit cooldown timestamps, credential expiry checks) were replaced with `jiff` — so what remains is a third-party edge: `atrium-api` (Bluesky record timestamps), `schemars` and `rmcp`. No `chrono` type appears in an API of ours, and the advisory DB's concern is maintenance rather than a reachable defect. | `atrium-api`, `rmcp` or `schemars` dropping it |
 | RUSTSEC-2024-0370 | `proc-macro-error` 1.0.4 | unmaintained | Proc-macro dependency of `glib-macros`/`gtk3-macros` (Tauri's GTK3 stack): it executes at **compile time** and is not linked into the shipped binary. | gtk-rs beyond 0.18 upstream in Tauri |
-| RUSTSEC-2026-0370 | `zvariant` 5.15.1 (engine), 5.15.0 (shell) | unmaintained | Merged into `zbus` 6, but `tauri-plugin-single-instance` 2.5.5 — the newest 2.x — pins `zbus ^5.9`, and `keyring` 4.2's `v1` store (`zbus-secret-service-keyring-store` 1.0.1) pins `zbus ^5`. No vulnerable code, only a maintenance statement. | `tauri-plugin-single-instance` 3.x and a keyring store on `zbus` 6 |
+| RUSTSEC-2026-0370 | `zvariant` 5.15.3 (both lockfiles) | unmaintained | Merged into `zbus` 6, but `tauri-plugin-single-instance` 2.5.5 — the newest 2.x — pins `zbus ^5.9`, and `keyring` 4.2's `v1` store (`zbus-secret-service-keyring-store` 1.0.1) pins `zbus ^5`. No vulnerable code, only a maintenance statement. | `tauri-plugin-single-instance` 3.x and a keyring store on `zbus` 6 |
 | RUSTSEC-2026-0371 | `zbus_names` 4.3.5 (engine), 4.3.4 (shell) | unmaintained | Same `zbus` 5 chain, same upstream pins. | Same |
 | RUSTSEC-2026-0372 | `zvariant_derive` 5.15.1 (engine), 5.15.0 (shell) | unmaintained | Same chain; a derive macro, compile time only. | Same |
 
